@@ -418,6 +418,31 @@ describe("assistant", () => {
     expect(rows[0]).toMatchObject({ spend: 250, deliveries: 2, lastOrder: "2026-10-10" });
   });
 
+  it("lists expenses with a link to the document a bill was approved from — manual ones without", async () => {
+    const owner = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(owner.rid, "pro");
+    const today = todayIn(null);
+    const col = getFirestore().collection(`restaurants/${owner.rid}/expenses`);
+    await col.add({ date: today, amount: 120, tag: "Hosting", tagKey: "hosting", vendorName: "Nube SL", note: null, createdAt: Date.now(), invoiceId: "inv-hosting" });
+    await col.add({ date: today, amount: 40, tag: "Fotos", tagKey: "fotos", vendorName: null, note: null, createdAt: Date.now() });
+
+    const t = await turn(owner.token, owner.rid, "¿Qué gastos he tenido?");
+    expect(t.status).toBe(200);
+    expect(t.toolCalls[0]?.toolName).toBe("getExpenses");
+    const rows = t.toolOutputs[0] as Array<{ tag: string; invoiceId: string | null }>;
+    expect(rows.find((r) => r.tag === "Hosting")?.invoiceId).toBe("inv-hosting");
+    expect(rows.find((r) => r.tag === "Fotos")?.invoiceId).toBeNull();
+
+    // A finance member without triage access gets no link it could not open.
+    const uid = `books-${uniqueId()}`;
+    await seedMember(owner.rid, uid, { triage: "none", menu: "none", pantry: "none", finance: "read", vendors: "none", integrations: "none", scan: false });
+    const token = await makeUserToken({ uid, email: `${uid}@test.local` });
+    const m = await turn(token, owner.rid, "¿Qué gastos he tenido?");
+    expect(m.toolCalls[0]?.toolName).toBe("getExpenses");
+    const theirs = m.toolOutputs[0] as Array<{ tag: string; invoiceId: string | null }>;
+    expect(theirs.find((r) => r.tag === "Hosting")?.invoiceId).toBeNull();
+  });
+
   it("reports how much data the restaurant has (approved vs pending invoices)", async () => {
     const owner = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
     await setPlan(owner.rid, "pro");

@@ -37,6 +37,10 @@ export const useKitchenStore = defineStore('kitchen', () => {
   const expenses = ref<ExpenseEntry[]>([])
   const vendorContacts = ref<VendorContact[]>([])
   const loading = ref(false)
+  /** A load has completed for this location: until then an empty list
+   * means "not here yet", never "you have none" — pages show their empty
+   * states only once this is true. */
+  const loaded = ref(false)
   const error = ref<string | null>(null)
 
   const ingredientMap = computed(() => new Map(ingredients.value.map((i) => [i.id, i])))
@@ -118,6 +122,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     const failed = results.find((r) => r && !r.ok)
     error.value = failed && !failed.ok ? failed.error : null
     loading.value = false
+    loaded.value = true
   }
 
   /** Log a tagged non-food expense (marketing, staff, rent…). */
@@ -462,6 +467,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     generation += 1
     staleRetries = 0
     loading.value = false
+    loaded.value = false
     ingredients.value = []
     menuItems.value = []
     revenue.value = []
@@ -478,6 +484,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     revenue,
     expenses,
     loading,
+    loaded,
     error,
     ingredientMap,
     pantry,

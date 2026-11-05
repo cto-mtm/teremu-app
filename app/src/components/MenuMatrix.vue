@@ -401,7 +401,7 @@ const avgY = computed(() => y(props.avgMargin))
             class="cursor-pointer"
             tabindex="0"
             role="button"
-            :aria-label="`${dot.name} · ${t('pulse.soldUnits', { n: dot.units })} · ${n(dot.margin / 100, 'percent')}`"
+            :aria-label="`${dot.name} · ${t('pulse.soldUnits', { n: dot.units }, dot.units)} · ${n(dot.margin / 100, 'percent')}`"
             @click="pick(dot.id)"
             @keydown.enter="pick(dot.id)"
           >
@@ -444,7 +444,7 @@ const avgY = computed(() => y(props.avgMargin))
       <div class="min-w-0 flex-1">
         <div class="truncate text-sm font-semibold">{{ selected.item.name }}</div>
         <div class="text-xs text-smoke">
-          {{ t(`pulse.quadrant.${selected.quadrant}`) }} · {{ t('pulse.soldUnits', { n: selected.units }) }} ·
+          {{ t(`pulse.quadrant.${selected.quadrant}`) }} · {{ t('pulse.soldUnits', { n: selected.units }, selected.units) }} ·
           {{ t('pulse.matrix.margin', { pct: n(selected.margin / 100, 'percent') }) }}
         </div>
         <p class="mt-1 text-xs leading-relaxed text-ink">{{ t(`pulse.quadrantAdvice.${selected.quadrant}`) }}</p>

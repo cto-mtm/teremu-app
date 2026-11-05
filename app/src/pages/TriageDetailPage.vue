@@ -11,7 +11,7 @@ import { todayFor } from '../lib/dates'
 import { useSettingsStore } from '../stores/settings'
 import { apiFetch, fetchBlobUrl } from '../lib/api'
 import { previewBase } from '../lib/money'
-import { CURRENCIES, DEFAULT_CURRENCY, hasTaxBlock, invoiceTextSchema, keepsTaxBlock, linesMatchTaxBlock } from '../lib/schemas'
+import { CURRENCIES, DEFAULT_CURRENCY, hasTaxBlock, invoiceTextSchema, keepsTaxBlock } from '../lib/schemas'
 import type { ApprovalMoney, Currency, FxDecision, LineItem, Unit, DocType } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
@@ -40,6 +40,23 @@ const store = useInvoicesStore()
 
 const invoiceId = computed(() => String(route.params.id))
 const invoice = computed(() => store.byId.get(invoiceId.value))
+// A deep link to a document outside the loaded list (an old expense's
+// bill) is fetched on its own once the list has loaded without it.
+// 'not_found' / 'error' = that read's outcome (the page says which).
+const lookup = ref<'ok' | 'not_found' | 'error'>('ok')
+async function lookUp(id: string): Promise<void> {
+  lookup.value = 'ok'
+  const outcome = await store.refreshOne(id)
+  if (id === invoiceId.value) lookup.value = outcome
+}
+watch(
+  [invoiceId, () => store.loaded, () => store.loading],
+  ([id, loaded, loading]) => {
+    lookup.value = 'ok'
+    if (loaded && !loading && !store.byId.has(id)) void lookUp(id)
+  },
+  { immediate: true },
+)
 // The vendor was named by its tax id (#8): show what the page printed.
 const taxIdLabel = useTaxIdLabel()
 const settings = useSettingsStore()
@@ -427,31 +444,39 @@ const block = computed(() => {
   const src = printedView ? inv.printed! : inv
   return {
     currency: printedView ? inv.currency! : readonly.value ? canonicalCurrency.value : docCurrency.value,
-    subtotal: src.subtotal ?? null,
+    // In review: the subtotal approval will store — a misread one the
+    // lines + taxes contradict comes back repaired (shared keepsTaxBlock).
+    subtotal: !readonly.value && kept.value?.keep ? kept.value.subtotal : (src.subtotal ?? null),
     discount: src.discount ?? null,
     taxes: src.taxes ?? [],
     total: printedView ? inv.printed!.total : inv.total,
   }
 })
+/** What the warning lines interpolate: the base currency, and for
+ * subtotal_repaired the subtotal as read vs the line sum now used. */
+const warnParams = computed(() => {
+  const inv = invoice.value
+  return {
+    base: base.value,
+    read: inv?.subtotalRead != null ? fmt(inv.subtotalRead, docCurrency.value) : '—',
+    sum: inv?.subtotal != null ? fmt(inv.subtotal, docCurrency.value) : '—',
+  }
+})
 const rateText = (rate: number | null | undefined): string =>
   rate == null ? '' : n(rate / 100, Number.isInteger(rate) ? 'percentWhole' : 'percent')
-// In review: the line sum, highlighted only when it disagrees with what the
-// block says the lines should add up to (shared linesMatchTaxBlock).
+// In review: the line sum, highlighted only when it disagrees with the
+// subtotal approval would use — the very check approval runs (shared
+// keepsTaxBlock: a repaired subtotal matches, a typed one that will drop
+// the block does not).
 const linesBasis = computed(() => {
   const inv = invoice.value
   if (!inv) return 0
-  const sub = reviewer.value.subtotal ?? inv.subtotal ?? null
+  const sub = kept.value?.subtotal ?? null
   return (inv.linePricesIncludeTax ? printedTotal.value : (sub ?? printedTotal.value)) + (inv.discount ?? 0)
 })
 const linesDiffer = computed(() => {
-  const inv = invoice.value
-  if (readonly.value || !inv || !hasBlock.value) return false
-  return !linesMatchTaxBlock(total.value, {
-    total: printedTotal.value,
-    subtotal: reviewer.value.subtotal ?? inv.subtotal,
-    discount: inv.discount,
-    linePricesIncludeTax: inv.linePricesIncludeTax,
-  })
+  if (readonly.value || !invoice.value || !hasBlock.value || !kept.value) return false
+  return !kept.value.linesMatch
 })
 
 function recalc(line: LineItem): void {
@@ -557,8 +582,9 @@ async function approve(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="!invoice" class="py-10 text-center text-sm text-smoke">
-    {{ t('common.loading') }}
+  <div v-if="!invoice" class="space-y-3 py-10 text-center text-sm text-smoke">
+    <p>{{ lookup === 'not_found' ? t('triage.notFound') : lookup === 'error' ? t('triage.loadFailed') : t('common.loading') }}</p>
+    <BaseButton v-if="lookup === 'error'" variant="ghost" @click="lookUp(invoiceId)">{{ t('common.action.retry') }}</BaseButton>
   </div>
 
   <div v-else class="space-y-4">
@@ -639,7 +665,7 @@ async function approve(): Promise<void> {
             step="0.01"
             min="0"
             class="input w-28 px-2 py-1 text-xs"
-            :placeholder="invoice.subtotal != null ? String(invoice.subtotal) : ''"
+            :placeholder="(kept?.subtotal ?? invoice.subtotal) != null ? String(kept?.subtotal ?? invoice.subtotal) : ''"
             data-testid="triage-edit-subtotal"
           />
         </label>
@@ -773,7 +799,7 @@ async function approve(): Promise<void> {
     >
       <p v-for="w in invoice.warnings" :key="w" class="flex items-start gap-2 text-ember-700">
         <span class="mt-0.5 shrink-0">⚠</span>
-        <span>{{ t('triage.detail.warn.' + w, { base }) }}</span>
+        <span>{{ t('triage.detail.warn.' + w, warnParams) }}</span>
       </p>
     </div>
 

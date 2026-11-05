@@ -14,6 +14,8 @@ import {
   approvalTotals,
   attributeTaxRates,
   checkTaxBlock,
+  repairSubtotal,
+  SUBTOTAL_REPAIRED,
   hasTaxBlock,
   linesAreGross,
   netUnitPrice,
@@ -181,7 +183,7 @@ export function validateArithmetic(
   // The printed totals block (#7), when the document prints one: the
   // real identity replaces the 0.98× / 1.25× heuristic.
   rawBlock?: TaxBlock,
-): { lineItems: LineItem[]; total: number; warnings: string[]; block?: TaxBlock } {
+): { lineItems: LineItem[]; total: number; warnings: string[]; block?: TaxBlock; subtotalRead?: number | null } {
   const warnings: string[] = [];
   const small = repairThousandths(rawLineItems, rawTotal);
   const statedTotal = small.total;
@@ -199,9 +201,14 @@ export function validateArithmetic(
   if (anyLineOff) warnings.push("line_math");
 
   if (scaled && hasTaxBlock(scaled)) {
-    const block = { ...scaled, linePricesIncludeTax: linesAreGross(checked, scaled, statedTotal) };
+    // A misread subtotal the rest of the block contradicts is repaired
+    // first, so neither the identity check nor the rate attribution (its
+    // exempt group is subtotal − printed bases) trips on it.
+    const repair = repairSubtotal(checked, statedTotal, scaled);
+    if (repair.read !== undefined) warnings.push(SUBTOTAL_REPAIRED);
+    const block = { ...repair.block, linePricesIncludeTax: linesAreGross(checked, repair.block, statedTotal) };
     for (const w of checkTaxBlock(checked, statedTotal, block)) if (!warnings.includes(w)) warnings.push(w);
-    return { lineItems: checked, total: statedTotal, warnings, block };
+    return { lineItems: checked, total: statedTotal, warnings, block, ...(repair.read !== undefined ? { subtotalRead: repair.read } : {}) };
   }
   const sum = +checked.reduce((s, l) => s + l.total, 0).toFixed(2);
   // Stated total may legitimately exceed the line sum (tax, delivery),
@@ -226,7 +233,7 @@ function scaleBlock(block: TaxBlock): TaxBlock {
 type OcrPatch =
   | { status: "failed"; error: "not_a_document" | "unreadable" }
   | (Pick<InvoiceDoc, "docType" | "vendorName" | "vendorTaxId" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> &
-      Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution" | "payslip">> & {
+      Partial<Pick<InvoiceDoc, "subtotal" | "subtotalRead" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution" | "payslip">> & {
       status: "needs_review";
       error: null;
       currency?: Currency;
@@ -265,7 +272,7 @@ export function invoicePatchFromOcr(
   const checked = validateArithmetic(result.lineItems, result.total, read);
   const { total, warnings, block } = checked;
   let lineItems = checked.lineItems;
-  let money: Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">> = {};
+  let money: Partial<Pick<InvoiceDoc, "subtotal" | "subtotalRead" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">> = {};
   if (block) {
     // Deterministic per-line rates, reconciled against the printed bases.
     // A rate map that postdates the document (rates change by law) is not
@@ -279,6 +286,8 @@ export function invoicePatchFromOcr(
     for (const w of attributed.warnings) if (!warnings.includes(w)) warnings.push(w);
     money = {
       subtotal: block.subtotal,
+      // The model's misread subtotal, for the subtotal_repaired notice.
+      ...(checked.subtotalRead !== undefined ? { subtotalRead: checked.subtotalRead } : {}),
       discount: block.discount,
       taxes: block.taxes,
       ...(block.linePricesIncludeTax ? { linePricesIncludeTax: true } : {}),
@@ -520,7 +529,13 @@ async function runExtraction(
     // A payslip keeps its figures and nothing else (#16).
     const forget = patch.status === "needs_review" && patch.docType === "payslip" && inv ? await forgetPayslipText(ref, inv) : {};
     // A reprocess that no longer renames (or fails) drops the old printed name.
-    await ref.update({ ...patch, vendorNamePrinted: printedName ?? FieldValue.delete(), ...forget });
+    await ref.update({
+      ...patch,
+      vendorNamePrinted: printedName ?? FieldValue.delete(),
+      // A reprocess that repairs nothing drops an earlier repair's note.
+      ...(patch.status === "needs_review" && patch.subtotalRead !== undefined ? {} : { subtotalRead: FieldValue.delete() }),
+      ...forget,
+    });
     if (patch.status === "needs_review") {
       logger.info(
         `Invoice ${invoiceId} digitized for ${rid}: ${patch.lineItems.length} items` +
@@ -1197,6 +1212,8 @@ export async function approveInvoice(
         : { fx, baseTotal: convertInvoice(resolved, fx.rate).baseTotal, ...NO_BASE_BLOCK }
       : { fx: FieldValue.delete(), baseTotal: FieldValue.delete(), ...NO_BASE_BLOCK }),
     warnings: unitMismatches > 0 ? [UNIT_MISMATCH] : [],
+    // Its notice (subtotal_repaired) is cleared with the other warnings.
+    subtotalRead: FieldValue.delete(),
     approvedAt: now,
     error: null,
   });

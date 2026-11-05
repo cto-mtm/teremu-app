@@ -7,6 +7,7 @@ import {
   completeTaxBlock,
   linesAreGross,
   netUnitPrice,
+  repairSubtotal,
   type TaxBlock,
 } from "../src/taxes";
 import { invoicePatchFromOcr, validateArithmetic } from "../src/pipeline";
@@ -385,5 +386,65 @@ describe("convertTotals", () => {
   it("converts the gross total, subtotal, discount and every tax row", () => {
     const c = convertTotals({ total: 110, subtotal: 100, discount: 5, taxes: [vat(10, 100, 10)] }, 2);
     expect(c).toEqual({ baseTotal: 55, baseSubtotal: 50, baseDiscount: 2.5, taxes: [{ ...vat(10, 100, 10), baseAmount: 5, baseBase: 50 }] });
+  });
+});
+
+// A real ticket (amounts as read): the model misread the subtotal as
+// 551,70; lines 531,70 + IVA 10 % 18,32 + IVA 21 % 73,19 = 623,21, the
+// printed total. Before the repair the document warned tax_mismatch and
+// approval stored 531,70 — net, the VAT lost — under a 623,21 header.
+describe("a misread subtotal (lines + taxes = total)", () => {
+  const lines = [line("Merluza", 183.2, "seafood"), line("Ginebra", 348.5, "alcohol")];
+  const taxes = [vat(10, 183.2, 18.32), vat(21, 348.5, 73.19)];
+
+  it("repairSubtotal: subtotal := Σ lines; unchanged when the identity fails", () => {
+    expect(repairSubtotal(lines, 623.21, block({ subtotal: 551.7, taxes }))).toEqual({ block: block({ subtotal: 531.7, taxes }), read: 551.7 });
+    // Total misread instead: lines + taxes ≠ total either → untouched.
+    expect(repairSubtotal(lines, 700, block({ subtotal: 551.7, taxes }))).toEqual({ block: block({ subtotal: 551.7, taxes }) });
+    // A good block is untouched.
+    expect(repairSubtotal(lines, 623.21, block({ subtotal: 531.7, taxes })).read).toBeUndefined();
+    // Gross-printed lines are never repaired (the shared rule).
+    expect(repairSubtotal(lines, 623.21, block({ subtotal: 551.7, taxes, linePricesIncludeTax: true })).read).toBeUndefined();
+  });
+
+  it("extraction repairs it: no tax_mismatch, rates confirmed, and approval keeps 623,21", () => {
+    const reply = JSON.stringify({
+      kind: "receipt", docType: "invoice", confidence: 0.9, vendor: "Distribuciones Ficticias SL", date: "2026-10-01", currency: "EUR",
+      lineItems: [
+        { name: "Merluza", qty: 1, unit: "each", unitPrice: 183.2, total: 183.2, category: "seafood" },
+        { name: "Ginebra", qty: 1, unit: "each", unitPrice: 348.5, total: 348.5, category: "alcohol" },
+      ],
+      subtotal: 551.7,
+      taxes: [{ rate: 10, base: 183.2, amount: 18.32, kind: "vat" }, { rate: 21, base: 348.5, amount: 73.19, kind: "vat" }],
+      linePricesIncludeTax: false,
+      total: 623.21,
+    });
+    const result = toResult(reply, { baseCurrency: "EUR", pack: PACK });
+    const patch = invoicePatchFromOcr(result, "2026-10-02", PACK);
+    if (patch.status !== "needs_review") throw new Error(patch.status);
+    expect(patch.warnings).not.toContain("tax_mismatch");
+    // Informational, never a doubt: approval still keeps the block.
+    expect(patch.warnings).toContain("subtotal_repaired");
+    expect(patch.subtotalRead).toBe(551.7);
+    expect(patch.subtotal).toBe(531.7);
+    expect(patch.total).toBe(623.21);
+    expect(patch.taxAttribution).toBe("confirmed");
+    const t = approvalTotals(patch, patch.lineItems);
+    expect(t.keptBlock).toBe(true);
+    expect(t.total).toBe(623.21);
+    expect(t.subtotal).toBe(531.7);
+  });
+
+  it("a document already flagged before the repair gets the same outcome at approval", () => {
+    const old = { total: 623.21, subtotal: 551.7, taxes, warnings: ["tax_mismatch"] };
+    expect(approvalTotals(old, lines)).toMatchObject({ keptBlock: true, total: 623.21, subtotal: 531.7 });
+  });
+
+  it("still flags (and re-sums) a block the lines contradict too", () => {
+    const short = [line("Merluza", 183.2, "seafood")];
+    const { warnings } = validateArithmetic(short, 623.21, block({ subtotal: 551.7, taxes }));
+    expect(warnings).toContain("tax_mismatch");
+    expect(warnings).not.toContain("subtotal_repaired");
+    expect(approvalTotals({ total: 623.21, subtotal: 551.7, taxes, warnings }, short)).toEqual({ total: 183.2, keptBlock: false });
   });
 });

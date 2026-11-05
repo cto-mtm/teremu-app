@@ -357,7 +357,7 @@ async function commit(id: string): Promise<void> {
       </div>
     </Transition>
 
-    <PageLoader v-if="kitchen.loading && !kitchen.ingredients.length" :cards="0" :lines="6" />
+    <PageLoader v-if="!kitchen.loaded || (kitchen.loading && !kitchen.ingredients.length)" :cards="0" :lines="6" />
 
     <div v-else-if="kitchen.pantry.length === 0" class="card py-10 text-center text-sm text-smoke">
       {{ t('pantry.empty') }}

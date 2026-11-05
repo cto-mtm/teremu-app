@@ -170,7 +170,7 @@ const clickable = computed(
               n: invoice.lineItems.length,
               total: formatMoney(invoice.total ?? 0, docCurrency),
               date: invoice.invoiceDate ? d(new Date(invoice.invoiceDate + 'T12:00:00'), 'short') : '',
-            })
+            }, invoice.lineItems.length)
           }}
           <!-- The gross printed total carries tax; the breakdown is on the
                detail page (docs/client-feedback-2026-11-plan.md #7). -->

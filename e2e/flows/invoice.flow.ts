@@ -70,7 +70,7 @@ export async function waitForOcr(page: Page, id: string): Promise<void> {
   })
   // needs_review renders the item summary ("4 artículos · 82,40 US$ · …").
   // Asserting it keeps an empty extraction from passing as "reviewable".
-  await expect(card).toContainText('artículos')
+  await expect(card).toContainText(/\d+ artículos? ·/)
 }
 
 /**
@@ -162,7 +162,7 @@ export async function waitForScan(page: Page, id: string): Promise<void> {
   await expect(card, `scan ${id} finished OCR and is waiting for review`).toContainText('Revisar', {
     timeout: OCR_TIMEOUT,
   })
-  await expect(card).toContainText('artículos')
+  await expect(card).toContainText(/\d+ artículos? ·/)
 }
 
 /**

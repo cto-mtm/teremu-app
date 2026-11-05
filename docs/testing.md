@@ -82,4 +82,4 @@ The one-shot runners (`test:integration:exec`, `test:e2e`, `test:real`) start th
 
 - The Firestore **emulator does not enforce composite indexes**. A query that needs `firestore.indexes.json` passes here and fails in prod with `FAILED_PRECONDITION`.
 - Real NVIDIA OCR, live Stripe and live Square are never in the gate: mocks only. Real documents go through the opt-in real-corpus tier.
-- The app's stores, router guard and components have no unit tests yet. Their flows are covered only by e2e.
+- The app's router guard and components have no unit tests yet; the stores only for their load bookkeeping (`app/src/stores/loading.test.ts`: `loaded`, `refreshOne`, with the API mocked). Their flows are covered by e2e.

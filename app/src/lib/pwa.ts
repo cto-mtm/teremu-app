@@ -44,6 +44,21 @@ export function registerPwa(): void {
   })
   window.addEventListener('appinstalled', () => (installEvent.value = null))
   if ('serviceWorker' in navigator) {
-    void navigator.serviceWorker.register('./sw.js').catch(() => {})
+    const root = appRoot(import.meta.env.BASE_URL)
+    void navigator.serviceWorker.register(`${root}sw.js`, { scope: root }).catch(() => {})
   }
+}
+
+/**
+ * Where the web app lives, as an absolute path — the service worker's URL
+ * prefix and scope. A relative './sw.js' resolves against the CURRENT
+ * page: a load on /triage/… asked for /triage/sw.js, got index.html back
+ * and the registration failed ("unsupported MIME type"). The web build's
+ * `BASE_URL` is '/' (vite.config.ts); a relative base (the Capacitor
+ * build, './') still means the origin root — the router's history and the
+ * share target's `/share-target` (docs/share-target.md) live there.
+ */
+export const appRoot = (base: string): string => {
+  if (!base.startsWith('/')) return '/'
+  return base.endsWith('/') ? base : `${base}/`
 }

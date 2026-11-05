@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultTaxQuarter, hasTaxBlock, nearAmount, shiftTaxPeriod, sumTaxesPaid, taxPeriod, type TaxDocLike } from "./purchaseTax.js";
+import { defaultTaxQuarter, hasTaxBlock, keepsTaxBlock, linesFitTaxIdentity, linesMatchTaxBlock, nearAmount, repairedSubtotal, shiftTaxPeriod, sumTaxesPaid, taxPeriod, type TaxDocLike } from "./purchaseTax.js";
 import { isRateTaxKind } from "./vocab.js";
 
 // docs/client-feedback-2026-11-plan.md #7 — the Pulse tax card's period
@@ -78,5 +78,99 @@ describe("helpers", () => {
     expect(nearAmount(100, 100.4)).toBe(true);
     expect(nearAmount(100, 100.6)).toBe(false);
     expect(nearAmount(1, 1.04)).toBe(true);
+  });
+});
+
+// A real ticket: the subtotal was misread (551,70); lines 531,70 + IVA
+// 18,32 + 73,19 = 623,21 = the printed total, to the cent.
+describe("a misread subtotal (lines + taxes = total)", () => {
+  const misread = { total: 623.21, subtotal: 551.7, taxes: [vat(10, 183.2, 18.32), vat(21, 348.5, 73.19)] };
+
+  it("the identity holds for net lines, not for gross ones or a block that really disagrees", () => {
+    expect(linesFitTaxIdentity(531.7, misread)).toBe(true);
+    expect(linesFitTaxIdentity(531.7, { ...misread, linePricesIncludeTax: true })).toBe(false);
+    // A line missing: 500 + 91,51 ≠ 623,21.
+    expect(linesFitTaxIdentity(500, misread)).toBe(false);
+    // Lines that already add up to the total say nothing about the subtotal.
+    expect(linesFitTaxIdentity(623.21, misread)).toBe(false);
+    expect(linesFitTaxIdentity(531.7, { ...misread, taxes: [] })).toBe(false);
+  });
+
+  it("repairedSubtotal: Σ lines − discount when the printed subtotal is the odd one out, else null", () => {
+    expect(repairedSubtotal(531.7, misread)).toBe(531.7);
+    expect(repairedSubtotal(531.7, { ...misread, subtotal: 531.7 })).toBeNull(); // printed one fits
+    expect(repairedSubtotal(500, misread)).toBeNull(); // the block really disagrees
+  });
+
+  it("an old document flagged tax_mismatch keeps the printed total, with the subtotal repaired", () => {
+    expect(keepsTaxBlock({ ...misread, warnings: ["tax_mismatch"] }, 531.7)).toEqual({
+      keep: true, total: 623.21, subtotal: 531.7, linesMatch: true, repaired: true,
+    });
+  });
+
+  it("a discount comes off the repaired subtotal", () => {
+    const doc = { total: 115.5, subtotal: 120, discount: 5, taxes: [vat(10, 105, 10.5)], warnings: ["tax_mismatch"] };
+    expect(keepsTaxBlock(doc, 110)).toMatchObject({ keep: true, total: 115.5, subtotal: 105 });
+  });
+
+  it("a withholding subtracts: VAT 210, IRPF −150, total 1060, subtotal misread", () => {
+    const doc = {
+      total: 1060,
+      subtotal: 1100,
+      taxes: [vat(21, 1000, 210), { rate: 15, base: 1000, amount: 150, kind: "withholding" as const }],
+      warnings: ["tax_mismatch"],
+    };
+    expect(repairedSubtotal(1000, doc)).toBe(1000);
+    expect(keepsTaxBlock(doc, 1000)).toMatchObject({ keep: true, total: 1060, subtotal: 1000 });
+  });
+
+  it("a credit memo (positive magnitudes) is repaired the same way", () => {
+    expect(keepsTaxBlock({ total: 110, subtotal: 101, taxes: [vat(10, 100, 10)], warnings: ["tax_mismatch"] }, 100)).toMatchObject({
+      keep: true, total: 110, subtotal: 100,
+    });
+  });
+
+  it("a big invoice: exact identity repairs; a missing 50 inside nearAmount's 0,5 % does not", () => {
+    const big = { total: 12100, subtotal: 11000, taxes: [vat(21, 10000, 2100)], warnings: ["tax_mismatch"] };
+    expect(repairedSubtotal(10000, big)).toBe(10000);
+    expect(keepsTaxBlock(big, 10000).keep).toBe(true);
+    expect(nearAmount(9950 + 2100, 12100)).toBe(true); // the loose tolerance would let it through
+    expect(repairedSubtotal(9950, big)).toBeNull();
+    expect(keepsTaxBlock(big, 9950).keep).toBe(false);
+  });
+
+  it("no subtotal printed: derived from the lines only when the identity holds", () => {
+    const none = { total: 110, subtotal: null, taxes: [vat(10, 100, 10)] };
+    expect(keepsTaxBlock(none, 100)).toMatchObject({ keep: true, subtotal: 100, repaired: true });
+    expect(keepsTaxBlock(none, 80)).toMatchObject({ keep: false, subtotal: null, linesMatch: false });
+  });
+
+  it("is still dropped when the lines do not satisfy the identity either", () => {
+    expect(keepsTaxBlock({ ...misread, warnings: ["tax_mismatch"] }, 500).keep).toBe(false);
+  });
+
+  it("a subtotal the reviewer typed is never repaired — and the preview flags it", () => {
+    const k = keepsTaxBlock({ ...misread, warnings: ["tax_mismatch"] }, 531.7, { subtotal: 551.7 });
+    expect(k).toMatchObject({ keep: false, subtotal: 551.7, linesMatch: false, repaired: false });
+  });
+
+  it("a good block keeps its printed subtotal", () => {
+    expect(keepsTaxBlock({ ...misread, subtotal: 531.7 }, 531.7)).toMatchObject({ keep: true, subtotal: 531.7, repaired: false });
+  });
+
+  it("Triage's highlight (!linesMatch) agrees with approval: lines that match the stored subtotal and no doubt ⇒ kept", () => {
+    const cases: [Parameters<typeof keepsTaxBlock>[0], number, { total?: number; subtotal?: number }][] = [
+      [misread, 531.7, {}],
+      [misread, 500, {}],
+      [{ ...misread, subtotal: 531.7 }, 531.7, {}],
+      [{ ...misread, subtotal: 531.7 }, 531.7, { subtotal: 600 }],
+      [{ total: 165, subtotal: 150, taxes: [vat(10, 150, 15)] }, 150, {}],
+      [{ total: 165, subtotal: 150, taxes: [vat(10, 150, 15)] }, 100, {}],
+    ];
+    for (const [doc, sum, reviewer] of cases) {
+      const k = keepsTaxBlock(doc, sum, reviewer);
+      expect(k.keep).toBe(k.linesMatch);
+      expect(linesMatchTaxBlock(sum, { ...doc, subtotal: k.subtotal })).toBe(k.linesMatch);
+    }
   });
 });

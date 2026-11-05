@@ -201,6 +201,10 @@ const ExpenseRow = z.object({
   amount: z.number().meta(card({ label: { es: "Importe", en: "Amount" }, format: "money" })),
   tag: z.string().meta(card({ label: { es: "Etiqueta", en: "Tag" }, format: "badge" })),
   vendorName: z.string().nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  // The scanned bill it was approved from links to that document, like an
+  // invoice row's id; null = a manual entry, or a member without triage
+  // access (the card renders a null entity as plain text, no link).
+  invoiceId: z.string().nullable().meta(card({ label: { es: "Documento", en: "Document" }, entity: "invoice" })),
 });
 
 /** The restaurant's public profile (getRestaurantListing): owner-confirmed
@@ -503,7 +507,16 @@ export const tools: ToolRow[] = [
       where: [["date", ">=", "$input.from"]],
       orderBy: ["date", "desc"],
       limit: 90,
-      map: (d) => ({ date: String(d.date), amount: num(d.amount) ?? 0, tag: String(d.tag ?? ""), vendorName: str(d.vendorName) }),
+      map: (d, ctx) => ({
+        date: String(d.date),
+        amount: num(d.amount) ?? 0,
+        tag: String(d.tag ?? ""),
+        vendorName: str(d.vendorName),
+        // Linked only for someone who may open the document: the package
+        // renders every entity id as a link, ungated, and /triage would
+        // bounce a finance-only member.
+        invoiceId: ctx.can("triage:read") ? str(d.invoiceId) : null,
+      }),
     },
     output: z.array(ExpenseRow),
   },

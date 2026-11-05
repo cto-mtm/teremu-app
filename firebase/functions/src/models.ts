@@ -243,6 +243,11 @@ export const invoiceDocSchema = z.object({
   // (pre-#7 documents fall back to the line sum; no backfill).
   // Net, AFTER any discount, before tax: subtotal + Σ taxes = total.
   subtotal: z.number().min(0).nullable().optional(),
+  // The subtotal the model read when the extraction repaired it
+  // (@teremu/shared repairedSubtotal: lines + taxes = total, the printed
+  // subtotal did not fit) — shown with the "subtotal_repaired" notice;
+  // cleared at approval. null = the model read none.
+  subtotalRead: z.number().nullable().optional(),
   // A printed discount as a POSITIVE amount (never a negative line).
   discount: z.number().min(0).nullable().optional(),
   taxes: z.array(taxLineSchema).optional(),
@@ -264,7 +269,9 @@ export const invoiceDocSchema = z.object({
   // "tax_mismatch" (subtotal + taxes ≠ the printed total, or gross-printed
   // lines with no confirmed rate), "discount_unclear" (a printed discount
   // the lines and subtotal don't agree on), "category_suspect" (a line had
-  // to move rate to reconcile the printed bases — taxes.ts).
+  // to move rate to reconcile the printed bases — taxes.ts),
+  // "subtotal_repaired" (informational: the printed subtotal was read as
+  // `subtotalRead`; lines + taxes = total, so the line sum is used).
   // Cleared on approval (the human reviewed the numbers).
   warnings: z.array(z.string()),
   // Set when the bill was approved AS AN EXPENSE (non-food): the invoice

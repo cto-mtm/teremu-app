@@ -68,7 +68,7 @@ const emailPrompt = ref<{ provider: string } | 'working' | null>(null)
 const { busy: emailBusy, connect: connectEmail } = useEmailConnect()
 const emailFailed = ref(false)
 watch(
-  () => !store.loading && store.pending.length === 0 && Boolean(auth.profile?.features.emailImport) && auth.can('integrations', 'edit'),
+  () => store.loaded && !store.loading && store.pending.length === 0 && Boolean(auth.profile?.features.emailImport) && auth.can('integrations', 'edit'),
   async (empty) => {
     const rid = auth.profile?.restaurantId
     if (!empty || !rid) return
@@ -310,7 +310,7 @@ onUnmounted(() => {
       />
     </div>
 
-    <PageLoader v-if="store.loading && !store.invoices.length" :cards="0" :lines="4" />
+    <PageLoader v-if="!store.loaded || (store.loading && !store.invoices.length)" :cards="0" :lines="4" />
 
     <div v-else-if="store.pending.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
       <p>{{ t('triage.empty') }}</p>

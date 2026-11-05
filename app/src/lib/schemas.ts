@@ -148,6 +148,9 @@ export const invoiceSchema = z.object({
   // ── The printed totals block (#7). Absent = not read (pre-#7
   // documents): net falls back to the line sum.
   subtotal: z.number().nullable().optional().catch(undefined),
+  // The subtotal the model read when extraction repaired it (warning
+  // "subtotal_repaired"); gone once approved.
+  subtotalRead: z.number().nullable().optional().catch(undefined),
   discount: z.number().nullable().optional().catch(undefined),
   taxes: z.array(taxLineSchema).optional().catch(undefined),
   linePricesIncludeTax: z.boolean().optional().catch(undefined),
@@ -257,6 +260,9 @@ export const expenseSchema = z.object({
   vendorName: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
   createdAt: z.number(),
+  // The scanned document it was approved from (PUT /invoices/:id/expense):
+  // its rows open that document. Absent = a manual entry.
+  invoiceId: z.string().optional().catch(undefined),
   // A payslip's expense (#16): the month it covers — Labour % spreads it.
   period: z.string().optional().catch(undefined),
 })

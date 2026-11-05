@@ -11,6 +11,9 @@ import type { PayslipFigures } from '@teremu/shared'
 export const useInvoicesStore = defineStore('invoices', () => {
   const invoices = ref<Invoice[]>([])
   const loading = ref(false)
+  /** A list load has completed for this location (ok or not): until then
+   * an empty list is "not here yet" — pages hold their empty states. */
+  const loaded = ref(false)
   const error = ref<string | null>(null)
 
   const pending = computed(() =>
@@ -19,7 +22,9 @@ export const useInvoicesStore = defineStore('invoices', () => {
   const triageCount = computed(() => pending.value.length)
   const approved = computed(() => invoices.value.filter((i) => i.status === 'approved'))
   const discarded = computed(() => invoices.value.filter((i) => i.status === 'discarded'))
-  const byId = computed(() => new Map(invoices.value.map((i) => [i.id, i])))
+  /** Documents read one by one from outside the loaded window (refreshOne). */
+  const extras = ref(new Map<string, Invoice>())
+  const byId = computed(() => new Map([...extras.value, ...invoices.value.map((i) => [i.id, i] as const)]))
 
   // The list is the heaviest payload in the app (every invoice with its
   // lines — ~220 KB for a real month). Callers that fire together (the
@@ -81,16 +86,30 @@ export const useInvoicesStore = defineStore('invoices', () => {
         error.value = res.error
       }
       loading.value = false
+      loaded.value = true
     })().finally(() => {
       if (gen === generation) inFlight = null
     })
     return inFlight
   }
 
-  /** Re-read ONE invoice (e.g. a scan still processing) instead of the list. */
-  async function refreshOne(id: string): Promise<void> {
+  /**
+   * Re-read ONE invoice instead of the list: a scan still processing, or a
+   * document outside the loaded window — an expense row links the bill it
+   * was approved from, and expenses load 366 days while the list loads
+   * 180. One the list does not hold is kept in `extras` (merged into
+   * `byId`, never into the list's own views), so the next list refresh
+   * does not drop it. 'not_found' = the API answered 404 (deleted, or not
+   * this location's); 'error' = anything else (offline, 5xx) — worth a retry.
+   */
+  async function refreshOne(id: string): Promise<'ok' | 'not_found' | 'error'> {
+    const gen = generation
     const res = await apiFetch<Invoice>(`/invoices/${id}`, undefined, invoiceSchema)
-    if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
+    if (gen !== generation) return 'error' // location switched mid-read: drop it
+    if (!res.ok) return res.status === 404 ? 'not_found' : 'error'
+    if (invoices.value.some((i) => i.id === id)) invoices.value = replaceById(invoices.value, id, res.data)
+    else extras.value = new Map(extras.value).set(id, res.data)
+    return 'ok'
   }
 
   /**
@@ -338,7 +357,9 @@ export const useInvoicesStore = defineStore('invoices', () => {
     generation += 1
     inFlight = null
     loading.value = false
+    loaded.value = false
     invoices.value = []
+    extras.value = new Map()
     loadedAt = 0
     // rangeDays stays: it follows the range tabs, not the location.
     partial.value = false
@@ -350,6 +371,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
   return {
     invoices,
     loading,
+    loaded,
     error,
     pending,
     triageCount,

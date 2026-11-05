@@ -17,6 +17,7 @@ import {
 } from '../lib/domain'
 import { useRange } from '../composables/useRange'
 import MiniBars from './MiniBars.vue'
+import PageLoader from './PageLoader.vue'
 
 /**
  * Dashboard → Providers tab: the whole vendor directory inline, each
@@ -69,6 +70,8 @@ const vendorExpenses = computed(() =>
   expandedKey.value ? vendorExpensesFor(kitchen.expenses, expandedKey.value) : [],
 )
 const supplied = computed(() => vendorSuppliedLines(vendorInvoices.value))
+// Documents open in Triage: linked only for a member who may read it.
+const docLink = (id: string | null | undefined): string | null => (id && auth.can('triage') ? `/triage/${id}` : null)
 
 // wa.me needs an international number: a phone typed without a country
 // code gets the restaurant's (src/lib/phone.ts, B5).
@@ -78,7 +81,8 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
 
 <template>
   <div class="space-y-3">
-    <div v-if="all.length === 0" class="card py-10 text-center text-sm text-smoke">
+    <PageLoader v-if="!invoicesStore.loaded && all.length === 0" :cards="0" :lines="5" />
+    <div v-else-if="all.length === 0" class="card py-10 text-center text-sm text-smoke">
       {{ t('vendors.empty') }}
     </div>
 
@@ -196,32 +200,38 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
             <div v-if="vendorInvoices.length" class="text-xs">
               <div class="mb-1 font-semibold text-smoke">{{ t('vendors.detail.receiptsTitle') }}</div>
               <div class="divide-y divide-gray-100">
-                <RouterLink
+                <component
+                  :is="docLink(inv.id) ? RouterLink : 'div'"
                   v-for="inv in vendorInvoices.slice(0, 3)"
                   :key="inv.id"
-                  :to="`/triage/${inv.id}`"
-                  class="flex items-center justify-between py-1.5 hover:text-ember-700"
+                  :to="docLink(inv.id) ?? undefined"
+                  class="flex items-center justify-between py-1.5"
+                  :class="docLink(inv.id) ? 'hover:text-ember-700' : ''"
                 >
                   <span>
                     {{ inv.invoiceDate ? d(new Date(inv.invoiceDate + 'T12:00:00'), 'short') : '—' }}
-                    · {{ t('vendors.detail.items', { n: inv.lineItems.length }) }}
+                    · {{ t('vendors.detail.items', { n: inv.lineItems.length }, inv.lineItems.length) }}
                   </span>
                   <span class="font-semibold">{{ n(inv.total ?? 0, 'currency') }}</span>
-                </RouterLink>
+                </component>
               </div>
             </div>
 
             <div v-if="vendorExpenses.length" class="text-xs">
               <div class="mb-1 font-semibold text-smoke">{{ t('vendors.detail.expensesTitle') }}</div>
               <div class="divide-y divide-gray-100">
-                <div
+                <!-- A bill approved as an expense opens its document; manual entries don't link. -->
+                <component
+                  :is="docLink(e.invoiceId) ? RouterLink : 'div'"
                   v-for="e in vendorExpenses.slice(0, 3)"
                   :key="e.id"
+                  :to="docLink(e.invoiceId) ?? undefined"
                   class="flex items-center justify-between py-1.5"
+                  :class="docLink(e.invoiceId) ? 'hover:text-ember-700' : ''"
                 >
                   <span>{{ e.tag }} · {{ d(new Date(e.date + 'T12:00:00'), 'short') }}</span>
                   <span class="font-semibold">{{ n(e.amount, 'currency') }}</span>
-                </div>
+                </component>
               </div>
             </div>
 

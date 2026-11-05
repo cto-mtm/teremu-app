@@ -146,14 +146,60 @@ export interface TaxBlockDoc {
   subtotal?: number | null;
   discount?: number | null;
   linePricesIncludeTax?: boolean;
-  taxes?: readonly unknown[] | null;
+  taxes?: readonly { amount: number; kind?: TaxKind }[] | null;
   warnings?: readonly string[];
+}
+
+/** The tax identity's relative tolerance (linesFitTaxIdentity). */
+const IDENTITY_REL = 0.001;
+
+/** Money to the cent. */
+export const roundCents = (x: number): number => Math.round(x * 100) / 100;
+
+/** Σ taxes as they act on the total: a withholding is kept back by the buyer. */
+export const sumSignedTaxes = (taxes: readonly { amount: number; kind?: TaxKind }[]): number =>
+  roundCents(taxes.reduce((s, t) => s + (t.kind === "withholding" ? -t.amount : t.amount), 0));
+
+/**
+ * The identity that does not need the subtotal: net lines (less the
+ * printed discount) + Σ taxes = the printed total. Only for net lines with
+ * taxes that move the total: lines that already add up to the total are
+ * gross (or the taxes are ~0), and then the identity tells nothing.
+ */
+export function linesFitTaxIdentity(lineSum: number, doc: Omit<TaxBlockDoc, "subtotal" | "warnings">): boolean {
+  const total = doc.total ?? 0;
+  if (doc.linePricesIncludeTax || !doc.taxes?.length || !(total > 0) || !(lineSum > 0)) return false;
+  const net = lineSum - (doc.discount ?? 0);
+  if (nearAmount(net, total, total)) return false;
+  // Tighter than nearAmount's 0.5 %: the identity overrides a printed
+  // figure, so on a big invoice a missing line (50 on 12.100) must not
+  // pass as cent rounding. 0.1 % still absorbs per-line rounding.
+  return Math.abs(net + sumSignedTaxes(doc.taxes) - total) <= Math.max(TAX_TOLERANCE.abs, total * IDENTITY_REL);
+}
+
+/**
+ * THE subtotal repair (docs/client-feedback-2026-11-plan.md #7), one rule
+ * for extraction (functions taxes.ts repairSubtotal) and approval / the
+ * Triage preview (keepsTaxBlock): when the net lines − discount + Σ taxes
+ * add up to the printed total but the printed subtotal + Σ taxes do not,
+ * every figure but the subtotal agrees, and the subtotal is Σ lines −
+ * discount. A real ticket: subtotal read 551,70, lines 531,70, IVA 18,32 +
+ * 73,19, total 623,21. A missing subtotal is derived the same way when
+ * the identity holds. null = no repair (the printed subtotal stands, or
+ * the block really disagrees and stays flagged). Gross-printed lines are
+ * never repaired.
+ */
+export function repairedSubtotal(lineSum: number, doc: Omit<TaxBlockDoc, "warnings">): number | null {
+  if (!linesFitTaxIdentity(lineSum, doc)) return null;
+  const total = doc.total ?? 0;
+  if (doc.subtotal != null && nearAmount(doc.subtotal + sumSignedTaxes(doc.taxes ?? []), total, total)) return null;
+  return roundCents(lineSum - (doc.discount ?? 0));
 }
 
 /**
  * Do the lines (their sum) still add up to what the block says they
  * should — the subtotal before discount for net lines, the total for
- * gross-printed ones? Triage highlights the opposite ("linesDiffer").
+ * gross-printed ones?
  */
 export function linesMatchTaxBlock(lineSum: number, doc: Omit<TaxBlockDoc, "taxes" | "warnings">): boolean {
   const basis = doc.linePricesIncludeTax ? (doc.total ?? 0) : (doc.subtotal ?? doc.total ?? 0);
@@ -161,24 +207,46 @@ export function linesMatchTaxBlock(lineSum: number, doc: Omit<TaxBlockDoc, "taxe
   return nearAmount(lineSum, expected, expected);
 }
 
+export interface KeptBlock {
+  /** Approval stores the printed total and block (else re-sums the lines). */
+  keep: boolean;
+  total: number;
+  /** The subtotal approval stores: the reviewer's, the repaired one, or the printed one. */
+  subtotal: number | null;
+  /** The lines match that subtotal — Triage highlights `!linesMatch`. */
+  linesMatch: boolean;
+  /** The subtotal was repaired (repairedSubtotal). */
+  repaired: boolean;
+}
+
 /**
  * Whether an approval keeps the PRINTED total and block (#7): the document
  * has one, OCR raised no doubt about it — unless the reviewer corrected the
- * printed total / subtotal, a human check — and the reviewed lines still
- * match it. Otherwise approval re-sums the lines and drops the block.
+ * printed total / subtotal (a human check), or the doubt was a subtotal
+ * repairedSubtotal fixes (a document extracted before the repair moved to
+ * extraction gets the same outcome) — and the reviewed lines still match
+ * it. Otherwise approval re-sums the lines and drops the block. A subtotal
+ * the reviewer typed is never repaired. Triage's preview reads the same
+ * result, so its highlight and the approval agree.
  */
 export function keepsTaxBlock(
   doc: TaxBlockDoc,
   lineSum: number,
   reviewer: { total?: number; subtotal?: number } = {},
-): { keep: boolean; total: number; subtotal: number | null } {
+): KeptBlock {
   const total = reviewer.total ?? doc.total ?? 0;
-  const subtotal = reviewer.subtotal ?? doc.subtotal ?? null;
   const corrected = reviewer.total !== undefined || reviewer.subtotal !== undefined;
-  const keep =
-    hasTaxBlock(doc) &&
-    total > 0 &&
-    (corrected || !(doc.warnings ?? []).some((w) => TAX_BLOCK_DOUBTS.includes(w))) &&
-    linesMatchTaxBlock(lineSum, { total, subtotal, discount: doc.discount, linePricesIncludeTax: doc.linePricesIncludeTax });
-  return { keep, total, subtotal };
+  const block = {
+    total,
+    subtotal: reviewer.subtotal ?? doc.subtotal ?? null,
+    discount: doc.discount,
+    linePricesIncludeTax: doc.linePricesIncludeTax,
+    taxes: doc.taxes,
+  };
+  const fixed = reviewer.subtotal === undefined ? repairedSubtotal(lineSum, block) : null;
+  const subtotal = fixed ?? block.subtotal;
+  const linesMatch = linesMatchTaxBlock(lineSum, { ...block, subtotal });
+  const trusted = fixed != null || corrected || !(doc.warnings ?? []).some((w) => TAX_BLOCK_DOUBTS.includes(w));
+  const keep = hasTaxBlock(doc) && total > 0 && trusted && linesMatch;
+  return { keep, total, subtotal, linesMatch, repaired: fixed != null };
 }

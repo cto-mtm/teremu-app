@@ -46,7 +46,8 @@ const BASE_URL =
 /** For the one client that does not go through apiFetch: the assistant's streaming transport. */
 export const API_BASE_URL = BASE_URL
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string }
+/** `status` = the HTTP status of an error response; absent for a network failure. */
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string; status?: number }
 
 // ── Internal shared request handler ─────────────────────────────────
 // Deduplicated from apiFetch/apiUpload: auth headers, fetch, JSON parse,
@@ -85,7 +86,7 @@ async function _request<T>(
     })
     const body: unknown = await res.json().catch(() => null)
     if (!res.ok) {
-      return { ok: false, error: extractError(body, res.status) }
+      return { ok: false, error: extractError(body, res.status), status: res.status }
     }
     if (schema) {
       const parsed = schema.safeParse(body)

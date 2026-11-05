@@ -1,4 +1,4 @@
-import { hasTaxBlock, isRateTaxKind, keepsTaxBlock, linesMatchTaxBlock, nearAmount } from "@teremu/shared";
+import { hasTaxBlock, isRateTaxKind, keepsTaxBlock, nearAmount, repairedSubtotal, roundCents as r2, sumSignedTaxes } from "@teremu/shared";
 import type { Category, InvoiceDoc, LineItem, Subcategory, TaxAttribution, TaxLine } from "./models.js";
 import type { PurchaseRate, PurchaseTaxRule } from "./countries/types.js";
 
@@ -33,15 +33,13 @@ export const TAX_MISMATCH = "tax_mismatch";
 export const DISCOUNT_UNCLEAR = "discount_unclear";
 export const CATEGORY_SUSPECT = "category_suspect";
 
-const r2 = (x: number): number => Math.round(x * 100) / 100;
 /** Within 0.5 % of `ref`, or 5 cents — the shared money tolerance
  * (@teremu/shared TAX_TOLERANCE), so Triage's highlight agrees. */
 export const near = nearAmount;
 export { hasTaxBlock };
 
-/** A tax row's effect on the total: a withholding is kept back by the buyer. */
-export const signedTax = (t: Pick<TaxLine, "amount" | "kind">): number => (t.kind === "withholding" ? -t.amount : t.amount);
-export const sumTaxes = (taxes: readonly Pick<TaxLine, "amount" | "kind">[]): number => r2(taxes.reduce((s, t) => s + signedTax(t), 0));
+/** Σ taxes as they act on the total (withholdings subtract) — shared. */
+export const sumTaxes = (taxes: readonly Pick<TaxLine, "amount" | "kind">[]): number => sumSignedTaxes(taxes);
 
 /** Rows that are the market's VAT / sales tax (isRateTaxKind, shared). */
 export const isRateTax = (t: Pick<TaxLine, "kind">): boolean => isRateTaxKind(t.kind);
@@ -80,6 +78,26 @@ export function completeTaxBlock(block: TaxBlock, total: number): { block: TaxBl
     gross = subtotal;
   }
   return { block: { ...block, taxes, subtotal }, total: gross };
+}
+
+export const SUBTOTAL_REPAIRED = "subtotal_repaired";
+
+/**
+ * A misread subtotal, repaired at extraction — before the block is checked
+ * or attributed (its exempt group is subtotal − printed bases) — by THE
+ * rule (@teremu/shared repairedSubtotal): net lines − discount + Σ taxes =
+ * total while subtotal + Σ taxes ≠ total → subtotal := Σ lines − discount.
+ * `read` = the figure the model read, for the reviewer's notice
+ * (`subtotal_repaired`); absent = nothing repaired, the block as it came.
+ */
+export function repairSubtotal(
+  lines: readonly Pick<LineItem, "total">[],
+  total: number,
+  block: TaxBlock,
+): { block: TaxBlock; read?: number | null } {
+  const fixed = repairedSubtotal(lineSum(lines), { ...block, total });
+  if (fixed == null) return { block };
+  return { block: { ...block, subtotal: fixed }, read: block.subtotal };
 }
 
 /**
@@ -264,12 +282,6 @@ export const netUnitPrice = (unitPrice: number, taxRate: number | null | undefin
   gross && taxRate != null && taxRate > 0 ? +(unitPrice / (1 + taxRate / 100)).toFixed(4) : unitPrice;
 
 type BlockFields = Pick<InvoiceDoc, "total" | "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">;
-
-/** Do the reviewed lines still match the block (shared — Triage's highlight). */
-export const linesMatchBlock = (
-  lines: readonly Pick<LineItem, "total">[],
-  block: Pick<InvoiceDoc, "total" | "subtotal" | "discount" | "linePricesIncludeTax">,
-): boolean => linesMatchTaxBlock(lineSum(lines), block);
 
 export interface ApprovedTotals extends Partial<BlockFields> {
   total: number;

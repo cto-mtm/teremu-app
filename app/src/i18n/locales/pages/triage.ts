@@ -1,5 +1,8 @@
 const es = {
   title: 'Bandeja de triaje',
+  // A link to a document that no longer exists (or another location's).
+  notFound: 'No encontramos este documento.',
+  loadFailed: 'No se pudo cargar este documento. Comprueba la conexión y reinténtalo.',
   info: {
     open: '¿Qué es esto?',
     close: 'Cerrar',
@@ -15,7 +18,7 @@ const es = {
   reading: 'Leyendo factura…',
   processingHint: 'La IA está digitalizando este recibo',
   stuck: 'Está tardando más de lo normal — toca para reintentar.',
-  itemsSummary: '{n} artículos · {total} · {date}',
+  itemsSummary: '{n} artículo · {total} · {date} | {n} artículos · {total} · {date}',
   // The card's gross total carries tax (#7); the breakdown is on the detail page.
   taxIncl: {
     vat: 'IVA incl.',
@@ -105,6 +108,7 @@ const es = {
       tax_mismatch: 'La base más los impuestos no da el total impreso, o el ticket trae precios con IVA que no hemos podido separar — compara el bloque de totales con la imagen.',
       no_lines: 'Hemos leído el total pero ninguna línea. Añade la línea (o las líneas) a mano o apruébalo como gasto.',
       discount_unclear: 'El documento imprime un descuento que no cuadra con las líneas y la base — compruébalo con la imagen.',
+      subtotal_repaired: 'La base impresa se leyó como {read}, pero las líneas más los impuestos dan el total impreso: usamos la suma de las líneas ({sum}). Compruébalo con la imagen (unos portes o una fianza fuera de las líneas también lo explicarían).',
       category_suspect: 'Para que cuadren las bases por tipo de IVA, una línea marcada tiene que ir a otro tipo: probablemente su categoría está mal (p. ej. una bebida como seco).',
       employer_cost_missing: 'El documento no trae el coste empresa (bruto + Seguridad Social a cargo de la empresa): se registrará el bruto. Escríbelo si lo tienes.',
       payslip_math: 'Las cifras no cuadran: el neto supera al bruto, o el coste empresa es menor que el bruto. Compáralas con la imagen.',
@@ -207,6 +211,8 @@ const es = {
 // Typed against es: a missing or extra key here is a compile error.
 const en: typeof es = {
   title: 'Triage Inbox',
+  notFound: "We couldn't find this document.",
+  loadFailed: "This document couldn't be loaded. Check your connection and try again.",
   info: {
     open: "What's this?",
     close: 'Close',
@@ -221,7 +227,7 @@ const en: typeof es = {
   reading: 'Reading invoice…',
   processingHint: 'AI is digitizing this receipt',
   stuck: 'Taking longer than usual — tap to retry.',
-  itemsSummary: '{n} items · {total} · {date}',
+  itemsSummary: '{n} item · {total} · {date} | {n} items · {total} · {date}',
   taxIncl: {
     vat: 'VAT incl.',
     sales: 'tax incl.',
@@ -308,6 +314,7 @@ const en: typeof es = {
       tax_mismatch: "The subtotal plus taxes doesn't give the printed total, or the receipt prints tax-inclusive prices we couldn't split — compare the totals block against the image.",
       no_lines: 'We read the total but no lines. Add the line(s) by hand, or approve it as an expense.',
       discount_unclear: "The document prints a discount that doesn't agree with the lines and the subtotal — check it against the image.",
+      subtotal_repaired: "The printed subtotal was read as {read}, but the lines plus taxes add up to the printed total: we use the line sum ({sum}). Check it against the image (freight or a deposit outside the lines would also explain it).",
       category_suspect: 'To make the per-rate tax bases add up, a highlighted line has to move to another rate: its category is probably wrong (e.g. a drink filed as dry goods).',
       employer_cost_missing: "The document doesn't show the employer cost (gross + the employer's payroll taxes): the gross will be filed. Type it in if you have it.",
       payslip_math: "The figures don't add up: net is above gross, or the employer cost is below gross. Compare them with the image.",

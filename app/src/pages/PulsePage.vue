@@ -287,6 +287,10 @@ function unattributedOf(en: Entry): { amount: number; count: number; provider: s
   return r.unattributed && r.unattributed.count > 0 ? { ...r.unattributed, provider: r.provider ?? 'square' } : null
 }
 
+/** The scanned document an expense was approved from, if any. */
+const docOf = (en: Entry): string | null =>
+  en.kind === 'expense' && auth.can('triage') ? ((en.raw as ExpenseEntry).invoiceId ?? null) : null
+
 function entryLabel(en: Entry): string {
   if (isPos(en)) return t('pulse.posRevenue')
   if (en.kind === 'revenue') return t('pulse.legendRevenue')
@@ -589,12 +593,12 @@ watch(showExpense, (open) => {
       <div class="min-w-0">
         <div class="text-sm font-semibold">{{ t('pulse.pendingNotes') }}</div>
         <div class="text-xs text-smoke">
-          {{ t('pulse.pendingNotesDetail', { n: realtime.pendingCount }) }}
+          {{ t('pulse.pendingNotesDetail', { n: realtime.pendingCount }, realtime.pendingCount) }}
           <template v-if="realtime.oldestPending">
             · {{ t('pulse.pendingOldest', { date: d(new Date(realtime.oldestPending + 'T12:00:00'), 'short') }) }}
           </template>
           <template v-if="realtime.unvaluedLines">
-            · {{ t('pulse.pendingUnvalued', { n: realtime.unvaluedLines }) }}
+            · {{ t('pulse.pendingUnvalued', { n: realtime.unvaluedLines }, realtime.unvaluedLines) }}
           </template>
         </div>
       </div>
@@ -807,17 +811,25 @@ watch(showExpense, (open) => {
       <div class="px-4 pt-3 pb-1 text-sm font-semibold">{{ t('pulse.entriesTitle') }}</div>
       <div class="divide-y divide-gray-100">
         <div v-for="en in entries" :key="en.kind + en.id" class="flex items-center gap-3 px-4 py-2.5">
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-sm font-medium">{{ entryLabel(en) }}</div>
+          <!-- An expense approved from a scanned bill opens that document;
+               Edit / Delete stay beside it (buttons can't sit in a link). -->
+          <component
+            :is="docOf(en) ? RouterLink : 'div'"
+            :to="docOf(en) ? `/triage/${docOf(en)}` : undefined"
+            class="group min-w-0 flex-1"
+          >
+            <div class="truncate text-sm font-medium" :class="docOf(en) ? 'group-hover:text-ember-700' : ''">
+              {{ entryLabel(en) }}<span v-if="docOf(en)" class="ml-1 text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+            </div>
             <div class="text-xs text-smoke">{{ d(new Date(en.date + 'T12:00:00'), 'short') }}</div>
             <RouterLink
               v-if="unattributedOf(en)"
               :to="`/integrations/${unattributedOf(en)!.provider}`"
               class="text-xs font-medium text-ember hover:underline"
             >
-              {{ t('pulse.posUnattributed', { amount: n(unattributedOf(en)!.amount, 'currency'), count: unattributedOf(en)!.count }) }}
+              {{ t('pulse.posUnattributed', { amount: n(unattributedOf(en)!.amount, 'currency'), count: unattributedOf(en)!.count }, unattributedOf(en)!.count) }}
             </RouterLink>
-          </div>
+          </component>
           <div class="shrink-0 text-sm font-semibold" :class="en.kind === 'revenue' ? 'text-herb-700' : ''">
             {{ en.kind === 'revenue' ? '+' : '−' }}{{ n(en.amount, 'currency') }}
           </div>

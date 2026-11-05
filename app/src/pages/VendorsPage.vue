@@ -57,7 +57,7 @@ const vendors = computed(() => {
   <div class="space-y-4">
     <h1 class="text-xl font-bold">{{ t('vendors.title') }}</h1>
 
-    <PageLoader v-if="invoicesStore.loading && !all.length" :cards="0" :lines="5" />
+    <PageLoader v-if="!invoicesStore.loaded || (invoicesStore.loading && !all.length)" :cards="0" :lines="5" />
 
     <div v-else-if="all.length > 0" class="flex flex-wrap gap-2">
       <input v-model="search" class="input min-w-40 flex-1" :placeholder="t('common.filter.search')" />
@@ -77,10 +77,10 @@ const vendors = computed(() => {
       </select>
     </div>
 
-    <div v-if="!invoicesStore.loading && all.length === 0" class="card py-10 text-center text-sm text-smoke">
+    <div v-if="invoicesStore.loaded && !invoicesStore.loading && all.length === 0" class="card py-10 text-center text-sm text-smoke">
       {{ t('vendors.empty') }}
     </div>
-    <div v-else-if="vendors.length === 0" class="card py-8 text-center text-sm text-smoke">
+    <div v-else-if="all.length > 0 && vendors.length === 0" class="card py-8 text-center text-sm text-smoke">
       {{ t('common.filter.noResults') }}
     </div>
 

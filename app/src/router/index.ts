@@ -15,15 +15,18 @@ import PageLoadError from '../components/PageLoadError.vue'
 // was built against are gone — one retry, then PageLoadError reloads the
 // app onto the new files (once) instead of leaving a blank page.
 const loaders: (() => Promise<unknown>)[] = []
+const loaderOf = new WeakMap<Component, () => Promise<unknown>>()
 function page(loader: () => Promise<{ default: Component }>): Component {
   loaders.push(loader)
-  return defineAsyncComponent({
+  const component = defineAsyncComponent({
     loader,
     loadingComponent: () => h(PageLoader, { cards: 0, lines: 4 }),
     delay: 150,
     errorComponent: PageLoadError,
     onError: (_err, retry, fail, attempts) => (attempts <= 1 ? retry() : fail()),
   })
+  loaderOf.set(component, loader)
+  return component
 }
 
 const router = createRouter({
@@ -115,7 +118,18 @@ export const FALLBACK_ORDER: { name: string; area: PermArea }[] = [
 // would send a new location's owner back to setup mid-task.
 export const SETUP_EXEMPT = new Set(['restaurant-setup', 'settings', 'pricing', 'pos-links', 'login', 'privacy', 'terms', 'not-found'])
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
+  // Cold load: start the landing page's code now, alongside the auth
+  // restore and GET /me the guard waits on below — otherwise its download
+  // only begins once the route commits, after both (a serial step on
+  // every full page load, and the longest one on the Vite dev server,
+  // which serves the page's module graph unbundled).
+  if (from === START_LOCATION) {
+    for (const record of to.matched) {
+      const load = record.components?.default && loaderOf.get(record.components.default)
+      if (load) void load().catch(() => {})
+    }
+  }
   const auth = useAuthStore()
   await auth.whenReady()
   if (!auth.user && !PUBLIC.has(String(to.name))) {

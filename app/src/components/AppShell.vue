@@ -135,8 +135,14 @@ const isActive = (to: string): boolean =>
 // a range past the list's own 180 days (Year) widens what the store
 // pages through. Registered before the data watcher so the first load
 // already uses it. (Revenue and expenses always load 366 days.)
+// Only once /me has landed: before it the plan is unknown, so a Free
+// owner's stored Year range read as 366 days and widened the boot load
+// past the 12 weeks that plan's charts show. 0 until then — this watcher
+// is created before the data one, so on the profile's arrival it runs
+// first, in the same flush, and the first load already has the window.
 const { days: rangeDays } = useRange()
-watch(rangeDays, (days) => void invoicesStore.ensureDays(days), { immediate: true })
+const loadDays = computed(() => (authStore.profile ? rangeDays.value : 0))
+watch(loadDays, (days) => void invoicesStore.ensureDays(days), { immediate: true })
 
 // Load the member's data when WHO/WHERE they are changes — the location,
 // role or perms — and only hit endpoints they can read. Keyed on that

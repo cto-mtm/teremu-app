@@ -89,6 +89,10 @@ async function saveContact(): Promise<void> {
 // Shared domain helpers — the dashboard's Providers tab derives the
 // same views, so the two surfaces can never drift.
 const vendorExpenses = computed(() => vendorExpensesFor(kitchen.expenses, key.value))
+// Documents open in Triage: only linked for a member who may read it
+// (otherwise the route guard would bounce the click elsewhere).
+const canOpenDocs = computed(() => auth.can('triage'))
+const docLink = (id: string | null | undefined): string | null => (id && canOpenDocs.value ? `/triage/${id}` : null)
 const invoices = computed(() => vendorInvoicesFor(invoicesStore.invoices, key.value))
 const supplied = computed(() => vendorSuppliedLines(invoices.value))
 </script>
@@ -161,15 +165,28 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
     <div v-if="vendorExpenses.length" class="card p-0">
       <div class="px-4 pt-3 pb-1 text-sm font-semibold">{{ t('vendors.detail.expensesTitle') }}</div>
       <div class="divide-y divide-gray-100">
-        <div v-for="e in vendorExpenses" :key="e.id" class="flex items-center justify-between px-4 py-3">
+        <!-- A bill approved as an expense opens its document (read-only,
+             with the photo); a manual entry has none to open. -->
+        <component
+          :is="docLink(e.invoiceId) ? RouterLink : 'div'"
+          v-for="e in vendorExpenses"
+          :key="e.id"
+          :to="docLink(e.invoiceId) ?? undefined"
+          class="group flex items-center justify-between gap-2 px-4 py-3"
+          :class="docLink(e.invoiceId) ? 'hover:bg-gray-50' : ''"
+          data-testid="vendor-expense-row"
+        >
           <div class="min-w-0">
             <div class="text-sm font-medium">{{ e.tag }}</div>
             <div class="truncate text-xs text-smoke">
               {{ d(new Date(e.date + 'T12:00:00'), 'short') }}<template v-if="e.note"> · {{ e.note }}</template>
             </div>
           </div>
-          <div class="shrink-0 text-sm font-semibold">{{ n(e.amount, 'currency') }}</div>
-        </div>
+          <div class="flex shrink-0 items-center gap-2 text-sm font-semibold">
+            {{ n(e.amount, 'currency') }}
+            <span v-if="docLink(e.invoiceId)" class="text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+          </div>
+        </component>
       </div>
     </div>
 
@@ -177,20 +194,25 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
       <div class="px-4 pt-3 pb-1 text-sm font-semibold">{{ t('vendors.detail.receiptsTitle') }}</div>
       <div class="divide-y divide-gray-100">
         <!-- Clickable: opens the read-only receipt with the original photo -->
-        <RouterLink
+        <component
+          :is="docLink(inv.id) ? RouterLink : 'div'"
           v-for="inv in invoices"
           :key="inv.id"
-          :to="`/triage/${inv.id}`"
-          class="flex items-center justify-between px-4 py-3 hover:bg-gray-50"
+          :to="docLink(inv.id) ?? undefined"
+          class="group flex items-center justify-between gap-2 px-4 py-3"
+          :class="docLink(inv.id) ? 'hover:bg-gray-50' : ''"
         >
           <div>
             <div class="text-sm font-medium">
               {{ inv.invoiceDate ? d(new Date(inv.invoiceDate + 'T12:00:00'), 'short') : '—' }}
             </div>
-            <div class="text-xs text-smoke">{{ t('vendors.detail.items', { n: inv.lineItems.length }) }}</div>
+            <div class="text-xs text-smoke">{{ t('vendors.detail.items', { n: inv.lineItems.length }, inv.lineItems.length) }}</div>
           </div>
-          <div class="text-sm font-semibold">{{ n(inv.total ?? 0, 'currency') }}</div>
-        </RouterLink>
+          <div class="flex shrink-0 items-center gap-2 text-sm font-semibold">
+            {{ n(inv.total ?? 0, 'currency') }}
+            <span v-if="docLink(inv.id)" class="text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+          </div>
+        </component>
       </div>
     </div>
 

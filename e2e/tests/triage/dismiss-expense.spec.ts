@@ -62,5 +62,14 @@ test.describe('Triage housekeeping', () => {
     await card.click()
     await expect(page.getByRole('heading', { name: vendor, level: 1 })).toBeVisible()
     await expect(page.getByText('Gastos', { exact: true })).toBeVisible()
+
+    // The expense row came from this scan, so it opens it: the read-only
+    // document view, filed under the expense tag.
+    const expenseRow = page.getByTestId('vendor-expense-row').filter({ hasText: 'Fotografía' })
+    await expect(expenseRow).toHaveAttribute('href', `/triage/${id}`)
+    await expenseRow.click()
+    await expect(page).toHaveURL(new RegExp(`/triage/${id}$`))
+    await expect(page.getByText('Fotografía').first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Confirmar gasto' })).toBeHidden()
   })
 })

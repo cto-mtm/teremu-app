@@ -374,7 +374,7 @@ async function save(): Promise<void> {
       <BaseButton @click="estimateImported">✨ {{ t('menu.listing.estimate') }}</BaseButton>
     </div>
 
-    <PageLoader v-if="kitchen.loading && !kitchen.menuItems.length" :cards="0" :lines="4" />
+    <PageLoader v-if="!kitchen.loaded || (kitchen.loading && !kitchen.menuItems.length)" :cards="0" :lines="4" />
 
     <div v-else-if="(tab === 'preps' ? kitchen.preps : kitchen.dishes).length > 0" class="flex flex-wrap gap-2">
       <input v-model="search" class="input min-w-40 flex-1" :placeholder="t('common.filter.search')" />
@@ -387,11 +387,11 @@ async function save(): Promise<void> {
 
     <template v-if="tab === 'preps'">
       <p class="text-xs text-smoke">{{ t('menu.prep.intro') }}</p>
-      <div v-if="!kitchen.loading && kitchen.preps.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
+      <div v-if="kitchen.loaded && !kitchen.loading && kitchen.preps.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
         <p>{{ t('menu.prep.empty') }}</p>
         <BaseButton v-if="auth.can('menu', 'edit')" @click="openEditor('new')">+ {{ t('menu.addPrep') }}</BaseButton>
       </div>
-      <div v-else-if="prepRows.length === 0" class="card py-8 text-center text-sm text-smoke">
+      <div v-else-if="kitchen.loaded && search.trim() && prepRows.length === 0" class="card py-8 text-center text-sm text-smoke">
         {{ t('common.filter.noResults') }}
       </div>
       <div class="space-y-2">
@@ -424,7 +424,7 @@ async function save(): Promise<void> {
     </template>
 
     <template v-else>
-    <div v-if="!kitchen.loading && kitchen.dishes.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
+    <div v-if="kitchen.loaded && !kitchen.loading && kitchen.dishes.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
       <p>{{ t('menu.empty') }}</p>
       <BaseButton v-if="auth.can('menu', 'edit')" @click="wizardOpen = true">
         <span class="inline-flex items-center gap-1.5">
@@ -442,7 +442,7 @@ async function save(): Promise<void> {
         </RouterLink>
       </div>
     </div>
-    <div v-else-if="rows.length === 0" class="card py-8 text-center text-sm text-smoke">
+    <div v-else-if="kitchen.loaded && search.trim() && rows.length === 0" class="card py-8 text-center text-sm text-smoke">
       {{ t('common.filter.noResults') }}
     </div>
 
