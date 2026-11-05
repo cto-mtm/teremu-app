@@ -4,7 +4,7 @@ import type { PosProvider } from "../models.js";
 import { RequestError } from "../pipeline.js";
 import { decrypt, encrypt, encryptionConfigured } from "./crypto.js";
 import { adapterFor } from "./index.js";
-import { PosAuthError, type PosAdapter, type PosCredentials } from "./types.js";
+import { PosAuthError, PosProviderError, type PosAdapter, type PosCredentials } from "./types.js";
 
 /**
  * POS persistence shared by the engine modules (connections, catalog;
@@ -131,7 +131,8 @@ export async function markNeedsReauth(connId: string): Promise<void> {
 
 /** Run `fn` with live credentials, refreshing first when they are about
  * to expire. A provider auth rejection flips the connection to
- * needs_reauth and surfaces as 409 pos_reauth. */
+ * needs_reauth and surfaces as 409 pos_reauth; a provider that is rate
+ * limiting or down surfaces as 429 pos_rate_limited / 503 pos_unavailable. */
 export async function withCredentials<T>(
   connId: string,
   fn: (credentials: PosCredentials, adapter: PosAdapter) => Promise<T>,
@@ -155,8 +156,18 @@ export async function withCredentials<T>(
     }
     return await fn(credentials, adapter);
   } catch (err) {
+    if (err instanceof PosProviderError) throw providerFailure(connId, err);
     if (!(err instanceof PosAuthError)) throw err;
     await markNeedsReauth(connId);
     throw new RequestError("pos_reauth", 409);
   }
+}
+
+/** A provider failure the owner can act on, as a code the app explains:
+ * rate limited (wait a minute) or down (try later). Anything else — a
+ * 4xx that means our request was wrong — stays an internal error. */
+function providerFailure(connId: string, err: PosProviderError): Error {
+  if (err.status !== 429 && err.status < 500) return err;
+  logger.warn("POS provider call failed", { connId, status: err.status, err: err.message });
+  return err.status === 429 ? new RequestError("pos_rate_limited", 429) : new RequestError("pos_unavailable", 503);
 }

@@ -4,11 +4,11 @@ import { logger } from "firebase-functions/v2";
 import { appReturnBase } from "../helpers/cors.js";
 import { CURRENCIES, DEFAULT_CURRENCY, memberDocSchema, POS_PROVIDERS, type PosProvider } from "../models.js";
 import { RequestError } from "../pipeline.js";
-import { pollFloorMs, syncOrders } from "./orders.js";
+import { pollFloorMs, syncNowRetryAt, syncOrders } from "./orders.js";
 import { projectDirtyDays } from "./project.js";
 import { getPlanInfo } from "../plan.js";
 import { can } from "../tenancy.js";
-import { pendingLinkCount, syncCatalog } from "./catalog.js";
+import { pendingLinkCount, syncCatalog, type MatchSummary } from "./catalog.js";
 import { decrypt, encrypt, encryptionConfigured, sealedWithOldKey } from "./crypto.js";
 import { adapterFor, oauthRedirectUrl } from "./index.js";
 import {
@@ -138,7 +138,7 @@ export type OAuthResult = "connected" | "forbidden" | "not_configured" | "invali
 export async function completeOAuth(
   callerUid: string,
   body: { state: string; code: string },
-): Promise<{ result: OAuthResult; rid?: string }> {
+): Promise<{ result: OAuthResult; rid?: string; catalog?: MatchSummary | null }> {
   const state = await consumeState(body.state);
   if (!state) return { result: "invalid_state" };
   if (state.uid !== callerUid) return { result: "forbidden" };
@@ -163,17 +163,19 @@ export async function completeOAuth(
   // No picker when there is nothing to pick: a single-location merchant,
   // or a same-merchant reconnect whose location still exists. A failure
   // (e.g. currency mismatch) just leaves it for the picker to explain.
+  // Bound here → the app's success card gets the catalog counts.
+  let catalog: MatchSummary | null | undefined;
   try {
     const integ = (await integrationRef(state.rid, state.provider).get()).data() as IntegrationDoc;
     const locations = (await adapter.listLocations(grant)).filter((l) => l.active);
     const pick = integ.locationExternalId ?? (locations.length === 1 ? locations[0].externalId : null);
     if (pick && locations.some((l) => l.externalId === pick)) {
-      await selectLocation(state.rid, state.provider, pick, locations);
+      catalog = (await selectLocation(state.rid, state.provider, pick, locations)).catalog;
     }
   } catch (err) {
     if (!(err instanceof RequestError)) logger.warn("POS location auto-select failed", { rid: state.rid, err });
   }
-  return { result: "connected", rid: state.rid };
+  return { result: "connected", rid: state.rid, ...(catalog !== undefined ? { catalog } : {}) };
 }
 
 /**
@@ -332,7 +334,7 @@ export async function selectLocation(
   provider: PosProvider,
   locationId: string,
   known?: PosLocation[],
-): Promise<IntegrationView> {
+): Promise<IntegrationView & { catalog: MatchSummary | null }> {
   const integ = await connectedIntegration(rid, provider);
   const locations = known ?? (await listLocations(rid, provider));
   const loc = locations.find((l) => l.externalId === locationId && l.active);
@@ -379,8 +381,9 @@ export async function selectLocation(
   // owner gets there. Best effort — the binding stands either way, and
   // "sync now" / the daily job retry.
   const { limits } = await getPlanInfo(rid);
+  let catalog: MatchSummary | null = null; // null: the pull failed, the daily job retries
   try {
-    await syncCatalog(rid, provider, { llm: limits.posAiMatching });
+    catalog = await syncCatalog(rid, provider, { llm: limits.posAiMatching });
   } catch (err) {
     logger.warn("POS catalog sync after location bind failed", { rid, provider, err });
   }
@@ -392,7 +395,9 @@ export async function selectLocation(
   } catch (err) {
     logger.warn("POS order import after location bind failed", { rid, provider, err });
   }
-  return (await listIntegrations(rid)).find((v) => v.provider === provider)!;
+  const view = (await listIntegrations(rid, { pollFloorMs: pollFloorMs(limits) })).find((v) => v.provider === provider)!;
+  // What the first catalog pull left in the queue, for the "connected" card.
+  return { ...view, catalog };
 }
 
 // ── Disconnect ──────────────────────────────────────────────────────
@@ -433,11 +438,20 @@ export interface IntegrationView {
   locationName: string | null;
   connectedAt: number | null;
   catalogSyncedAt: number | null;
+  /** When the last complete sales pass finished (null: never). */
+  lastSyncAt: number | null;
+  /** The initial sales import (BACKFILL_DAYS) is still running. */
+  backfilling: boolean;
+  /** "Sync now" is held by the plan's poll floor for this long (Free:
+   * hourly); null when it may run now. Same rule as `orders/sync`.
+   * Relative, so the client's clock doesn't matter. */
+  syncAvailableInMs: number | null;
   /** Catalog items waiting in the review queue. */
   pendingLinks: number;
 }
 
-export async function listIntegrations(rid: string): Promise<IntegrationView[]> {
+/** `pollFloorMs`: the restaurant's plan floor (`pollFloorMs(limits)`), for `syncAvailableInMs`. */
+export async function listIntegrations(rid: string, opts: { pollFloorMs: number }): Promise<IntegrationView[]> {
   return Promise.all(
     POS_PROVIDERS.map(async (provider): Promise<IntegrationView> => {
       const integ = (await integrationRef(rid, provider).get()).data() as IntegrationDoc | undefined;
@@ -455,8 +469,17 @@ export async function listIntegrations(rid: string): Promise<IntegrationView[]> 
         locationName: integ?.locationName ?? null,
         connectedAt: integ?.connectedAt ?? null,
         catalogSyncedAt: integ?.catalogSyncedAt ?? null,
+        lastSyncAt: integ?.lastSyncAt ?? null,
+        backfilling: integ?.status === "active" && (integ.orderSync?.backfilling ?? true),
+        syncAvailableInMs: heldForMs(integ, opts.pollFloorMs),
         pendingLinks,
       };
     }),
   );
+}
+
+function heldForMs(integ: IntegrationDoc | undefined, floorMs: number): number | null {
+  if (integ?.status !== "active") return null;
+  const wait = syncNowRetryAt(integ, floorMs) - Date.now();
+  return wait > 0 ? wait : null;
 }

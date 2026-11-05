@@ -82,10 +82,14 @@ const datetimeFormats = {
   es: {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
     weekday: { month: 'short', day: 'numeric' },
+    // A moment today or this week ("last synced"): day + time, no year.
+    dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
   },
   en: {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
     weekday: { month: 'short', day: 'numeric' },
+    // A moment today or this week ("last synced"): day + time, no year.
+    dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
   },
 } as const
 

@@ -1338,7 +1338,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
   if (head === "integrations") {
     if (m === "GET" && seg.length === 1) {
       if (!can(member, "integrations")) return forbidden(res);
-      return json(res, 200, await listIntegrations(rid));
+      return json(res, 200, await listIntegrations(rid, { pollFloorMs: pollFloorMs(planInfo.limits) }));
     }
     // Finish an OAuth connect. Not scoped to the active location or perms
     // here: completeOAuth checks the CALLER started this very flow, and

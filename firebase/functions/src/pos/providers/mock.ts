@@ -1,6 +1,7 @@
 import { getFirestore } from "firebase-admin/firestore";
 import {
   PosAuthError,
+  PosProviderError,
   type PosAdapter,
   type PosCatalogItem,
   type PosCredentials,
@@ -32,6 +33,10 @@ import {
  * Revocation: while `posMockRevoked/{merchantId}` exists, every
  * authenticated call answers like a revoked grant (PosAuthError) — how a
  * test sees the poll discover that the owner removed Teremu in the POS.
+ *
+ * Provider failure: while `posMockFailure/{merchantId}` = { status } exists,
+ * every authenticated call and token refresh fails with that HTTP status (PosProviderError)
+ * — 429 to simulate rate limiting, 5xx an outage.
  */
 
 const DAY_MS = 86_400_000;
@@ -109,8 +114,14 @@ const credentialsFor = (merchantId: string): PosCredentials => ({
 
 const merchantOf = (c: PosCredentials): string => c.secret.accessToken.replace(/^mock-access-/, "");
 
+async function assertUp(c: PosCredentials): Promise<void> {
+  const failure = await getFirestore().doc(`posMockFailure/${merchantOf(c)}`).get();
+  if (failure.exists) throw new PosProviderError(Number(failure.get("status")) || 503);
+}
+
 async function assertGranted(c: PosCredentials): Promise<void> {
   if ((await getFirestore().doc(`posMockRevoked/${merchantOf(c)}`).get()).exists) throw new PosAuthError();
+  await assertUp(c);
 }
 
 export const mockAdapter: PosAdapter = {
@@ -126,6 +137,7 @@ export const mockAdapter: PosAdapter = {
     },
   },
   async refresh(credentials) {
+    await assertUp(credentials); // a provider outage fails the token refresh too
     return { ...credentials, expiresAt: Date.now() + 30 * DAY_MS };
   },
   async revoke() {},

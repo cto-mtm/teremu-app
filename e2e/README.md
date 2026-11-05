@@ -52,6 +52,7 @@ e2e/
 │   ├── pantry.flow.ts       # create ingredient, read stock, physical count
 │   ├── menu.flow.ts         # create dish or prep (+ recipe lines, units)
 │   ├── plan.flow.ts         # setPlanEverywhere() — specs set the plan they need
+│   ├── pos.flow.ts          # setPosMockFailure() — make the mock POS rate-limit / fail
 │   └── invoice.flow.ts      # upload → wait for OCR → approve (golden path + per-scan-id helpers)
 └── tests/
     ├── auth.setup.ts        # sign in → skip "find your restaurant" → first-login tour → saves storageState

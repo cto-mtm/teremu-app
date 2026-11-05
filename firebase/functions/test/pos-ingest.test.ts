@@ -5,13 +5,16 @@ import {
   clearFirestore,
   col,
   get,
+  makeUserToken,
   post,
   seedIngredient,
+  seedMember,
   seedMenuItem,
   setPlan,
+  uniqueId,
   type Owner,
 } from "./helpers";
-import { connect, db, integration, proOwner, selectLocation } from "./pos-helpers";
+import { conn, connect, db, integration, NO_PERMS, proOwner, selectLocation } from "./pos-helpers";
 
 // Order ingestion edge cases on the deterministic mock provider
 // (docs/pos.md §Order ingestion): what happens to orders that are open,
@@ -182,6 +185,12 @@ describe("gating and catalog freshness", () => {
     const throttled = await syncNow(owner); // binding just polled
     expect(throttled.status).toBe(429);
     expect(throttled.body.error).toBe("pos_sync_throttled");
+    // Settings shows the same hold before the owner taps: how long until it lifts.
+    const asked = Date.now();
+    const held = (await get<{ provider: string; syncAvailableInMs: number | null }[]>("/integrations", owner.token)).body;
+    const wait = held.find((v) => v.provider === "square")?.syncAvailableInMs ?? 0;
+    expect(wait).toBeGreaterThan(55 * 60_000);
+    expect(Math.abs(asked + wait - throttled.body.retryAt)).toBeLessThan(10_000);
     expect(await entryOn(owner, date)).toBeUndefined();
 
     // A pass still in flight counts too: the scheduler is already on it.
@@ -247,5 +256,85 @@ describe("stale links (the projector's guard)", () => {
     await syncNow(owner);
     for (const e of await entries(owner)) expect(e.itemsSold).toEqual([{ menuItemId: dish.id, qty: 2 }]);
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6);
+  });
+});
+
+// The Settings card's sales line and "sync now" (docs/client-feedback-2026-11-plan.md §2).
+describe("sync status and provider failures", () => {
+  it("lists when sales last synced and whether the import is done; Pro is never held", async () => {
+    const before = Date.now();
+    const { owner } = await setup(); // binding ran the first pass (the fixture fits in one page)
+    const listed = await get<
+      { provider: string; lastSyncAt: number | null; backfilling: boolean; syncAvailableInMs: number | null }[]
+    >("/integrations", owner.token);
+    expect(listed.status).toBe(200);
+    const square = listed.body.find((v) => v.provider === "square")!;
+    expect(square.lastSyncAt).toBeGreaterThanOrEqual(before);
+    expect(square.backfilling).toBe(false);
+    expect(square.syncAvailableInMs).toBeNull();
+
+    const run = await syncNow(owner);
+    expect(run.status).toBe(200);
+    expect(run.body).toMatchObject({ caughtUp: true, stored: 0 });
+    expect(typeof run.body.projected).toBe("number");
+  });
+
+  it("a provider that rate limits or is down answers with a code the app can explain", async () => {
+    const { owner } = await setup();
+    const failure = db().doc("posMockFailure/mock-merchant");
+
+    await failure.set({ status: 429 });
+    const limited = await syncNow(owner);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toBe("pos_rate_limited");
+    const catalog = await post("/integrations/square/catalog/sync", owner.token, {}, owner.rid);
+    expect(catalog.status).toBe(429);
+    expect(catalog.body.error).toBe("pos_rate_limited");
+
+    await failure.set({ status: 503 });
+    const down = await syncNow(owner);
+    expect(down.status).toBe(503);
+    expect(down.body.error).toBe("pos_unavailable");
+    const locations = await get("/integrations/square/locations", owner.token);
+    expect(locations.status).toBe(503);
+    expect(locations.body.error).toBe("pos_unavailable");
+
+    // Neither is a revoked grant: the connection stays active.
+    const listed = (await get<{ provider: string; status: string }[]>("/integrations", owner.token)).body;
+    expect(listed.find((v) => v.provider === "square")?.status).toBe("active");
+
+    await failure.delete();
+    expect((await syncNow(owner)).status).toBe(200);
+  });
+
+  it("an expired token whose refresh hits a provider outage is a 503, not a reconnect", async () => {
+    const { owner } = await setup();
+    await conn().update({ expiresAt: Date.now() - 60_000 }); // must refresh before any call
+    await db().doc("posMockFailure/mock-merchant").set({ status: 502 });
+
+    const run = await syncNow(owner);
+    expect(run.status).toBe(503);
+    expect(run.body.error).toBe("pos_unavailable");
+    expect((await conn().get()).get("status")).toBe("active");
+    const listed = (await get<{ provider: string; status: string }[]>("/integrations", owner.token)).body;
+    expect(listed.find((v) => v.provider === "square")?.status).toBe("active");
+
+    // Once the provider is back, the refresh goes through and so does the sync.
+    await db().doc("posMockFailure/mock-merchant").delete();
+    expect((await syncNow(owner)).status).toBe(200);
+    expect((await conn().get()).get("expiresAt")).toBeGreaterThan(Date.now());
+  });
+
+  it("sync now needs a signed-in member with integrations edit", async () => {
+    const { owner } = await setup();
+    expect((await post("/integrations/square/orders/sync", undefined, {}, owner.rid)).status).toBe(401);
+    expect((await get("/integrations")).status).toBe(401);
+
+    const uid = `m-${uniqueId()}`;
+    const email = `${uid}@test.local`;
+    await seedMember(owner.rid, uid, { ...NO_PERMS, integrations: "read" }, "member", email);
+    const reader = await makeUserToken({ uid, email });
+    expect((await get("/integrations", reader, owner.rid)).status).toBe(200);
+    expect((await post("/integrations/square/orders/sync", reader, {}, owner.rid)).status).toBe(403);
   });
 });

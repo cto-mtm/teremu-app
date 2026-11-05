@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Timestamp } from "firebase-admin/firestore";
 import { decrypt, encrypt, sealedWithOldKey } from "../src/pos/crypto";
+import { MOCK_CATALOG } from "../src/pos/providers/mock";
 import type { Perms } from "../src/models";
 import { api, clearFirestore, get, makeOwner, makeUserToken, seedMember, setPlan, uniqueId } from "./helpers";
 import {
@@ -40,6 +41,9 @@ describe("POS connect flow", () => {
     const picked = await selectLocation(owner, "mock-loc-centro");
     expect(picked.status).toBe(200);
     expect(picked.body).toMatchObject({ status: "active", locationExternalId: "mock-loc-centro" });
+    // The "connected" card's counts: what the first catalog pull left in the queue.
+    expect(picked.body.catalog).toMatchObject({ items: MOCK_CATALOG["mock-loc-centro"].length });
+    expect(picked.body.catalog.linked + picked.body.catalog.pending).toBeLessThanOrEqual(picked.body.catalog.items);
 
     const rest = await db().doc(`restaurants/${owner.rid}`).get();
     expect(rest.get("currency")).toBe("EUR");

@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { z } from 'zod'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { refreshPosData, summaryParts } from '../lib/pos'
+import { posError, type PosErrorAction } from '../lib/posErrors'
 import { posLinksResponseSchema, posMatchSummarySchema } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 import BaseButton from '../components/BaseButton.vue'
@@ -25,13 +27,21 @@ const base = computed(() => `/integrations/${provider.value}`)
 
 const data = ref<LinksResponse | null>(null)
 const loading = ref(true)
-const busy = ref<string | null>(null)
+const busy = ref<string | null>(null) // the link being decided
+const running = ref<'sync' | 'match' | null>(null) // the header action in flight
 const errorMsg = ref('')
+const errorAction = ref<PosErrorAction>(null)
+/** What the last "sync catalog" / "find matches" left behind. */
+const notice = ref('')
+/** A mapping changed here: Pulse's dish numbers moved (the API rebuilt
+ * the recent days) — reload them when leaving the page. */
+let mappingsChanged = false
 const tab = ref<Tab>('pending')
 const picked = ref<Set<string>>(new Set())
 const wizardOpen = ref(false)
 
 const canEdit = computed(() => auth.can('integrations', 'edit'))
+const onFreePlan = computed(() => auth.profile?.plan === 'free')
 // Importing creates dishes, so it also needs the menu.
 const canImport = computed(() => canEdit.value && auth.can('menu', 'edit'))
 
@@ -43,6 +53,9 @@ const counts = computed(() => {
   for (const l of data.value?.links ?? []) c[tabOf(l)] += 1
   return c
 })
+/** Nothing unlinked: "find matches" has nothing to work on. An empty
+ * catalog is different — "sync catalog" is the way forward there. */
+const nothingToMatch = computed(() => (data.value?.links.length ?? 0) > 0 && counts.value.pending === 0)
 const shown = computed(() => (data.value?.links ?? []).filter((l) => tabOf(l) === tab.value))
 const seed = computed(() =>
   (data.value?.links ?? [])
@@ -56,25 +69,42 @@ function drift(l: Link): number | null {
   return dish && l.price !== null && Math.abs(dish.price - l.price) >= 0.01 ? dish.price : null
 }
 
-function errorText(error: string): string {
-  if (error.includes('pos_reauth')) return t('integrations.error.pos_reauth')
-  return t('integrations.error.generic')
+function fail(error: string): void {
+  const { code, action } = posError(error)
+  errorMsg.value = t(`integrations.error.${code}`)
+  errorAction.value = action
 }
 
 async function load(): Promise<void> {
   const res = await apiFetch(`${base.value}/links`, undefined, posLinksResponseSchema)
   loading.value = false
   if (res.ok) data.value = res.data
-  else errorMsg.value = errorText(res.error)
+  else fail(res.error)
 }
 
-async function run(path: string, label: string): Promise<void> {
-  busy.value = label
+/** Reload what Pulse and the menu read (dish attribution, pantry). */
+function refreshKitchen(): void {
+  mappingsChanged = false
+  refreshPosData()
+}
+
+async function run(kind: 'sync' | 'match'): Promise<void> {
+  running.value = kind
   errorMsg.value = ''
+  errorAction.value = null
+  notice.value = ''
+  const path = kind === 'sync' ? 'catalog/sync' : 'links/match'
   const res = await apiFetch(`${base.value}/${path}`, { method: 'POST' }, posMatchSummarySchema)
-  busy.value = null
-  if (!res.ok) errorMsg.value = errorText(res.error)
+  if (res.ok) {
+    notice.value = t(kind === 'sync' ? 'integrations.links.synced' : 'integrations.links.matched', summaryParts(t, res.data))
+    // New links may have landed: the queue is the place to look.
+    if (res.data.pending > 0) tab.value = 'pending'
+  } else {
+    fail(res.error)
+  }
   await load()
+  running.value = null
+  if (res.ok) refreshKitchen()
 }
 
 async function act(link: Link, body: { action: 'confirm'; menuItemId: string } | { action: 'ignore' | 'unlink' }): Promise<boolean> {
@@ -84,7 +114,15 @@ async function act(link: Link, body: { action: 'confirm'; menuItemId: string } |
     body: JSON.stringify(body),
   })
   busy.value = null
-  if (!res.ok) errorMsg.value = errorText(res.error)
+  if (res.ok) {
+    mappingsChanged = true
+    errorMsg.value = ''
+    errorAction.value = null
+    notice.value = '' // the run's counts are stale now
+  } else {
+    fail(res.error)
+    await load() // e.g. link_not_found: show the list as it is now
+  }
   return res.ok
 }
 
@@ -116,6 +154,9 @@ async function onImported(created: { key: string; menuItemId: string }[]): Promi
 }
 
 onMounted(() => void load())
+onUnmounted(() => {
+  if (mappingsChanged) refreshKitchen()
+})
 </script>
 
 <template>
@@ -129,16 +170,41 @@ onMounted(() => void load())
         <p class="text-xs text-smoke">{{ t('integrations.links.desc') }}</p>
       </div>
       <div v-if="canEdit" class="flex flex-wrap gap-2">
-        <BaseButton variant="ghost" :disabled="busy !== null" @click="run('links/match', 'match')">
-          {{ busy === 'match' ? t('integrations.links.matching') : t('integrations.links.match') }}
+        <BaseButton
+          variant="ghost"
+          :disabled="running !== null || nothingToMatch"
+          :title="nothingToMatch ? t('integrations.links.nothingToMatch') : undefined"
+          @click="run('match')"
+        >
+          {{ running === 'match' ? t('integrations.links.matching') : t('integrations.links.match') }}
         </BaseButton>
-        <BaseButton :disabled="busy !== null" @click="run('catalog/sync', 'sync')">
-          {{ busy === 'sync' ? t('integrations.links.syncing') : t('integrations.links.sync') }}
+        <BaseButton :disabled="running !== null" @click="run('sync')">
+          {{ running === 'sync' ? t('integrations.links.syncing') : t('integrations.links.sync') }}
         </BaseButton>
       </div>
     </div>
 
-    <p v-if="errorMsg" class="rounded-xl bg-coral-50 px-3 py-2 text-sm text-coral-600">{{ errorMsg }}</p>
+    <p v-if="canEdit && nothingToMatch" class="text-xs text-smoke">{{ t('integrations.links.nothingToMatch') }}</p>
+    <p v-else-if="canEdit && onFreePlan && data" class="text-xs text-smoke">
+      {{ t('integrations.links.freeMatch') }}
+      <RouterLink to="/pricing" class="font-medium text-ember-700 hover:underline">{{ t('pricing.seePlans') }}</RouterLink>
+    </p>
+
+    <p v-if="notice" class="rounded-xl bg-herb-50 px-3 py-2 text-sm text-herb-700" role="status">{{ notice }}</p>
+
+    <div v-if="errorMsg" class="flex flex-wrap items-center gap-2 rounded-xl bg-coral-50 px-3 py-2 text-sm text-coral-600" role="alert">
+      <span>{{ errorMsg }}</span>
+      <RouterLink
+        v-if="errorAction === 'reconnect'"
+        to="/settings"
+        class="font-medium text-ember-700 hover:underline"
+      >
+        {{ t('integrations.reconnectInSettings') }}
+      </RouterLink>
+      <RouterLink v-else-if="errorAction === 'upgrade'" to="/pricing" class="font-medium text-ember-700 hover:underline">
+        {{ t('pricing.seePlans') }}
+      </RouterLink>
+    </div>
 
     <PageLoader v-if="loading" :cards="0" :lines="4" />
 

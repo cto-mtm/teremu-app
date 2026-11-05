@@ -156,3 +156,18 @@ export class PosAuthError extends Error {
     this.name = "PosAuthError";
   }
 }
+
+/** The provider failed for a reason that isn't our credentials: `status`
+ * is its HTTP status (429 = rate limited; 5xx, or 503 for a network
+ * failure / timeout = the provider is down). The engine maps it to a
+ * code the app can explain (`withCredentials`); adapters throw it or a
+ * subclass of it. */
+export class PosProviderError extends Error {
+  constructor(
+    readonly status: number,
+    message = `pos_provider_${status}`,
+  ) {
+    super(message);
+    this.name = "PosProviderError";
+  }
+}

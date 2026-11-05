@@ -2,8 +2,9 @@
  * Locations + POS. A new location starts empty and becomes the active one;
  * on Pro it can connect a POS through the full OAuth round trip (the
  * offline mock provider in the emulator: consent → posOauthCallback →
- * back to /settings → pick the POS location), sync the POS catalog into
- * the product-review queue, and disconnect.
+ * back to /settings → pick the POS location) and land on the success card
+ * with catalog counts, sync sales now, sync the POS catalog into the
+ * product-review queue (with its summary), and disconnect.
  *
  * Runs in a FRESH location on purpose: the mock POS locations sell in EUR
  * and MXN, and a location's base currency locks once it holds approved
@@ -15,6 +16,7 @@
 import { test, expect } from '../../fixtures'
 import { unique } from '../../flows/data'
 import { setPlanEverywhere } from '../../flows/plan.flow'
+import { setPosMockFailure } from '../../flows/pos.flow'
 
 test.describe('Locations & POS', () => {
   test.skip(({ isMobile }) => !!isMobile, 'desktop-only: the location switcher is in the sidebar')
@@ -58,11 +60,34 @@ test.describe('Locations & POS', () => {
     await pos.getByRole('button', { name: 'Guardar' }).click()
     await expect(pos.getByText('Conectado a Demo — Centro')).toBeVisible()
 
+    // ── The success card: connected, with what the first catalog pull found ──
+    const success = pos.getByTestId('pos-success')
+    await expect(success).toContainText('Square enlazado con Demo — Centro')
+    // Counts are pluralized and depend on the fixture: assert the shape only.
+    await expect(success).toContainText(/Catálogo: .+ · .+ · .+\./)
+
+    // ── Sales: last sync time + "sync now" (Pro is never held) ──
+    await expect(pos.getByText(/^Ventas sincronizadas: /)).toBeVisible()
+    const syncSales = pos.getByRole('button', { name: 'Sincronizar ventas' })
+    await syncSales.click()
+    // Caught up, or still importing history — either is a successful sync.
+    await expect(pos.getByText(/^(Ventas al día|Importando el historial de ventas)/)).toBeVisible({ timeout: 15_000 })
+
+    // ── A rate-limited POS gets its own sentence, not "could not complete" ──
+    await setPosMockFailure(429)
+    try {
+      await syncSales.click()
+      await expect(pos.getByText(/^El TPV está recibiendo demasiadas peticiones/)).toBeVisible({ timeout: 15_000 })
+    } finally {
+      await setPosMockFailure(null)
+    }
+
     // ── Product review: sync the POS catalog into the queue ──
-    await pos.getByRole('link', { name: /Revisar productos del TPV/ }).click()
+    await success.getByRole('link', { name: 'Revisar los productos' }).click()
     await expect(page).toHaveURL(/\/integrations\//)
     await page.getByRole('button', { name: 'Sincronizar catálogo' }).click()
-    await expect(page.getByText('Croquetas de jamón')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText(/^Catálogo sincronizado: .+ · .+ · .+\./)).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Croquetas de jamón')).toBeVisible()
     await expect(page.getByRole('button', { name: /^Sin vincular \([1-9]\d*\)$/ })).toBeVisible()
 
     // ── Disconnect (confirm) ──

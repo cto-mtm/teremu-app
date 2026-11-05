@@ -227,15 +227,36 @@ export const posIntegrationSchema = z.object({
   locationName: z.string().nullable().catch(null),
   connectedAt: z.number().nullable().catch(null),
   catalogSyncedAt: z.number().nullable().catch(null),
+  // When the last complete sales pass finished (null: never).
+  lastSyncAt: z.number().nullable().catch(null),
+  // The initial sales import is still running.
+  backfilling: z.boolean().catch(false),
+  // "Sync now" is held by the plan's poll floor for this long (Free: hourly); relative, so clock skew can't matter.
+  syncAvailableInMs: z.number().nullable().catch(null),
   // Catalog items waiting in the review queue.
   pendingLinks: z.number().catch(0),
 })
 export const posIntegrationListSchema = z.array(posIntegrationSchema)
 
-/** POST /integrations/oauth — outcome of finishing a connect flow. */
+/** POST …/catalog/sync and …/links/match — what the run left behind. */
+export const posMatchSummarySchema = z.object({
+  items: z.number(),
+  linked: z.number(),
+  pending: z.number(),
+})
+
+/** POST /integrations/oauth — outcome of finishing a connect flow.
+ * `catalog` is there when the connect also bound the only location. */
 export const posOAuthResultSchema = z.object({
   result: z.string(),
   rid: z.string().optional(),
+  catalog: posMatchSummarySchema.nullable().catch(null).optional(),
+})
+
+/** PUT /integrations/:provider — the bound integration, plus what the
+ * first catalog pull left in the queue (null if that pull failed). */
+export const posSelectLocationSchema = posIntegrationSchema.extend({
+  catalog: posMatchSummarySchema.nullable().catch(null),
 })
 
 /** GET /integrations/:provider/links — POS catalog item ↔ dish mappings.
@@ -260,11 +281,11 @@ export const posLinksResponseSchema = z.object({
   dishes: z.array(z.object({ id: z.string(), name: z.string(), price: z.number() })),
 })
 
-/** POST …/catalog/sync and …/links/match — what the run left behind. */
-export const posMatchSummarySchema = z.object({
-  items: z.number(),
-  linked: z.number(),
-  pending: z.number(),
+/** POST /integrations/:provider/orders/sync — "sync sales now". */
+export const posOrderSyncSchema = z.object({
+  stored: z.number().catch(0),
+  caughtUp: z.boolean().catch(true),
+  projected: z.number().catch(0),
 })
 
 /** GET /integrations/:provider/locations — the merchant's POS locations. */
