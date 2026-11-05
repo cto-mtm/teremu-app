@@ -252,7 +252,7 @@ The permission system already carries per-member gating; plan gating is the same
 
 - Secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`.
 - Params (`functions/.env`): `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`, `STRIPE_PRICE_MAX_MONTHLY`, `STRIPE_PRICE_MAX_YEARLY` (price IDs of each product's two recurring prices — all four required or billing stays 501), `APP_URL` (checkout return base). The webhook derives the tier from which price the subscription actually carries, so the price IDs are also what map Stripe → `plan: "pro" | "max"`.
-- Point a Stripe webhook endpoint at the deployed `stripeWebhook` URL, subscribing to `checkout.session.completed`, `customer.subscription.*` and `customer.tax_id.created` — the last keeps the restaurant's tax id (Settings, OCR) the same as the one billing holds; enable tax-id editing in the customer portal settings for that to cover portal edits.
+- Point a Stripe webhook endpoint at the deployed `stripeWebhook` URL, subscribing to `checkout.session.completed` and `customer.subscription.*`.
 
 **Listing import (built — Google Places, `docs/restaurant-listing.md`).** No key or secret. Production calls Places (New) as the function's own service account: `PLACES_AUTH=adc` in `functions/.env.teremu-app`, Places API (New) enabled on the project, billing on. The first-run redirect for new owners is `LISTING_SETUP=on`. Without `PLACES_AUTH` the listing routes answer 501, and `/me` reports `listingAvailable: false` so the app hides the entry points.
 

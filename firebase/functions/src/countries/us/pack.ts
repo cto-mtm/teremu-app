@@ -50,6 +50,4 @@ export const US_PACK: CountryPack = {
     default: "taxed",
     categories: { produce: 0, meat: 0, poultry: 0, seafood: 0, dairy: 0, bakery: 0, dry: 0, beverage: 0, alcohol: 0, cleaning: "taxed", other: "taxed" },
   },
-  // Stripe's us_ein shape: 12-3456789.
-  stripeTaxId: { type: "us_ein", format: (n) => (n.length === 9 ? `${n.slice(0, 2)}-${n.slice(2)}` : n) },
 };

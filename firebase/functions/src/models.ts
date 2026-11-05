@@ -154,10 +154,16 @@ export const invoiceDocSchema = z.object({
   // .catch so pre-docType documents read as regular invoices.
   docType: docTypeSchema.catch("invoice"),
   vendorName: z.string().nullable(),
-  // The seller's tax id (CIF / NIF / EIN / RIF) as OCR read it — never the
-  // restaurant's own (ocr.ts sanitize). Approval files it on the vendor's
+  // The seller's tax id (CIF / NIF / EIN / RIF) as OCR read it (ocr.ts
+  // resolveVendor drops one read next to the restaurant). When it matches a
+  // vendor contact's tax id, the pipeline names the document after that
+  // vendor (pipeline.ts vendorByTaxId). Approval files it on the vendor's
   // contact, first wins (pipeline.ts vendorTaxIdPatch). Absent = not read.
   vendorTaxId: z.string().max(TAX_ID_MAX).nullable().optional(),
+  // The vendor name as printed, kept when the tax id match above renamed
+  // the document to the contact's name ("FRUTAS PACO S.L." → "Frutas Paco").
+  // Absent = vendorName is what OCR read.
+  vendorNamePrinted: z.string().nullable().optional(),
   invoiceDate: z.string().nullable(), // YYYY-MM-DD
   imagePath: z.string(),
   // Multi-page documents: EVERY page path in order (imagePath stays the
@@ -592,12 +598,16 @@ export const restaurantDocSchema = z.object({
   // places run mixed rates. Absent/null = the pack's value.
   pricesIncludeTax: z.boolean().nullable().optional(),
   salesTaxRate: z.number().min(0).max(0.5).nullable().optional(),
-  // The restaurant's own tax id (CIF / NIF · EIN · RIF — the pack's label).
-  // Owner-only, set in Settings. The SAME id Stripe Checkout collects for
-  // billing: prefilled from the customer by the webhook, written back to it
-  // on change (billing.ts) — never two. The OCR prompt's BUYER line carries
-  // it, and sanitize() drops a vendor that prints it. Absent/null = unknown.
-  taxId: z.string().max(TAX_ID_MAX).nullable().optional(),
+  // Tax ids this restaurant's own documents printed in the BUYER block
+  // (ocr.ts resolveVendor ownTaxId), learned at extraction, first
+  // MAX_BUYER_TAX_IDS kept, once documents from two vendors printed it and
+  // no vendor contact holds it (pipeline.ts learnBuyerTaxId). Nothing the
+  // owner enters or sees: such an id is dropped from a document's vendorTaxId,
+  // never filed on a vendor contact and never matched to one.
+  buyerTaxIds: z.array(z.string().max(TAX_ID_MAX)).optional(),
+  // Ids seen on the buyer side but not yet learned: id → the vendor keys
+  // whose documents printed it (learned at two — pipeline.ts learnBuyerTaxId).
+  buyerTaxIdSeen: z.record(z.string(), z.array(z.string())).optional(),
   // Who set country/timezone: the device guess, the owner in Settings, or
   // the confirmed Google listing. Only an owner choice is never overwritten.
   regionSource: z.enum(["device", "owner", "listing"]).optional(),
@@ -674,8 +684,6 @@ export const updateRestaurantSchema = z.object({
   // null clears the override back to the country pack's value.
   pricesIncludeTax: z.boolean().nullable().optional(),
   salesTaxRate: z.number().min(0).max(0.5).nullable().optional(),
-  // The restaurant's tax id; "" or null clears it.
-  taxId: z.string().trim().max(TAX_ID_MAX).nullable().optional(),
 });
 
 // ── Restaurant listing import (docs/restaurant-listing.md) ──────────

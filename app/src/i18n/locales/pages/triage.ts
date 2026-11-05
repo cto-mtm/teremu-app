@@ -66,6 +66,8 @@ const es = {
     invoiceFallback: 'Factura',
     scanFallback: 'Escaneo',
     vendor: 'Proveedor',
+    // El CIF/NIF de la factura es el de un proveedor que ya conoces: se archiva con su nombre.
+    vendorPrinted: 'Por su {label}. En la factura: «{name}»',
     date: 'Fecha',
     itemName: 'Nombre del artículo',
     qty: 'Cantidad',
@@ -268,6 +270,7 @@ const en: typeof es = {
     invoiceFallback: 'Invoice',
     scanFallback: 'Scan',
     vendor: 'Vendor',
+    vendorPrinted: 'By its {label}. On the invoice: “{name}”',
     date: 'Date',
     itemName: 'Item name',
     qty: 'Quantity',

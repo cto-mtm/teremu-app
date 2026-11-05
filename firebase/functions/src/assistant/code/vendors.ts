@@ -42,7 +42,10 @@ export async function vendors(input: VendorInput, ctx: AssistantContext): Promis
     const inv = p.data;
     if (inv.expenseTag || !inv.vendorName) continue; // non-food bill or unnamed → not a vendor
     const key = vendorKey(inv.vendorName);
-    if (needle && !key.includes(needle)) continue;
+    // The name printed on the paper finds it too (a tax id match filed it
+    // under the vendor's own name — pipeline.ts vendorByTaxId).
+    const printedKey = inv.vendorNamePrinted ? vendorKey(inv.vendorNamePrinted) : "";
+    if (needle && !key.includes(needle) && !(printedKey && printedKey.includes(needle))) continue;
     const agg = byKey.get(key) ?? { key, name: inv.vendorName, spend: 0, deliveries: 0, lastOrder: null };
     // A credit memo gives money back and is not a delivery (A8) — the same
     // sign the app's domain.ts applies.

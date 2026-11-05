@@ -84,9 +84,6 @@ const buyerAliases: string[] = [buyerName, ...(config?.buyer?.aliases ?? [])].fi
 const restaurant = { country: "ES", currency: "EUR", timezone: "Europe/Madrid", ...(config?.restaurant ?? {}) };
 const context = {
   restaurantName: buyerName,
-  // The buyer's own CIF (corpus.json `buyer.taxId`, hand-kept) — the BUYER
-  // line and the sanitize() backstop, as Settings feeds them in prod.
-  restaurantTaxId: (config?.buyer?.taxId as string | undefined) ?? null,
   baseCurrency: restaurant.currency,
   pack: packFor(restaurant.country),
   timezone: restaurant.timezone,

@@ -44,11 +44,6 @@ export const VE_PACK: CountryPack = {
   taxIdLabel: "RIF",
   taxIdPattern: "^[VEJPG]\\d{8,9}$",
   taxIdExample: "J-12345678-9",
-  // Stripe's ve_rif shape: A-12345678-9 (type letter, 8 digits, check digit).
-  stripeTaxId: {
-    type: "ve_rif",
-    format: (n) => (/^[A-Z]\d{9}$/.test(n) ? `${n[0]}-${n.slice(1, 9)}-${n.slice(9)}` : n),
-  },
   // Matched case-insensitively (ocr.ts applyCurrencyAliases): one entry
   // per spelling, not per capitalisation.
   currencyAliases: {

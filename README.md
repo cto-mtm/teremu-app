@@ -47,7 +47,7 @@ Optional — until configured, upgrade buttons return `billing_not_configured` a
 1. In the Stripe dashboard, create one **Pro** product with two recurring prices: monthly and yearly. Copy their `price_…` IDs.
 2. Set the secrets: `firebase functions:secrets:set STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
 3. Put the non-secret params in `firebase/functions/.env`: `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY`, and `APP_URL` (e.g. `https://app.teremu.com` — where Checkout returns).
-4. Add a webhook endpoint in Stripe pointing at the deployed `stripeWebhook` function URL, subscribed to `checkout.session.completed`, `customer.subscription.*` and `customer.tax_id.created` (the restaurant's tax id is shared with billing — docs/client-feedback-2026-11-plan.md #4); put its signing secret in `STRIPE_WEBHOOK_SECRET`. In the customer portal settings, allow customers to edit their tax ids so a portal edit flows back to Settings.
+4. Add a webhook endpoint in Stripe pointing at the deployed `stripeWebhook` function URL, subscribed to `checkout.session.completed` and `customer.subscription.*`; put its signing secret in `STRIPE_WEBHOOK_SECRET`.
 
 The `stripeWebhook` function is the only thing that flips a restaurant's `plan` — it mirrors the subscription state onto Firestore, so the app never trusts the client for entitlements. Monthly/yearly is chosen on the pricing page; the Settings card links to Stripe's customer portal for card/interval changes and cancellation.
 

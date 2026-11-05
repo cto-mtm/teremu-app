@@ -64,9 +64,7 @@ describe("Venezuela pack — tax ids (RIF)", () => {
     for (const v of ["X-12345678-9", "J-1234567", "12-3456789"]) expect(ok(v), v).toBe(false);
   });
 
-  it("writes back to Stripe as ve_rif, and the hint says size does not decide", () => {
-    expect(pack.stripeTaxId?.type).toBe("ve_rif");
-    expect(pack.stripeTaxId?.format("J123456789")).toBe("J-12345678-9");
+  it("the hint says size does not decide", () => {
     expect(pack.ocrHints).toContain("LARGER");
   });
 });

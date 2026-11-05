@@ -17,8 +17,7 @@ skip everything below.
 docs/samples/real/                 (gitignored)
   *.pdf                            as delivered: "Vendor - number - date - hash.pdf"
   corpus.json                      buyer identity + per-vendor name aliases (hand-kept); optional
-                                   `restaurant: { country, currency, timezone }` (default ES / EUR / Europe/Madrid);
-                                   optional `buyer.taxId` (the buyer's CIF — the BUYER line and the vendor≠restaurant backstop)
+                                   `restaurant: { country, currency, timezone }` (default ES / EUR / Europe/Madrid)
   golden.json                      ground truth per document (from the accounting export)
   _derived/manifest.json           npm run real:prepare
   _derived/pages/<id>/pN.jpg       the bytes the app would upload (canonical — never re-rendered)

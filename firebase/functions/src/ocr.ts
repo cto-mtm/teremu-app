@@ -68,7 +68,7 @@ Rules:
 - "vendorTaxId" / "buyerTaxId": copy each party's tax id from that party's own block (letters, digits and dashes as printed); null when the document prints none for that party. Never copy one party's id into the other's field.
 - "confidence" is how sure you are about the classification AND the extraction overall (0 to 1).
 - "docType" follows what the document CALLS itself, not whether it shows prices: a vendor on monthly billing delivers on priced albaranes for weeks and sends one factura at month end, and that factura is the only one that charges. Copy the heading into "title"; still extract every line and price an albarán prints. A document with no invoice heading that labels its number as a delivery-note number (a field label, or the header of the number column) is a delivery note too, even with till totals (TOTAL / CASH / CHANGE) printed; a heading that names both a delivery note and an invoice is an invoice.
-- "vendor" is the SELLER who issued the document — never the buyer/customer it is billed or delivered to. Invoices usually show both parties: the buyer appears in a cliente / bill to / deliver to box. When a BUYER name is provided below, that business (or close variants of it) is the customer, NOT the vendor. If the only business name you can read is the buyer's, set "vendor" to null. Size and position of the type do not decide: the buyer is often printed larger than the seller. The seller is the party whose tax id and address appear in the header or footer together with the document number and series. When a BUYER tax id is provided below, the party printing that tax id is the buyer: report the OTHER party as "vendor".
+- "vendor" is the SELLER who issued the document — never the buyer/customer it is billed or delivered to. Invoices usually show both parties: the buyer appears in a cliente / bill to / deliver to box. When a BUYER name is provided below, that business (or close variants of it) is the customer, NOT the vendor. If the only business name you can read is the buyer's, set "vendor" to null. Size and position of the type do not decide: the buyer is often printed larger than the seller. The seller is the party whose tax id and address appear in the header or footer together with the document number and series.
 - Normalize product names (e.g. "TOM RMA 25#" -> "Roma Tomatoes").
 - "match": when a KNOWN INGREDIENTS list is provided below and a line is the same product (any spelling/abbreviation/language), copy that list entry EXACTLY into "match". Otherwise null. Never invent names not on the list.
 - For case/box/pack/can/bunch lines, extract the contents of ONE container when printed, as COUNT/SIZE: "CASE 24x400g" -> "packQty": 9.6, "packUnit": "kg"; "4/5 LB" (4 bags of 5 lb) -> "packQty": 20, "packUnit": "lb"; "12/32 OZ" -> "packQty": 24, "packUnit": "lb"; "6/#10 CAN" (six #10 cans) -> "unit": "case", "packQty": 6, "packUnit": "each". Use null when not printed.
@@ -91,8 +91,12 @@ Rules:
 
 export interface OcrResult {
   vendor: string | null;
-  /** The seller's tax id as printed; never the restaurant's own (sanitize). */
+  /** The seller's tax id as printed; never one read beside the restaurant (resolveVendor). */
   vendorTaxId?: string | null;
+  /** The restaurant's own tax id as this document printed it (the buyer's
+   * block — resolveVendor), or null. The pipeline remembers it on the
+   * restaurant (`buyerTaxIds`) so it is never taken for a vendor's. */
+  buyerTaxId?: string | null;
   /** Extraction-stage warning codes ("vendor_unsure"), merged with the
    * validation stage's by invoicePatchFromOcr. */
   warnings?: string[];
@@ -130,9 +134,6 @@ export interface ExtractionContext {
    * renames the line to the ingredient it belongs to. */
   aliasNames?: Record<string, string>;
   restaurantName?: string | null;
-  /** The restaurant's own tax id (Settings / Stripe) — on the BUYER line,
-   * and the strongest signal that a "vendor" is really the restaurant. */
-  restaurantTaxId?: string | null;
   /** The restaurant's base currency — a hint line, never an override. */
   baseCurrency?: Currency;
   /** The restaurant's country pack: OCR hints, tax-line names, aliases. */
@@ -426,53 +427,59 @@ export function looksLikeRestaurant(name: string | null | undefined, restaurantN
 /**
  * Deterministic backstop for the prompt's buyer/seller rule — the model
  * still hands back the restaurant as the vendor when the buyer is printed
- * big (docs/client-feedback-2026-11-plan.md #4). In order:
+ * big (docs/client-feedback-2026-11-plan.md #4). The restaurant stores no
+ * tax id of its own, so "is this us?" is decided by NAME and by what the
+ * model read for both parties. In order:
  *
- * 1. The "vendor" tax id IS the restaurant's: the parties were swapped.
- *    The vendor becomes the other party the model read (the "buyer"),
- *    unless that one is the restaurant too; else null. `vendor_unsure`.
- * 2. The vendor NAME looks like the restaurant's (looksLikeRestaurant):
- *    same swap-or-null, `vendor_unsure`. Either way the tax id read next
- *    to the restaurant's name is dropped; a swap carries the other
- *    party's id only when it is not the restaurant's.
+ * 1. The vendor NAME looks like the restaurant's (looksLikeRestaurant):
+ *    the parties were swapped. The vendor becomes the other party the
+ *    model read (the "buyer"), unless that one is the restaurant too — by
+ *    name, or by carrying the same tax id as the side we just rejected (a
+ *    legal name we cannot match, printed with the restaurant's CIF); else
+ *    null. `vendor_unsure` either way. The id read beside the restaurant's
+ *    name never travels on; a swap carries the other party's own id.
+ * 2. Both parties carry the SAME tax id: it is one party's, copied into
+ *    both fields, and nothing says whose — so it is never the vendor's
+ *    (filed on a contact it would rename other vendors' documents,
+ *    pipeline.ts vendorByTaxId). The vendor name stays.
  * 3. A name the country pack says is never a seller (a tax authority's
  *    fiscal mark — countries/<cc>/ notVendorNames): null, silently, as
  *    before; it was never the restaurant.
+ *
+ * Also returns `ownTaxId`: the id read on the restaurant's side (the
+ * buyer's, or the one beside the restaurant's name after a swap) — what
+ * the pipeline learns as the restaurant's own (pipeline.ts
+ * rememberBuyerTaxId). Never the vendor's.
  *
  * An unknown vendor beats a wrong one; a question beats a silent default.
  */
 export function resolveVendor(
   parsed: Pick<OcrResponse, "vendor" | "vendorTaxId" | "buyer" | "buyerTaxId">,
-  restaurant: { name: string | null; taxId: string | null },
+  restaurantName: string | null,
   notVendorNames: string[] = [],
-): { vendor: string | null; vendorTaxId: string | null; warnings: string[] } {
-  const ownId = (id: string | null | undefined) => Boolean(restaurant.taxId && id && sameTaxId(id, restaurant.taxId));
-  const ownName = (n: string | null | undefined) => looksLikeRestaurant(n, restaurant.name);
-  const vendorTaxId = parsed.vendorTaxId ?? null;
-  const swapped = ownId(vendorTaxId) || ownName(parsed.vendor);
-  if (swapped) {
-    // The other party, unless it too is the restaurant: by name, by our
-    // tax id, or by carrying the same id as the side we just rejected (a
-    // legal name we cannot match, printed with the restaurant's CIF).
-    const echoesRejected = Boolean(vendorTaxId && parsed.buyerTaxId && sameTaxId(vendorTaxId, parsed.buyerTaxId));
-    const otherIsUs = ownName(parsed.buyer) || ownId(parsed.buyerTaxId) || echoesRejected;
-    const other = parsed.buyer && !otherIsUs ? parsed.buyer : null;
-    // Never the restaurant's CIF, never an id from a party we rejected.
-    const otherId = other && parsed.buyerTaxId && !ownId(parsed.buyerTaxId) ? parsed.buyerTaxId : null;
+): { vendor: string | null; vendorTaxId: string | null; ownTaxId: string | null; warnings: string[] } {
+  const ownName = (n: string | null | undefined) => looksLikeRestaurant(n, restaurantName);
+  const read = parsed.vendorTaxId ?? null;
+  const echoed = Boolean(read && parsed.buyerTaxId && sameTaxId(read, parsed.buyerTaxId));
+  if (ownName(parsed.vendor)) {
+    const other = parsed.buyer && !ownName(parsed.buyer) && !echoed ? parsed.buyer : null;
     return {
       vendor: other,
-      // The id read beside the restaurant's name is most likely the
-      // restaurant's own, so it never travels on: kept, the reviewer's
-      // vendor would inherit the restaurant's CIF at approval.
-      vendorTaxId: other ? otherId : null,
+      vendorTaxId: other ? (parsed.buyerTaxId ?? null) : null,
+      // The id printed beside the restaurant's own name is the restaurant's.
+      ownTaxId: read,
       warnings: [VENDOR_UNSURE],
     };
   }
+  const vendorTaxId = echoed ? null : read;
+  // The buyer's id is the restaurant's — unless both sides carry it, when
+  // nothing says whose it is.
+  const ownTaxId = echoed ? null : (parsed.buyerTaxId ?? null);
   const notVendors = new Set(notVendorNames.map((n) => normalizeName(n)));
   if (parsed.vendor && notVendors.has(normalizeName(parsed.vendor))) {
-    return { vendor: null, vendorTaxId, warnings: [] };
+    return { vendor: null, vendorTaxId, ownTaxId, warnings: [] };
   }
-  return { vendor: parsed.vendor, vendorTaxId, warnings: [] };
+  return { vendor: parsed.vendor, vendorTaxId, ownTaxId, warnings: [] };
 }
 
 /**
@@ -519,13 +526,13 @@ function payslipOcrResult(
 function sanitize(
   parsed: OcrResponse,
   knownIngredients: string[],
-  restaurant: { name: string | null; taxId: string | null },
+  restaurantName: string | null,
   notVendorNames: string[] = [],
   aliasNames: Record<string, string> = {},
 ): OcrResult {
   const docType = docTypeFromTitle(parsed.title, parsed.docType);
   if (docType === "payslip") return payslipResult(parsed);
-  const { vendor, vendorTaxId, warnings } = resolveVendor(parsed, restaurant, notVendorNames);
+  const { vendor, vendorTaxId, ownTaxId, warnings } = resolveVendor(parsed, restaurantName, notVendorNames);
   // AI catalog matching: when the model recognized an existing product,
   // adopt the canonical name so approval merges instead of duplicating
   // ("TOMATE ROMA 25#" lands on "Roma Tomatoes", not a new ingredient).
@@ -576,6 +583,7 @@ function sanitize(
     ...money,
     vendor,
     vendorTaxId,
+    buyerTaxId: ownTaxId,
     ...(warnings.length ? { warnings } : {}),
     date: parsed.date,
     docType,
@@ -657,9 +665,6 @@ function contextPrompt(context: ExtractionContext): string {
   }
   if (context.restaurantName) {
     prompt += `\n\nBUYER (the restaurant receiving these goods — never the vendor): ${JSON.stringify(context.restaurantName)}`;
-    if (context.restaurantTaxId) prompt += `, tax id ${JSON.stringify(context.restaurantTaxId)}`;
-  } else if (context.restaurantTaxId) {
-    prompt += `\n\nBUYER tax id (the restaurant receiving these goods — the party printing it is never the vendor): ${JSON.stringify(context.restaurantTaxId)}`;
   }
   // The restaurant's own currency is a prior, not an answer: most of its
   // documents are in it, but the page wins when it says otherwise.
@@ -688,7 +693,7 @@ export function toResult(raw: string, context: ExtractionContext): OcrResult {
   return sanitize(
     parsed,
     context.knownIngredients ?? [],
-    { name: context.restaurantName ?? null, taxId: context.restaurantTaxId ?? null },
+    context.restaurantName ?? null,
     context.pack?.notVendorNames,
     context.aliasNames,
   );
@@ -776,7 +781,7 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
       const unitPrice = +(base * (0.92 + random() * 0.2)).toFixed(2);
       return { name, unit, qty, unitPrice, total: +(qty * unitPrice).toFixed(2), category, subcategory };
     });
-  const vendors = ["Valley Produce Co.", "Harbor Seafood", "Metro Foods", "Bella Dairy"];
+  const vendors = MOCK_VENDORS;
   const pick = Math.floor(random() * vendors.length);
   // A factura-shaped totals block from the pack's rates (net lines, tax
   // below them), so local dev, the e2e tier and the demo show the tax
@@ -790,6 +795,10 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
     // Same id per mock vendor, shaped like the pack's example so the vendor
     // page shows a plausible one offline; null for a pack without one.
     vendorTaxId: mockTaxId(context.pack?.taxIdExample, pick),
+    // The restaurant's own id as a buyer block would print it: the pack's
+    // example itself (the vendors' ids are shifted from it), so offline
+    // scans exercise the buyer tax id learning (pipeline.ts).
+    buyerTaxId: context.pack?.taxIdExample ?? null,
     date: new Date().toISOString().slice(0, 10),
     docType: "invoice",
     lineItems: printed.lineItems,
@@ -868,9 +877,13 @@ function seededRandom(seed: string): () => number {
   };
 }
 
+/** The offline mock's vendors, in pick order (exported for the tax id
+ * match tests: vendor i carries mockTaxId(example, i)). */
+export const MOCK_VENDORS = ["Valley Produce Co.", "Harbor Seafood", "Metro Foods", "Bella Dairy"];
+
 /** The pack's example tax id with every digit shifted by `n` — a stable,
  * well-formed-looking id per mock vendor (never a real one). */
-function mockTaxId(example: string | undefined, n: number): string | null {
+export function mockTaxId(example: string | undefined, n: number): string | null {
   if (!example) return null;
   return example.replace(/\d/g, (d) => String((Number(d) + n + 1) % 10));
 }

@@ -17,6 +17,7 @@ import BaseButton from '../components/BaseButton.vue'
 import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
 import ImageLightbox from '../components/ImageLightbox.vue'
 import { useZoomPan } from '../composables/useZoomPan'
+import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
 import { isPayslipPeriod, payslipAmount, STAFF_TAG, type Locale, type PayslipFigures } from '@teremu/shared'
 import { payrollTitle } from '../lib/payroll'
@@ -39,6 +40,8 @@ const store = useInvoicesStore()
 
 const invoiceId = computed(() => String(route.params.id))
 const invoice = computed(() => store.byId.get(invoiceId.value))
+// The vendor was named by its tax id (#8): show what the page printed.
+const taxIdLabel = useTaxIdLabel()
 const settings = useSettingsStore()
 const auth = useAuthStore()
 const canEdit = computed(() => auth.can('triage', 'edit'))
@@ -910,6 +913,9 @@ async function approve(): Promise<void> {
             <label v-if="!isPayslip" class="space-y-1 text-sm">
               <span class="text-xs text-smoke">{{ t('triage.detail.vendor') }}</span>
               <input v-model="vendorName" class="input" />
+              <span v-if="invoice.vendorNamePrinted && vendorName === invoice.vendorName" class="block text-xs text-smoke">
+                {{ t('triage.detail.vendorPrinted', { label: taxIdLabel, name: invoice.vendorNamePrinted }) }}
+              </span>
             </label>
             <!-- A payslip is dated by its period (the month's last day) -->
             <label v-if="!isPayslip" class="space-y-1 text-sm">

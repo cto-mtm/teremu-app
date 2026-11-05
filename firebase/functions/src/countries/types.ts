@@ -57,15 +57,9 @@ export interface CountryPack {
    * normalized id (`normalizeTaxId` in @teremu/shared — upper case, letters
    * and digits only). Drives a "looks wrong" hint only, never a refusal. */
   taxIdPattern?: string;
-  /** A well-formed example: the Settings placeholder, and the shape the
+  /** A well-formed example: the vendor page placeholder, and the shape the
    * offline OCR mock varies so local dev shows plausible vendor ids. */
   taxIdExample?: string;
-  /** How the restaurant's tax id is written to its Stripe customer when the
-   * owner changes it in Settings (billing.ts) — the same id Checkout's
-   * tax_id_collection gathers, never a second one. `format` turns the
-   * normalized id (normalizeTaxId) into the shape Stripe documents for that
-   * type. Omit = not written back. Server-only: never on countryProfile. */
-  stripeTaxId?: { type: string; format: (normalized: string) => string };
   /** How purchase documents are taxed (docs/client-feedback-2026-11-plan.md
    * #7): the rate each category is charged at, used ONLY by the
    * deterministic per-line attribution (taxes.ts), which reconciles it

@@ -59,12 +59,6 @@ describe("Spain pack — tax ids (CIF / NIF / NIE)", () => {
     }
   });
 
-  it("writes back to Stripe as an EU VAT id with the ES prefix", () => {
-    expect(pack.stripeTaxId?.type).toBe("eu_vat");
-    expect(pack.stripeTaxId?.format("A1234567Z")).toBe("ESA1234567Z");
-    expect(pack.stripeTaxId?.format("ESB12345674")).toBe("ESB12345674");
-  });
-
   it("tells the model the buyer may be printed larger, and to read both CIFs", () => {
     expect(pack.ocrHints).toContain("LARGER");
     expect(pack.ocrHints).toContain('"vendorTaxId"');

@@ -76,7 +76,4 @@ export const ES_PACK: CountryPack = {
       soft_drinks: 21,
     },
   },
-  // Checkout's tax_id_collection files a Spanish business as an EU VAT id,
-  // which Stripe writes with the country prefix: ESA1234567Z.
-  stripeTaxId: { type: "eu_vat", format: (n) => (n.startsWith("ES") ? n : `ES${n}`) },
 };

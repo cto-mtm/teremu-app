@@ -73,9 +73,7 @@ describe("US pack — tax ids (EIN)", () => {
     for (const v of ["12-345678", "12-34567890", "B12345674"]) expect(ok(v), v).toBe(false);
   });
 
-  it("writes back to Stripe as us_ein, and the hint says size does not decide", () => {
-    expect(pack.stripeTaxId?.type).toBe("us_ein");
-    expect(pack.stripeTaxId?.format("123456789")).toBe("12-3456789");
+  it("the hint says size does not decide", () => {
     expect(pack.ocrHints).toContain("LARGER");
   });
 });

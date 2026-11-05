@@ -95,8 +95,11 @@ export const invoiceSchema = z.object({
   // .catch so pre-docType documents read as regular invoices.
   docType: docTypeSchema.catch('invoice'),
   vendorName: z.string().nullable(),
-  // The seller's tax id OCR read (never the restaurant's own). Absent = not read.
+  // The seller's tax id OCR read. Absent = not read.
   vendorTaxId: z.string().nullable().optional().catch(null),
+  // The vendor name as printed, when the tax id matched a vendor contact and
+  // vendorName became that contact's name. Absent = vendorName is as read.
+  vendorNamePrinted: z.string().nullable().optional().catch(null),
   invoiceDate: z.string().nullable(), // YYYY-MM-DD
   imagePath: z.string(),
   // Multi-page scans: every page path in order (absent = one page at
@@ -580,8 +583,6 @@ export const meSchema = z.object({
   // Owner overrides of the pack's tax setting; null = the pack's value.
   pricesIncludeTax: z.boolean().nullable().optional().catch(null),
   salesTaxRate: z.number().nullable().optional().catch(null),
-  // The restaurant's tax id (owner-only; null for members). Same id as billing.
-  taxId: z.string().nullable().optional().catch(null),
   // The EFFECTIVE setting, resolved server-side (override, else pack): what
   // every margin uses. Absent on an older API → no adjustment.
   tax: z.object({ pricesIncludeTax: z.boolean(), rate: z.number() }).optional().catch(undefined),

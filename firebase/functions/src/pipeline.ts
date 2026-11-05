@@ -5,7 +5,7 @@ import { extractInvoice, extractInvoiceFromText, VENDOR_UNSURE, type ExtractionC
 import { refundScan } from "./plan.js";
 import { storeThumb } from "./thumbs.js";
 import type { LlmBackend } from "./llm.js";
-import { expandUsage, payslipDate, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
+import { expandUsage, normalizeTaxId, payslipDate, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
 import { convertQty } from "./units.js";
 import { convertInvoice, convertTotals, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
 import { packFor } from "./countries/index.js";
@@ -382,11 +382,11 @@ export async function forgetPayslipText(ref: FirebaseFirestore.DocumentReference
 /**
  * What an extraction is allowed to know about the restaurant: its
  * ingredient catalog (so "TOMATE 25#" lands on "Roma Tomatoes" instead
- * of spawning a near-duplicate), its own name and tax id (so the buyer
- * printed in the "cliente / bill to" box is never mistaken for the vendor), its base
+ * of spawning a near-duplicate), its own name (so the buyer printed in
+ * the "cliente / bill to" box is never mistaken for the vendor), its base
  * currency (a prior) and its country pack — never more.
  */
-async function extractionContext(rid: string): Promise<ExtractionContext> {
+async function extractionContext(rid: string): Promise<{ context: ExtractionContext; buyer: BuyerTaxIdState }> {
   const [catalogSnap, restaurantSnap] = await Promise.all([
     restCol(rid, "ingredients").limit(300).get(),
     getFirestore().collection("restaurants").doc(rid).get(),
@@ -409,15 +409,16 @@ async function extractionContext(rid: string): Promise<ExtractionContext> {
       known.push(a);
     }
   }
-  return {
+  const context: ExtractionContext = {
     knownIngredients: known,
     ...(Object.keys(aliasNames).length ? { aliasNames } : {}),
     restaurantName: (restaurantSnap.get("name") as string | undefined) ?? null,
-    restaurantTaxId: (restaurantSnap.get("taxId") as string | null | undefined) || null,
     baseCurrency: currencySchema.catch(DEFAULT_CURRENCY).parse(restaurantSnap.get("currency")),
     pack: packFor((restaurantSnap.get("country") as string | undefined) ?? null),
     timezone: (restaurantSnap.get("timezone") as string | undefined) ?? null,
   };
+  // Not for the model: the pipeline's own guard on vendor ids.
+  return { context, buyer: buyerTaxIdStateOf(restaurantSnap.get("buyerTaxIds"), restaurantSnap.get("buyerTaxIdSeen")) };
 }
 
 /**
@@ -473,22 +474,43 @@ async function runExtraction(
 ): Promise<void> {
   const ref = restCol(rid, "invoices").doc(invoiceId);
   try {
-    const context = await extractionContext(rid);
+    const { context, buyer } = await extractionContext(rid);
     const result = await extract(context);
     const patch = invoicePatchFromOcr(result, todayIn(context.timezone), context.pack);
+    // The restaurant's own tax id, as its documents print it in the buyer
+    // block: learned here (from two vendors, never a contact's id), and
+    // never kept as a vendor's.
+    const review = patch.status === "needs_review" ? patch : null;
+    const needContacts = Boolean(result.buyerTaxId) || Boolean(review?.vendorTaxId);
+    const contacts = needContacts ? await contactsForMatch(rid) : [];
+    const buyerTaxIds = contacts
+      ? await rememberBuyerTaxId(rid, review ? result.buyerTaxId : null, review?.vendorName ? vendorKey(review.vendorName) : "", buyer, contacts)
+      : buyer.ids;
+    if (review && isBuyerTaxId(review.vendorTaxId, buyerTaxIds)) review.vendorTaxId = null;
     const inv = (await ref.get()).data() as InvoiceDoc | undefined;
     // An emailed "document" the model says is no document means the
     // classifier was wrong — the owner should not have to clean that up:
     // it leaves Triage on its own, and its scan comes back.
     if (inv?.source === "email" && patch.status === "failed" && patch.error === "not_a_document") {
-      await ref.update({ ...patch, status: "discarded" });
+      await ref.update({ ...patch, status: "discarded", vendorNamePrinted: FieldValue.delete() });
       await refundScan(rid, invoiceId);
       return;
+    }
+    // The printed tax id names a known vendor: the document takes that
+    // vendor's name (#8) — before the duplicate check, which compares
+    // vendors. Every path (scan, email, batch, share) lands here.
+    let printedName: string | null = null;
+    if (patch.status === "needs_review" && patch.vendorTaxId && contacts) {
+      const canonical = await canonicalVendorName(rid, patch, buyerTaxIds, contacts);
+      if (canonical) {
+        printedName = patch.vendorName;
+        patch.vendorName = canonical;
+      }
     }
     if (patch.status === "needs_review" && inv) {
       // Set at ingest, not by the model: an emailed PDF longer than the page cap.
       if (inv.warnings.includes(PAGES_TRUNCATED)) patch.warnings.push(PAGES_TRUNCATED);
-      const twins = await possibleDuplicates(rid, invoiceId, patch);
+      const twins = await possibleDuplicates(rid, invoiceId, { ...patch, vendorNamePrinted: printedName });
       if (twins.found) {
         patch.warnings.push(POSSIBLE_DUPLICATE);
         // Both directions: a twin still waiting for review is flagged too.
@@ -497,7 +519,8 @@ async function runExtraction(
     }
     // A payslip keeps its figures and nothing else (#16).
     const forget = patch.status === "needs_review" && patch.docType === "payslip" && inv ? await forgetPayslipText(ref, inv) : {};
-    await ref.update({ ...patch, ...forget });
+    // A reprocess that no longer renames (or fails) drops the old printed name.
+    await ref.update({ ...patch, vendorNamePrinted: printedName ?? FieldValue.delete(), ...forget });
     if (patch.status === "needs_review") {
       logger.info(
         `Invoice ${invoiceId} digitized for ${rid}: ${patch.lineItems.length} items` +
@@ -507,7 +530,7 @@ async function runExtraction(
   } catch (err) {
     logger.error(`OCR failed for invoice ${invoiceId}`, err);
     try {
-      await ref.update({ status: "failed", error: "processing" });
+      await ref.update({ status: "failed", error: "processing", vendorNamePrinted: FieldValue.delete() });
     } catch {
       // The doc can be gone by the time this queued event runs (the test
       // suite clears Firestore between tests; a deploy could too). An
@@ -534,7 +557,7 @@ const PAGES_TRUNCATED = "pages_truncated";
 async function possibleDuplicates(
   rid: string,
   invoiceId: string,
-  patch: Extract<ReturnType<typeof invoicePatchFromOcr>, { status: "needs_review" }>,
+  patch: Extract<ReturnType<typeof invoicePatchFromOcr>, { status: "needs_review" }> & { vendorNamePrinted?: string | null },
 ): Promise<{ found: boolean; pending: FirebaseFirestore.QueryDocumentSnapshot[] }> {
   if (patch.docType === "payslip") return payslipTwins(rid, invoiceId, patch.payslip);
   if (!patch.vendorName || !patch.invoiceDate || !patch.total) return { found: false, pending: [] };
@@ -577,13 +600,18 @@ async function payslipTwins(
  * Pure; the date match is the Firestore query's job.
  */
 export function isTwin(
-  doc: { vendorName: string | null; total: number | null; docType?: DocType },
-  other: Pick<InvoiceDoc, "status" | "vendorName" | "total" | "docType">,
+  doc: { vendorName: string | null; vendorNamePrinted?: string | null; total: number | null; docType?: DocType },
+  other: Pick<InvoiceDoc, "status" | "vendorName" | "vendorNamePrinted" | "total" | "docType">,
 ): boolean {
   if (!doc.vendorName || !doc.total || !other.vendorName || other.total == null) return false;
   if (!(other.status === "needs_review" || other.status === "approved")) return false;
   if ((doc.docType ?? "invoice") !== (other.docType ?? "invoice")) return false;
-  return vendorKey(other.vendorName) === vendorKey(doc.vendorName) && Math.abs(other.total - doc.total) <= Math.max(0.05, doc.total * 0.02);
+  // A vendor is the name it is filed under OR the one printed (a tax id
+  // match renamed one copy and not, say, an older one).
+  const keys = (d: { vendorName: string | null; vendorNamePrinted?: string | null }) =>
+    [d.vendorName, d.vendorNamePrinted].flatMap((n) => (n ? [vendorKey(n)] : []));
+  const theirs = keys(other);
+  return keys(doc).some((k) => theirs.includes(k)) && Math.abs(other.total - doc.total) <= Math.max(0.05, doc.total * 0.02);
 }
 
 /**
@@ -653,19 +681,18 @@ export function vendorTaxIdPatch(
 
 /**
  * Pure: the vendor tax id an approval may file — the one OCR read, and
- * only while it plausibly belongs to the approved vendor. Not when it is
- * the restaurant's own id; not when OCR flagged the vendor (`vendor_unsure`
- * — the id sat next to a party we rejected); not when the reviewer
- * renamed the vendor away from what OCR read (the id is the other name's).
+ * only while it plausibly belongs to the approved vendor. Not when OCR
+ * flagged the vendor (`vendor_unsure` — the id sat next to a party we
+ * rejected); not when the reviewer renamed the vendor away from what OCR
+ * read (the id is the other name's). An id read for both parties never
+ * gets here (ocr.ts resolveVendor drops it).
  */
 export function taxIdToFile(
   ocr: Pick<InvoiceDoc, "vendorName" | "vendorTaxId" | "warnings">,
   approvedVendorName: string | null,
-  restaurantTaxId: string | null | undefined,
 ): string | null {
   const taxId = ocr.vendorTaxId;
   if (!taxId || !approvedVendorName || !ocr.vendorName) return null;
-  if (restaurantTaxId && sameTaxId(taxId, restaurantTaxId)) return null;
   if (ocr.warnings.includes(VENDOR_UNSURE)) return null;
   if (vendorKey(ocr.vendorName) !== vendorKey(approvedVendorName)) return null;
   return taxId;
@@ -710,6 +737,10 @@ export async function fileVendorTaxId(
 ): Promise<void> {
   if (!vendorName || !taxId || !vendorKey(vendorName)) return;
   await getFirestore().runTransaction(async (tx) => {
+    // The restaurant's own id is never a vendor's — read now, so a document
+    // that sat in Triage since before the id was learned is caught too.
+    const restaurant = await tx.get(getFirestore().collection("restaurants").doc(rid));
+    if (isBuyerTaxId(taxId, buyerTaxIdStateOf(restaurant.get("buyerTaxIds"), null).ids)) return;
     const snap = await findVendorContact(rid, vendorName, { get: (ref) => tx.get(ref) });
     const parsed = vendorContactDocSchema.partial().safeParse(snap.data() ?? {});
     const patch = vendorTaxIdPatch(snap.exists && parsed.success ? parsed.data : undefined, taxId, invoiceId);
@@ -720,6 +751,201 @@ export async function fileVendorTaxId(
       { merge: true },
     );
   });
+}
+
+/** Most buyer tax ids a restaurant remembers: its own CIF in a few
+ * spellings, a second company for a second location — and a cap on what a
+ * misread can poison. */
+export const MAX_BUYER_TAX_IDS = 10;
+/** Distinct vendors whose documents must print an id on the buyer side
+ * before it is learned: one vendor's swapped-ids reply (its own id read
+ * as the buyer's) can never teach it, however often it repeats. */
+export const BUYER_TAX_ID_VENDORS = 2;
+/** Most ids waiting for a second vendor (`buyerTaxIdSeen`). */
+export const MAX_PENDING_BUYER_TAX_IDS = 20;
+
+/** What a restaurant knows of its own tax id (restaurants/{rid}):
+ * `buyerTaxIds` learned, `buyerTaxIdSeen` id → vendor keys that printed it
+ * on the buyer side so far. Nothing the owner enters or sees. */
+export interface BuyerTaxIdState {
+  ids: string[];
+  seen: Record<string, string[]>;
+}
+
+/** The stored state, tolerating anything malformed. */
+function buyerTaxIdStateOf(ids: unknown, seen: unknown): BuyerTaxIdState {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : []);
+  const pending: Record<string, string[]> = {};
+  if (seen && typeof seen === "object" && !Array.isArray(seen)) {
+    for (const [k, v] of Object.entries(seen as Record<string, unknown>)) pending[k] = strings(v);
+  }
+  return { ids: strings(ids), seen: pending };
+}
+
+/** Pure: is this id one the restaurant's own documents printed as the buyer's? */
+export function isBuyerTaxId(taxId: string | null | undefined, buyerTaxIds: string[]): boolean {
+  return Boolean(taxId) && buyerTaxIds.some((b) => sameTaxId(b, taxId));
+}
+
+/**
+ * Pure: the state after a document that printed `read` on the restaurant's
+ * side (ocr.ts resolveVendor ownTaxId), from the vendor keyed `vendor`.
+ * The id is learned once BUYER_TAX_ID_VENDORS distinct vendors printed it
+ * there; until then it waits in `seen`. Never learned: an id a vendor
+ * contact holds (it is that vendor's), one already learned, or with no
+ * vendor to count. null = nothing to write.
+ */
+export function learnBuyerTaxId(
+  state: BuyerTaxIdState,
+  read: string | null | undefined,
+  vendor: string,
+  contactTaxIds: (string | null | undefined)[],
+): BuyerTaxIdState | null {
+  if (!read || !vendor || isBuyerTaxId(read, state.ids)) return null;
+  if (contactTaxIds.some((t) => sameTaxId(t, read))) return null;
+  const existing = Object.keys(state.seen).find((k) => sameTaxId(k, read));
+  const key = existing ?? normalizeTaxId(read);
+  const vendors = state.seen[key] ?? [];
+  if (vendors.includes(vendor)) return null;
+  const nextVendors = [...vendors, vendor];
+  if (nextVendors.length >= BUYER_TAX_ID_VENDORS) {
+    if (state.ids.length >= MAX_BUYER_TAX_IDS) return null;
+    const { [key]: _learned, ...rest } = state.seen;
+    return { ids: [...state.ids, read], seen: rest };
+  }
+  if (!existing && Object.keys(state.seen).length >= MAX_PENDING_BUYER_TAX_IDS) return null;
+  return { ids: state.ids, seen: { ...state.seen, [key]: nextVendors } };
+}
+
+/** Apply learnBuyerTaxId and store the result. Returns the learned ids to
+ * guard with. Never throws: a failed write only loses the learning. */
+async function rememberBuyerTaxId(
+  rid: string,
+  read: string | null | undefined,
+  vendor: string,
+  state: BuyerTaxIdState,
+  contacts: ContactForMatch[],
+): Promise<string[]> {
+  const next = learnBuyerTaxId(state, read, vendor, contacts.map((c) => c.taxId));
+  if (!next) return state.ids;
+  try {
+    await getFirestore().collection("restaurants").doc(rid).update({ buyerTaxIds: next.ids, buyerTaxIdSeen: next.seen });
+  } catch (err) {
+    logger.warn(`could not remember a buyer tax id for ${rid}`, err);
+    return state.ids;
+  }
+  return next.ids;
+}
+
+/** The owner typed this id for a vendor (PUT /vendor-contacts): their word
+ * wins over what extraction learned, so it stops counting as the
+ * restaurant's own — learned or pending. */
+export async function forgetBuyerTaxId(rid: string, taxId: string): Promise<void> {
+  const ref = getFirestore().collection("restaurants").doc(rid);
+  await getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const state = buyerTaxIdStateOf(snap.get("buyerTaxIds"), snap.get("buyerTaxIdSeen"));
+    const ids = state.ids.filter((b) => !sameTaxId(b, taxId));
+    const seen = Object.fromEntries(Object.entries(state.seen).filter(([k]) => !sameTaxId(k, taxId)));
+    if (ids.length === state.ids.length && Object.keys(seen).length === Object.keys(state.seen).length) return;
+    tx.update(ref, { buyerTaxIds: ids, buyerTaxIdSeen: seen });
+  });
+}
+
+/** A vendor contact as the tax id match reads it: its doc id and fields. */
+export interface ContactForMatch {
+  key: string;
+  name: string;
+  taxId?: string | null;
+}
+
+/**
+ * Pure: the vendor a document's tax id names (docs/client-feedback-2026-
+ * 11-plan.md #8). The id is printed on the invoice and is the vendor's
+ * real identity, so when exactly one contact holds it (sameTaxId: case,
+ * punctuation and an "ES" prefix aside) and the printed name is not a
+ * vendor the restaurant already knows, the document takes that contact's
+ * name — "FRUTAS PACO S.L." read off the page files under "Frutas Paco".
+ * Returns that name, or null to keep what OCR read:
+ * - no id read, or no contact holds it;
+ * - the id is the restaurant's own (`buyerTaxIds`): a vendor block that
+ *   printed it was misread;
+ * - two contacts hold it (the vendor page's "same tax id" hint): which one
+ *   is meant is the owner's call;
+ * - the printed name is a known vendor in its own right — it has its own
+ *   contact (with or without an id; a different id is noted at approval,
+ *   vendorTaxIdPatch) or approved documents under its key
+ *   (`approvedKeys`): never a silent move between two known vendors; the
+ *   vendor page's "same tax id" hint shows the pair;
+ * - the contact's name is already the name read.
+ */
+export function vendorByTaxId(
+  contacts: ContactForMatch[],
+  read: { vendorName: string | null; vendorTaxId?: string | null },
+  buyerTaxIds: string[] = [],
+  approvedKeys: ReadonlySet<string> = new Set(),
+): string | null {
+  const taxId = read.vendorTaxId;
+  if (!taxId || isBuyerTaxId(taxId, buyerTaxIds)) return null;
+  const holders = contacts.filter((c) => c.name.trim() && sameTaxId(c.taxId, taxId));
+  if (new Set(holders.map((c) => c.key)).size !== 1) return null;
+  const match = holders[0];
+  if (read.vendorName) {
+    const readKey = vendorKey(read.vendorName);
+    // The contact the read name already has: its vendor key, else the
+    // pre-B1 legacy key (findVendorContact's order).
+    const own =
+      contacts.find((c) => c.key === readKey) ?? contacts.find((c) => c.key === normalizeName(read.vendorName!));
+    if (own && own.key !== match.key) return null;
+    if (!own && readKey !== vendorKey(match.name) && approvedKeys.has(readKey)) return null;
+    if (match.name.trim() === read.vendorName.trim()) return null;
+  }
+  return match.name.trim();
+}
+
+/** Upper bound on the contacts read for the tax id match — far above any
+ * restaurant's real vendor count, so a runaway collection stays cheap. */
+const MAX_CONTACTS_FOR_MATCH = 1000;
+/** Upper bound on the approved documents read for their vendor keys. */
+const MAX_APPROVED_FOR_MATCH = 3000;
+
+/** The restaurant's contacts as the match and the learning read them;
+ * null when the read failed (both are then skipped — never guessed). */
+async function contactsForMatch(rid: string): Promise<ContactForMatch[] | null> {
+  try {
+    const snap = await restCol(rid, "vendorContacts").select("name", "taxId").limit(MAX_CONTACTS_FOR_MATCH).get();
+    return snap.docs.map((d) => ({
+      key: d.id,
+      name: typeof d.get("name") === "string" ? (d.get("name") as string) : "",
+      taxId: typeof d.get("taxId") === "string" ? (d.get("taxId") as string) : null,
+    }));
+  } catch (err) {
+    logger.warn(`vendor contacts read failed for ${rid} (tax id match skipped)`, err);
+    return null;
+  }
+}
+
+/** vendorByTaxId over the stored contacts; the approved-history read only
+ * happens when a rename is on the table. Never throws: a failed read
+ * keeps the name OCR read. */
+async function canonicalVendorName(
+  rid: string,
+  read: { vendorName: string | null; vendorTaxId?: string | null },
+  buyerTaxIds: string[],
+  contacts: ContactForMatch[],
+): Promise<string | null> {
+  const candidate = vendorByTaxId(contacts, read, buyerTaxIds);
+  if (!candidate || !read.vendorName || vendorKey(read.vendorName) === vendorKey(candidate)) return candidate;
+  try {
+    const snap = await restCol(rid, "invoices").where("status", "==", "approved").select("vendorName").limit(MAX_APPROVED_FOR_MATCH).get();
+    const approvedKeys = new Set(
+      snap.docs.flatMap((d) => (typeof d.get("vendorName") === "string" ? [vendorKey(d.get("vendorName") as string)] : [])),
+    );
+    return vendorByTaxId(contacts, read, buyerTaxIds, approvedKeys);
+  } catch (err) {
+    logger.warn(`vendor tax id match failed for ${rid} (name kept as read)`, err);
+    return null;
+  }
 }
 
 /** Clears the base twins of a block (a same-currency approval, or a

@@ -178,7 +178,6 @@ async function main() {
   const restDoc = (await db.doc(`restaurants/${rid}`).get()).data() ?? {};
   const context = {
     restaurantName: name,
-    restaurantTaxId: (restDoc.taxId as string | undefined) || null,
     baseCurrency: (restDoc.currency as "EUR" | undefined) ?? "EUR",
     pack: packFor((restDoc.country as string | undefined) ?? "ES"),
     timezone: (restDoc.timezone as string | undefined) ?? null,

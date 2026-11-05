@@ -10,7 +10,7 @@ import { invoicePatchFromOcr } from "../src/pipeline";
  * #16) — figures only, whatever else the model wrote. Canned model JSON,
  * no emulator, no model.
  */
-const es = { baseCurrency: "EUR" as const, pack: packFor("ES"), restaurantName: "La Brasa", restaurantTaxId: "B12345678" };
+const es = { baseCurrency: "EUR" as const, pack: packFor("ES"), restaurantName: "La Brasa" };
 
 const reply = (over: Record<string, unknown>) =>
   JSON.stringify({

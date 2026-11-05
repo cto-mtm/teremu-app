@@ -58,7 +58,6 @@ const restaurant = { country: "ES", currency: "EUR", timezone: "Europe/Madrid", 
 const pack = packFor(restaurant.country);
 const context: ExtractionContext = {
   restaurantName: config.buyer?.name ?? null,
-  restaurantTaxId: config.buyer?.taxId ?? null,
   baseCurrency: restaurant.currency as Currency,
   pack,
   timezone: restaurant.timezone,

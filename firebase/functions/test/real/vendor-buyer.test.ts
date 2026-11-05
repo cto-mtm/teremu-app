@@ -3,7 +3,7 @@
  * (docs/client-feedback-2026-11-plan.md #4). Replay only, no emulator
  * traffic, no model: every RECORDED reply is fed through the same
  * `toResult` the pipeline uses, with the buyer context prod would send
- * (corpus.json `buyer.name`, and `buyer.taxId` when it is filled in).
+ * (corpus.json `buyer.name`).
  *
  * The cases are found, not listed: a recorded reply whose raw "vendor" is
  * the buyer (any corpus.json buyer alias) is a case. Nothing about a
@@ -47,7 +47,6 @@ const buyers: string[] = [config.buyer?.name, ...(config.buyer?.aliases ?? [])].
 const restaurant = { country: "ES", currency: "EUR", timezone: "Europe/Madrid", ...(config.restaurant ?? {}) };
 const context: ExtractionContext = {
   restaurantName: config.buyer?.name ?? null,
-  restaurantTaxId: config.buyer?.taxId ?? null,
   baseCurrency: restaurant.currency as Currency,
   pack: packFor(restaurant.country),
   timezone: restaurant.timezone,

@@ -77,7 +77,6 @@ import {
   createCheckoutSession,
   createPortalSession,
   STRIPE_SECRET_KEY,
-  syncStripeTaxId,
 } from "./billing.js";
 import { z } from "zod";
 import {
@@ -91,6 +90,7 @@ import {
   resolveFx,
   updateRevenue,
   fileVendorTaxId,
+  forgetBuyerTaxId,
   findVendorContact,
   forgetPayslipText,
   taxIdToFile,
@@ -365,9 +365,6 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // Owner overrides of the pack's menu-price tax setting (A6); null = pack.
       pricesIncludeTax: planInfo.pricesIncludeTax,
       salesTaxRate: planInfo.salesTaxRate,
-      // The restaurant's tax id (CIF / NIF · EIN · RIF) — owner-only, like
-      // the Settings card that edits it; members get null.
-      taxId: member.role === "owner" ? planInfo.taxId : null,
       // Resolved once, server-side (countries/index.ts taxSettingFor): the
       // margin math in the app and the assistant read the same value.
       tax,
@@ -689,7 +686,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
           rid, id, body.vendorName, body.invoiceDate, body.lineItems, body.docType ?? "invoice",
           // Base comes from the restaurant doc (planInfo), never the body.
           { base: planInfo.currency, currency: body.currency, fx: body.fx, uid: member.uid },
-          ocr ? taxIdToFile(ocr, body.vendorName, planInfo.taxId) : null,
+          ocr ? taxIdToFile(ocr, body.vendorName) : null,
           // The reviewer's printed-total corrections (#7), if any.
           { total: body.total, subtotal: body.subtotal },
         );
@@ -751,7 +748,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         await col("expenses").add(expense);
         // A bill's seller tax id files on its vendor like an invoice's
         // (a payslip has no seller).
-        if (!payslip) await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName, planInfo.taxId), id);
+        if (!payslip) await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName), id);
         // Re-typed as a payslip by hand: the same scrub OCR does (pipeline.ts).
         const forget = payslip ? await forgetPayslipText(ref, inv) : {};
         await ref.update({
@@ -1434,14 +1431,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // Menu-price tax override (A6): null hands the field back to the pack.
       if (body.pricesIncludeTax !== undefined) patch.pricesIncludeTax = body.pricesIncludeTax;
       if (body.salesTaxRate !== undefined) patch.salesTaxRate = body.salesTaxRate;
-      // The restaurant's tax id: "" clears it like null. It is the same id
-      // Stripe bills against, so a change is written back to the customer
-      // (best effort: billing never blocks saving it).
-      const taxIdChanged = body.taxId !== undefined && (body.taxId || null) !== planInfo.taxId;
-      if (body.taxId !== undefined) patch.taxId = body.taxId || null;
       if (Object.keys(patch).length === 0) return json(res, 400, { error: "nothing to update" });
       await db.collection("restaurants").doc(rid).set(patch, { merge: true });
-      if (taxIdChanged) await syncStripeTaxId(rid, body.taxId || null, packFor(body.country ?? planInfo.country));
       return json(res, 200, { ok: true, ...patch });
     }
 
@@ -1514,6 +1505,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
         },
         { merge: true },
       );
+      // The owner says this id is a vendor's: it stops counting as the restaurant's own.
+      if (body.taxId) await forgetBuyerTaxId(rid, body.taxId);
       const snap = await col("vendorContacts").doc(key).get();
       return json(res, 200, { vendorKey: key, ...snap.data() });
     }
