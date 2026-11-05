@@ -67,7 +67,7 @@ test.describe('Team', () => {
       // Pantry: readable, not editable.
       await cookPage.goto('/pantry')
       await expect(cookPage).toHaveURL(/\/pantry$/)
-      await expect(cookPage.getByRole('button', { name: '+ Ingrediente' })).toHaveCount(0)
+      await expect(cookPage.getByRole('button', { name: 'Ingrediente', exact: true })).toHaveCount(0)
 
       // Triage: no access — the router sends them somewhere they may go.
       await cookPage.goto('/triage')

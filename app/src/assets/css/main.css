@@ -74,6 +74,17 @@ h1 {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
+/* ── Icons in running text ──────────────────────────────────────
+   An <AppIcon> inside a line of text: one em square, nudged onto the
+   text's baseline, so it scales with the font size around it. Icons in
+   flex rows (buttons, chips) just take h-4 w-4 and the row's gap. */
+@utility icon-inline {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+}
+
 /* ── Reusable component classes ─────────────────────────────────── */
 @layer components {
   .card {

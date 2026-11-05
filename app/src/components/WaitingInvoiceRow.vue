@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatMoney } from '../i18n'
 import type { WaitingItem } from '../lib/types'
+import AppIcon from './AppIcon.vue'
 
 /**
  * One invoice the scan meter is holding in the inbox, locked: who sent
@@ -28,17 +29,17 @@ const hint = computed(() =>
 
 <template>
   <div v-if="ghost" class="card flex items-center gap-3 border-dashed text-smoke">
-    <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gray-100" aria-hidden="true">🔒</div>
+    <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gray-100" aria-hidden="true"><AppIcon name="lock" class="h-5 w-5 shrink-0" /></div>
     <div class="min-w-0 flex-1">
       <div class="truncate font-semibold">{{ item.from }}</div>
       <div class="truncate text-xs">
-        <span class="mr-1 font-semibold">📧 {{ t('triage.fromEmail') }} ·</span>{{ date }}<template v-if="hint"> · {{ hint }}</template>
+        <span class="mr-1 font-semibold"><AppIcon name="mail" class="icon-inline" /> {{ t('triage.fromEmail') }} ·</span>{{ date }}<template v-if="hint"> · {{ hint }}</template>
       </div>
     </div>
     <span class="shrink-0 text-xs font-bold">{{ t('upgradeNotice.locked') }}</span>
   </div>
   <li v-else class="flex items-center gap-2 rounded-lg bg-white/10 px-2 py-1.5 text-left text-[11px]">
-    <span aria-hidden="true">🔒</span>
+    <AppIcon name="lock" class="h-3.5 w-3.5 shrink-0" />
     <span class="sr-only">{{ t('upgradeNotice.locked') }}</span>
     <div class="min-w-0 flex-1">
       <div class="truncate font-semibold">{{ item.from }}</div>

@@ -52,7 +52,7 @@ test.describe('Email import', () => {
     await expect(page).toHaveURL(/\/setup\/restaurant$/, { timeout: 15_000 })
     await page.getByRole('button', { name: 'Prefiero empezar de cero' }).click()
     await page.goto('/triage')
-    const emailed = page.getByRole('link').filter({ hasText: '📧 Correo' })
+    const emailed = page.getByRole('link').filter({ has: page.getByTestId('invoice-source-email').filter({ hasText: 'Correo' }) })
     await expect(emailed.first()).toBeVisible({ timeout: 15_000 })
     await emailed.first().click()
     await expect(page.getByText(/Llegó por correo · /)).toBeVisible()

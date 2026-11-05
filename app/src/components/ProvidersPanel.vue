@@ -18,6 +18,7 @@ import {
 import { useRange } from '../composables/useRange'
 import MiniBars from './MiniBars.vue'
 import PageLoader from './PageLoader.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Dashboard → Providers tab: the whole vendor directory inline, each
@@ -124,11 +125,11 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
               <div class="font-bold">{{ n(v.totalSpend, 'currency') }}</div>
               <div class="text-[11px] text-smoke">{{ t('vendors.totalSpend') }}</div>
             </div>
-            <span
-              class="text-smoke transition-transform duration-200"
+            <AppIcon
+              name="chevron-down"
+              class="h-4 w-4 shrink-0 text-smoke transition-transform duration-200"
               :class="expandedKey === v.key ? 'rotate-180' : ''"
-              aria-hidden="true"
-            >▾</span>
+            />
           </div>
         </button>
 
@@ -240,7 +241,7 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
               class="inline-block text-xs font-medium text-ember-700 underline decoration-gray-300 hover:text-ember"
               @click="armHero('vendor', v.key)"
             >
-              {{ t('pulse.providers.openPage') }} →
+              {{ t('pulse.providers.openPage') }} <AppIcon name="arrow-right" class="icon-inline" />
             </RouterLink>
           </div>
         </Transition>

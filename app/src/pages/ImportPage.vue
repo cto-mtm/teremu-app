@@ -22,6 +22,7 @@ import { renderPdfPages } from '../lib/pdf'
 import { importListSchema, importPrecheckSchema, importViewSchema } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * "Import your documents" (docs/client-feedback-2026-11-plan.md #14): a
@@ -505,7 +506,7 @@ const STATUS_CLASS: Record<RowStatus, string> = {
             :aria-label="t('import.drop.remove')"
             @click="removeRow(row.key)"
           >
-            ✕
+            <AppIcon name="x" class="h-4 w-4 shrink-0" />
           </button>
         </li>
       </ul>

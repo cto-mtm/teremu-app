@@ -19,6 +19,7 @@ import { useRange } from '../composables/useRange'
 import MiniBars from '../components/MiniBars.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import BaseButton from '../components/BaseButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /** One vendor: every invoice they sent and every ingredient they supply. */
 const { t, n, d } = useI18n()
@@ -104,7 +105,7 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
 
   <div v-else class="space-y-4">
     <div class="flex items-center gap-3">
-      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/vendors')">←</button>
+      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/vendors')"><AppIcon name="arrow-left" class="h-5 w-5 shrink-0" /></button>
       <div class="min-w-0 flex-1">
         <!-- HERO TARGET: same name as the list card -->
         <h1
@@ -158,6 +159,7 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
         />
         <BaseButton variant="ghost" @click="saveContact">
           {{ contactSaved ? t('vendors.detail.contactSaved') : t('common.action.save') }}
+          <AppIcon v-if="contactSaved" name="check" class="h-4 w-4 shrink-0" />
         </BaseButton>
       </div>
     </div>
@@ -184,7 +186,7 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
           </div>
           <div class="flex shrink-0 items-center gap-2 text-sm font-semibold">
             {{ n(e.amount, 'currency') }}
-            <span v-if="docLink(e.invoiceId)" class="text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+            <AppIcon v-if="docLink(e.invoiceId)" name="chevron-right" class="h-4 w-4 shrink-0 text-gray-300 group-hover:text-ember-700" />
           </div>
         </component>
       </div>
@@ -210,7 +212,7 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
           </div>
           <div class="flex shrink-0 items-center gap-2 text-sm font-semibold">
             {{ n(inv.total ?? 0, 'currency') }}
-            <span v-if="docLink(inv.id)" class="text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+            <AppIcon v-if="docLink(inv.id)" name="chevron-right" class="h-4 w-4 shrink-0 text-gray-300 group-hover:text-ember-700" />
           </div>
         </component>
       </div>

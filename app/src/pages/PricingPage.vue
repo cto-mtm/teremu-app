@@ -9,6 +9,7 @@ import { billingUrlSchema } from '../lib/schemas'
 import { useEmailWaiting } from '../composables/useEmailWaiting'
 import { useAuthStore } from '../stores/auth'
 import BaseButton from '../components/BaseButton.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * In-app plan comparison. Copy mirrors PLAN_LIMITS on the server and
@@ -151,7 +152,7 @@ async function changePlan(): Promise<void> {
         <p class="text-xs text-smoke">{{ t('pricing.free.tagline') }}</p>
         <ul class="space-y-2 text-sm">
           <li v-for="k in FREE_ITEMS" :key="k" class="flex gap-2">
-            <span class="text-herb-600" aria-hidden="true">✓</span>
+            <AppIcon name="check" class="mt-0.5 h-4 w-4 shrink-0 text-herb-600" />
             <span>{{ t(`pricing.free.${k}`) }}</span>
           </li>
         </ul>
@@ -180,7 +181,7 @@ async function changePlan(): Promise<void> {
         <p class="text-xs font-semibold text-ink">{{ t('pricing.pro.includes') }}</p>
         <ul class="space-y-2 text-sm">
           <li v-for="k in PRO_ITEMS" :key="k" class="flex gap-2">
-            <span class="text-herb-600" aria-hidden="true">✓</span>
+            <AppIcon name="check" class="mt-0.5 h-4 w-4 shrink-0 text-herb-600" />
             <span>{{ t(`pricing.pro.${k}`) }}</span>
           </li>
         </ul>
@@ -211,7 +212,7 @@ async function changePlan(): Promise<void> {
         <p class="text-xs font-semibold text-ink">{{ t('pricing.max.includes') }}</p>
         <ul class="space-y-2 text-sm">
           <li v-for="k in MAX_ITEMS" :key="k" class="flex gap-2">
-            <span class="text-herb-600" aria-hidden="true">✓</span>
+            <AppIcon name="check" class="mt-0.5 h-4 w-4 shrink-0 text-herb-600" />
             <span>{{ t(`pricing.max.${k}`) }}</span>
           </li>
         </ul>

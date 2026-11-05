@@ -68,7 +68,7 @@ test.describe('Dish margins', () => {
 
     const card = dishCard(page, dish)
     await expect(card).toContainText(/17,5\s%/)
-    await expect(card).toContainText('●')
+    await expect(card.getByTestId('dish-below-target')).toBeVisible()
   })
 
   test("changes a line's ingredient through the same picker, unit reset to the new stock unit", async ({ page }, testInfo) => {
@@ -80,7 +80,7 @@ test.describe('Dish margins', () => {
     await createIngredient(page, { name: milk, unit: 'L', price: 2, stock: 10 })
 
     await page.goto('/menu')
-    await page.getByRole('button', { name: '+ Plato' }).click()
+    await page.getByRole('button', { name: 'Plato', exact: true }).click()
     await page.getByPlaceholder('Nombre del plato').fill(dish)
     await page.getByLabel(/Precio en carta/).fill('10')
     // Tap-to-add one ingredient, measured in grams.

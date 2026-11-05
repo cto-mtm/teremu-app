@@ -44,7 +44,7 @@ test.describe('Create ingredient', () => {
     // under the same name would silently fork this ingredient's price
     // history. The app surfaces that as an alert and keeps the sheet open.
     const dialog = page.waitForEvent('dialog')
-    await page.getByRole('button', { name: '+ Ingrediente' }).click()
+    await page.getByRole('button', { name: 'Ingrediente', exact: true }).click()
     await page.getByPlaceholder('Nombre').fill(name.toUpperCase())
     await page.getByRole('button', { name: 'Guardar' }).click()
 

@@ -9,6 +9,7 @@ import { useRange } from '../composables/useRange'
 import type { Invoice } from '../lib/types'
 import { CHART_COLORS, CHART_REST_COLOR } from '../lib/palette'
 import PieChart, { type PieSlice } from './PieChart.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Dashboard → Categories tab: hierarchical spend pie with breadcrumbs.
@@ -150,7 +151,7 @@ const slices = computed<PieSlice[]>(() => {
       <!-- Breadcrumbs: every ancestor is one tap away -->
       <nav class="mb-3 flex flex-wrap items-center gap-1 text-xs" :aria-label="t('pulse.drill.title')">
         <template v-for="(node, i) in trail" :key="i">
-          <span v-if="i > 0" class="text-gray-300">›</span>
+          <AppIcon v-if="i > 0" name="chevron-right" class="h-3.5 w-3.5 text-gray-300" />
           <span v-if="i === trail.length - 1" class="font-semibold text-ink" aria-current="page">
             {{ nodeLabel(node) }}
           </span>
@@ -185,7 +186,7 @@ const slices = computed<PieSlice[]>(() => {
                 <span class="flex min-w-0 items-center gap-1.5">
                   <span class="h-2 w-2 shrink-0 rounded-full" :style="{ background: row.color }" />
                   <span class="truncate font-medium group-hover:text-ember-700">{{ row.label }}</span>
-                  <span v-if="row.drills" class="text-gray-300 group-hover:text-ember-700">›</span>
+                  <AppIcon v-if="row.drills" name="chevron-right" class="h-4 w-4 shrink-0 text-gray-300 group-hover:text-ember-700" />
                 </span>
                 <span class="shrink-0 text-smoke">
                   {{ n(row.total, 'currency') }} · {{ n(row.share, 'percent') }}

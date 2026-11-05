@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AppIcon from './AppIcon.vue'
 
 /**
- * The small ⓘ next to a title that opens a "what does this mean" card —
+ * The small (i) button next to a title that opens a "what does this mean" card —
  * the Triage explainer pattern, reusable. The body is the default slot.
  */
 defineProps<{ title: string }>()
@@ -27,10 +28,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     :aria-label="t('common.action.info')"
     @click="open = !open"
   >
-    <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 11v5M12 8v.01" />
-    </svg>
+    <AppIcon name="info" class="h-4 w-4 shrink-0" />
   </button>
 
   <Teleport to="body">
@@ -49,9 +47,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               :aria-label="t('common.action.close')"
               @click="open = false"
             >
-              <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                <path d="M18 6 6 18M6 6l12 12" />
-              </svg>
+              <AppIcon name="x" class="h-4 w-4 shrink-0" />
             </button>
           </div>
           <div class="space-y-2 text-sm leading-relaxed text-smoke">

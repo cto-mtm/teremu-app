@@ -52,7 +52,7 @@ test.describe('A real month in the UI', () => {
 
     const cards = page.locator('a[href^="/triage/"]')
     await expect(cards.filter({ hasText: 'Revisar' })).toHaveCount(review.length, { timeout: 30_000 })
-    await expect(cards.filter({ hasText: '⚠' })).toHaveCount(failed.length)
+    await expect(cards.filter({ has: page.getByTestId('invoice-failed-icon') })).toHaveCount(failed.length)
 
     // Each failure reason renders its own message, as many times as it occurs.
     for (const [error, text] of Object.entries(FAILED_TEXT)) {

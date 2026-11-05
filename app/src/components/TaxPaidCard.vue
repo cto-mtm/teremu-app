@@ -7,6 +7,7 @@ import { todayFor } from '../lib/dates'
 import { apiFetch } from '../lib/api'
 import { taxesPaidSchema } from '../lib/schemas'
 import { defaultTaxQuarter, shiftTaxPeriod, taxPeriod, type TaxPeriod, type TaxRange } from '@teremu/shared'
+import AppIcon from './AppIcon.vue'
 
 /**
  * "IVA soportado" / "Sales tax paid" (docs/client-feedback-2026-11-plan.md
@@ -96,7 +97,7 @@ const rateLabel = (rate: number | null): string =>
       </div>
     </div>
     <div class="flex items-center gap-2 text-xs">
-      <button class="rounded-full px-2 py-0.5 text-smoke hover:text-ink" :aria-label="t('pulse.taxes.prev')" @click="step(-1)">‹</button>
+      <button class="rounded-full px-2 py-0.5 text-smoke hover:text-ink" :aria-label="t('pulse.taxes.prev')" @click="step(-1)"><AppIcon name="chevron-left" class="h-4 w-4 shrink-0" /></button>
       <span class="font-semibold" data-testid="pulse-taxes-period">{{ label }}</span>
       <button
         class="rounded-full px-2 py-0.5 text-smoke hover:text-ink disabled:opacity-30"
@@ -104,7 +105,7 @@ const rateLabel = (rate: number | null): string =>
         :disabled="atLatest"
         @click="step(1)"
       >
-        ›
+        <AppIcon name="chevron-right" class="h-4 w-4 shrink-0" />
       </button>
     </div>
     <button

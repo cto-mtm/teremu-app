@@ -24,7 +24,7 @@ test.describe('Revenue entry', () => {
     await createDish(page, { name: dish, price: 12, recipe: [{ ingredient: flour, qty: 0.25 }] })
 
     await page.goto('/')
-    await page.getByRole('button', { name: '+ Ingresos' }).click()
+    await page.getByRole('button', { name: 'Ingresos', exact: true }).click()
     const heading = page.getByRole('heading', { name: 'Registrar ingresos' })
     await expect(heading).toBeVisible()
     // Scope to the sheet panel (the heading's parent): every dish name on

@@ -8,6 +8,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useZoomPan } from '../composables/useZoomPan'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
   src: string | null
@@ -150,28 +151,28 @@ function trap(e: KeyboardEvent): void {
         <div class="pointer-events-none absolute inset-x-0 top-0 flex justify-end gap-2 p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <button
             type="button"
-            class="pointer-events-auto hidden h-10 w-10 items-center justify-center rounded-full bg-white/15 text-xl text-white sm:flex"
+            class="pointer-events-auto hidden h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white sm:flex"
             :aria-label="zoomOutLabel"
             @click="zoomBy(1 / 1.5)"
           >
-            −
+            <AppIcon name="minus" class="h-5 w-5 shrink-0" />
           </button>
           <button
             type="button"
-            class="pointer-events-auto hidden h-10 w-10 items-center justify-center rounded-full bg-white/15 text-xl text-white sm:flex"
+            class="pointer-events-auto hidden h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white sm:flex"
             :aria-label="zoomInLabel"
             @click="zoomBy(1.5)"
           >
-            +
+            <AppIcon name="plus" class="h-5 w-5 shrink-0" />
           </button>
           <button
             ref="closeBtn"
             type="button"
-            class="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-xl text-white"
+            class="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white"
             :aria-label="closeLabel"
             @click="close"
           >
-            ✕
+            <AppIcon name="x" class="h-5 w-5 shrink-0" />
           </button>
         </div>
 
@@ -186,7 +187,7 @@ function trap(e: KeyboardEvent): void {
             :aria-label="prevLabel"
             @click="go(-1)"
           >
-            ‹
+            <AppIcon name="chevron-left" class="h-5 w-5 shrink-0" />
           </button>
           <span class="rounded-full bg-white/15 px-3 py-2 text-white" aria-live="polite">{{ pageLabel }}</span>
           <button
@@ -196,7 +197,7 @@ function trap(e: KeyboardEvent): void {
             :aria-label="nextLabel"
             @click="go(1)"
           >
-            ›
+            <AppIcon name="chevron-right" class="h-5 w-5 shrink-0" />
           </button>
         </div>
       </div>

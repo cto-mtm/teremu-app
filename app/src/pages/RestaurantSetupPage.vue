@@ -11,6 +11,7 @@ import { emailStatusSchema } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 import { useKitchenStore } from '../stores/kitchen'
 import { priceChanged, useListingStore, type ReviewDish } from '../stores/listing'
+import AppIcon, { type AppIconName } from '../components/AppIcon.vue'
 
 /**
  * "Find your restaurant" — the first-run step for a new owner
@@ -94,7 +95,7 @@ watch(query, (q) => {
 // ── Import ──────────────────────────────────────────────────────
 const SOURCES = ['profile', 'photos', 'website', 'menu', 'reviews'] as const
 type Source = (typeof SOURCES)[number]
-const ICONS: Record<Source, string> = { profile: '📍', photos: '📸', website: '🌐', menu: '📖', reviews: '💬' }
+const ICONS: Record<Source, AppIconName> = { profile: 'map-pin', photos: 'camera', website: 'globe', menu: 'book', reviews: 'message' }
 const chosen = ref<{ name: string; address: string } | null>(null)
 
 /** What each checklist row shows right now. */
@@ -399,8 +400,8 @@ const initials = (name: string) => {
       <!-- ── 1. Search ─────────────────────────────────────── -->
       <section v-if="phase === 'search'" key="search" class="space-y-6 pt-4 sm:pt-10">
         <div class="space-y-2 text-center">
-          <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-ember-50 text-3xl" aria-hidden="true">
-            🏪
+          <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-ember-50 text-ember-700" aria-hidden="true">
+            <AppIcon name="store" class="h-8 w-8 shrink-0" />
           </div>
           <h1 class="text-3xl font-bold">{{ t('setup.search.title') }}</h1>
           <p class="mx-auto max-w-md text-sm leading-relaxed text-smoke">{{ t('setup.search.subtitle') }}</p>
@@ -451,7 +452,7 @@ const initials = (name: string) => {
                 <span class="block truncate text-sm font-semibold">{{ r.name }}</span>
                 <span class="block truncate text-xs text-smoke">{{ r.address }}</span>
               </span>
-              <span class="shrink-0 text-ember" aria-hidden="true">›</span>
+              <AppIcon name="chevron-right" class="h-4 w-4 shrink-0 text-ember" />
             </button>
           </li>
         </TransitionGroup>
@@ -505,7 +506,7 @@ const initials = (name: string) => {
             class="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors"
             :class="rowState(s) === 'busy' ? 'bg-ember-50' : ''"
           >
-            <span class="text-xl" aria-hidden="true">{{ ICONS[s] }}</span>
+            <AppIcon :name="ICONS[s]" class="h-5 w-5 shrink-0 text-ember-700" />
             <span class="flex-1 text-sm" :class="rowState(s) === 'wait' ? 'text-smoke' : 'font-medium'">
               {{ t('setup.importing.' + s + '.label') }}
             </span>
@@ -514,7 +515,7 @@ const initials = (name: string) => {
                 {{ rowState(s) === 'failed' ? t('setup.importing.failed') : t('setup.importing.notFound') }}
               </span>
               <span v-else-if="rowState(s) === 'done'" key="done" class="chip-down">
-                ✓ {{ listing.job?.steps[s].count !== undefined ? t('setup.importing.' + s + '.found', { n: listing.job?.steps[s].count }, listing.job?.steps[s].count ?? 0) : t('setup.importing.' + s + '.ready') }}
+                <AppIcon name="check" class="h-3 w-3 shrink-0" /> {{ listing.job?.steps[s].count !== undefined ? t('setup.importing.' + s + '.found', { n: listing.job?.steps[s].count }, listing.job?.steps[s].count ?? 0) : t('setup.importing.' + s + '.ready') }}
               </span>
               <BaseSpinner
                 v-else-if="rowState(s) === 'busy'"
@@ -566,7 +567,7 @@ const initials = (name: string) => {
               <div class="min-w-0">
                 <h1 class="truncate text-2xl font-bold">{{ restaurantName }}</h1>
                 <div v-if="place?.rating" class="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-smoke">
-                  <span class="font-semibold text-ink">★ {{ n(place.rating, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) }}</span>
+                  <span class="font-semibold text-ink"><AppIcon name="star" class="icon-inline fill-current text-ember" /> {{ n(place.rating, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) }}</span>
                   <span v-if="place.reviewCount">{{ t('setup.review.reviewCount', { n: n(place.reviewCount) }, place.reviewCount) }}</span>
                   <template v-if="place.priceLevel">
                     <span aria-hidden="true">·</span>
@@ -588,21 +589,21 @@ const initials = (name: string) => {
                  editable) by the owner, saved on commit as their own data. -->
             <div class="space-y-1.5 text-xs">
               <p class="font-semibold">{{ t('setup.review.contactTitle') }}</p>
-              <p v-if="place && hoursToday" class="text-smoke">🕒 {{ t('setup.review.hoursToday', { hours: hoursToday }) }}</p>
+              <p v-if="place && hoursToday" class="text-smoke"><AppIcon name="clock" class="icon-inline" /> {{ t('setup.review.hoursToday', { hours: hoursToday }) }}</p>
               <label class="flex items-center gap-2">
-                <span aria-hidden="true">📍</span>
+                <AppIcon name="map-pin" class="h-4 w-4 shrink-0 text-smoke" />
                 <input v-model="contact.address" class="input !py-1.5 text-sm" maxlength="200" :placeholder="t('setup.review.contactAddress')" :aria-label="t('setup.review.contactAddress')" />
               </label>
               <label class="flex items-center gap-2">
-                <span aria-hidden="true">🕒</span>
+                <AppIcon name="clock" class="h-4 w-4 shrink-0 text-smoke" />
                 <input v-model="contact.hours" class="input !py-1.5 text-sm" maxlength="400" :placeholder="t('setup.review.contactHours')" :aria-label="t('setup.review.contactHours')" />
               </label>
               <label class="flex items-center gap-2">
-                <span aria-hidden="true">📞</span>
+                <AppIcon name="phone" class="h-4 w-4 shrink-0 text-smoke" />
                 <input v-model="contact.phone" class="input !py-1.5 text-sm" inputmode="tel" maxlength="40" :placeholder="t('setup.review.contactPhone')" :aria-label="t('setup.review.contactPhone')" />
               </label>
               <div class="flex gap-2">
-                <span aria-hidden="true">🌐</span>
+                <AppIcon name="globe" class="mt-px h-4 w-4 shrink-0 text-smoke" />
                 <span :class="listing.job.website ? '' : 'text-smoke'">{{ listing.job.website ?? t('setup.review.noWebsite') }}</span>
               </div>
               <p class="text-[11px] text-smoke">{{ t('setup.review.contactHelp') }}</p>
@@ -622,7 +623,7 @@ const initials = (name: string) => {
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="text-sm font-semibold">{{ t('setup.review.menuTitle', { n: listing.dishes.length }, listing.dishes.length) }}</div>
               <span v-if="listing.toReview" class="chip-up">{{ t('setup.review.toReview', { n: listing.toReview }) }}</span>
-              <span v-else class="chip-down">✓ {{ t('setup.review.allReviewed') }}</span>
+              <span v-else class="chip-down"><AppIcon name="check" class="h-3 w-3 shrink-0" /> {{ t('setup.review.allReviewed') }}</span>
             </div>
             <p class="text-xs text-smoke">{{ t('setup.review.menuHint') }}</p>
 
@@ -660,8 +661,8 @@ const initials = (name: string) => {
                       :placeholder="plainPrice(0)"
                       :aria-label="t('setup.review.pricePlaceholder')"
                     />
-                    <button type="submit" class="btn-primary !px-3 !py-1.5" :aria-label="t('common.action.save')">✓</button>
-                    <button type="button" class="btn-ghost !px-3 !py-1.5" :aria-label="t('common.action.cancel')" @click="cancelEdit">✕</button>
+                    <button type="submit" class="btn-primary !px-3 !py-1.5" :aria-label="t('common.action.save')"><AppIcon name="check" class="h-4 w-4 shrink-0" /></button>
+                    <button type="button" class="btn-ghost !px-3 !py-1.5" :aria-label="t('common.action.cancel')" @click="cancelEdit"><AppIcon name="x" class="h-4 w-4 shrink-0" /></button>
                   </form>
 
                   <!-- Display -->
@@ -675,7 +676,7 @@ const initials = (name: string) => {
                         :aria-label="d.name"
                         @click="d.selected = !d.selected"
                       >
-                        <span v-if="d.selected" aria-hidden="true">✓</span>
+                        <AppIcon v-if="d.selected" name="check" class="h-3.5 w-3.5 shrink-0" />
                       </button>
                       <button class="min-w-0 flex-1 text-left" :title="t('setup.review.tapToEdit')" @click="startEdit(d, 'name')">
                         <span class="block truncate text-sm" :class="d.selected ? '' : 'text-smoke line-through'">{{ d.name }}</span>
@@ -713,7 +714,7 @@ const initials = (name: string) => {
                     <div v-else-if="d.selected && !d.confirmed && d.price !== null" class="flex flex-wrap items-center gap-1.5 px-2 pb-2 pl-10 text-[11px]">
                       <span class="text-smoke">{{ t('setup.review.photoPrice') }}</span>
                       <button class="rounded-full border border-gray-200 bg-white px-2 py-0.5 font-semibold hover:border-herb" @click="d.confirmed = true">
-                        ✓ {{ t('setup.review.looksRight') }}
+                        <AppIcon name="check" class="icon-inline" /> {{ t('setup.review.looksRight') }}
                       </button>
                     </div>
                   </template>
@@ -724,7 +725,7 @@ const initials = (name: string) => {
 
           <!-- Nothing found -->
           <div v-else class="space-y-1 py-2 text-center">
-            <div class="text-3xl" aria-hidden="true">📖</div>
+            <AppIcon name="book" class="mx-auto h-8 w-8 text-smoke" />
             <div class="text-sm font-semibold">{{ t('setup.review.emptyTitle') }}</div>
             <p class="mx-auto max-w-sm text-xs text-smoke">
               {{ listing.job.menuNote === 'pdf' ? t('setup.review.pdfMenu') : t('setup.review.emptyBody') }}
@@ -733,7 +734,7 @@ const initials = (name: string) => {
 
           <!-- No menu from the website → paste (another) link -->
           <form v-if="!listing.job.website || listing.job.steps.menu.state !== 'done'" class="space-y-1.5 rounded-xl bg-cream p-3" @submit.prevent="onWebsite">
-            <label for="setup-website" class="text-xs font-semibold">🌐 {{ t('setup.review.websiteAsk') }}</label>
+            <label for="setup-website" class="text-xs font-semibold"><AppIcon name="globe" class="icon-inline" /> {{ t('setup.review.websiteAsk') }}</label>
             <div class="flex gap-2">
               <input
                 id="setup-website"
@@ -756,10 +757,10 @@ const initials = (name: string) => {
 
           <!-- Add more -->
           <div class="flex flex-wrap gap-2 border-t border-gray-100 pt-3">
-            <button class="btn-ghost" :disabled="editingKey !== null" @click="addDish">＋ {{ t('setup.review.addDish') }}</button>
+            <button class="btn-ghost" :disabled="editingKey !== null" @click="addDish"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('setup.review.addDish') }}</button>
             <button class="btn-ghost" :disabled="!!listing.busy" @click="photoInput?.click()">
               <BaseSpinner v-if="listing.busy === 'photo'" tone="ink" aria-hidden="true" />
-              <span v-else aria-hidden="true">📷</span>
+              <AppIcon v-else name="camera" class="h-4 w-4 shrink-0" />
               {{ listing.busy === 'photo' ? t('setup.review.photoReading') : t('setup.review.scanPhoto') }}
             </button>
             <input ref="photoInput" type="file" accept="image/*" capture="environment" class="hidden" @change="onPhoto" />
@@ -777,7 +778,7 @@ const initials = (name: string) => {
             <blockquote class="text-sm leading-relaxed">“{{ r.text }}”</blockquote>
             <figcaption class="flex flex-wrap items-center gap-1.5 text-[11px] text-smoke">
               <img v-if="r.author.photoUri" :src="r.author.photoUri" alt="" class="h-4 w-4 rounded-full" referrerpolicy="no-referrer" />
-              <span class="text-ember" role="img" :aria-label="t('setup.review.stars', { n: r.rating })">{{ '★'.repeat(Math.round(r.rating)) }}</span>
+              <span class="inline-flex text-ember" role="img" :aria-label="t('setup.review.stars', { n: r.rating })"><AppIcon v-for="k in Math.round(r.rating)" :key="k" name="star" class="h-3 w-3 fill-current" /></span>
               <a v-if="r.author.uri" :href="r.author.uri" target="_blank" rel="noopener" class="hover:underline">{{ r.author.name }}</a>
               <span v-else>{{ r.author.name }}</span>
               <span v-if="r.relativeTime">· {{ r.relativeTime }}</span>
@@ -791,7 +792,7 @@ const initials = (name: string) => {
 
         <!-- What the assistant learns — the owner has the last word -->
         <div class="card setup-rise space-y-2 !bg-none bg-ink text-white" style="animation-delay: 180ms">
-          <div class="text-sm font-semibold">✨ {{ t('setup.review.learnTitle') }}</div>
+          <div class="text-sm font-semibold"><AppIcon name="sparkles" class="icon-inline text-ember" /> {{ t('setup.review.learnTitle') }}</div>
           <p class="text-[11px] text-white/60">{{ t('setup.review.learnHint') }}</p>
           <TransitionGroup name="list" tag="ul" class="relative space-y-1">
             <li v-for="l in learnings" :key="l.id" class="group flex items-start gap-2 rounded-lg px-1 py-1 text-sm leading-relaxed text-white/85">
@@ -813,7 +814,7 @@ const initials = (name: string) => {
                 :aria-label="t('setup.review.learnRemove')"
                 @click="removeLearning(l)"
               >
-                ✕
+                <AppIcon name="x" class="h-4 w-4 shrink-0" />
               </button>
             </li>
           </TransitionGroup>
@@ -825,7 +826,7 @@ const initials = (name: string) => {
               :aria-label="t('setup.review.learnAddPlaceholder')"
             />
             <button type="submit" class="shrink-0 rounded-lg bg-white/10 px-3 text-sm font-semibold hover:bg-white/20 disabled:opacity-40" :disabled="!newLearning.trim()" :aria-label="t('setup.review.learnAdd')">
-              ＋
+              <AppIcon name="plus" class="h-4 w-4 shrink-0" />
             </button>
           </form>
         </div>
@@ -848,8 +849,8 @@ const initials = (name: string) => {
 
       <!-- ── 4. Done ───────────────────────────────────────── -->
       <section v-else-if="phase === 'done' && outcome" key="done" class="flex flex-col items-center gap-4 pt-16 text-center">
-        <div class="setup-pop-in flex h-20 w-20 items-center justify-center rounded-full bg-herb text-4xl text-white shadow-card" aria-hidden="true">
-          ✓
+        <div class="setup-pop-in flex h-20 w-20 items-center justify-center rounded-full bg-herb text-white shadow-card" aria-hidden="true">
+          <AppIcon name="check" class="h-10 w-10 shrink-0" />
         </div>
         <h1 class="text-3xl font-bold">{{ t('setup.done.title') }}</h1>
         <p class="max-w-sm text-sm leading-relaxed text-smoke">
@@ -859,7 +860,7 @@ const initials = (name: string) => {
           {{ t('setup.done.contested') }}
         </p>
         <div v-if="emailOffer" class="w-full max-w-sm space-y-2 rounded-xl border border-gray-200 p-4 text-left">
-          <p class="text-sm font-semibold">📧 {{ t('setup.done.email.title') }}</p>
+          <p class="text-sm font-semibold"><AppIcon name="mail" class="icon-inline" /> {{ t('setup.done.email.title') }}</p>
           <p class="text-xs leading-relaxed text-smoke">{{ t('setup.done.email.body') }}</p>
           <p class="text-xs leading-relaxed text-smoke">{{ t('setup.done.email.otherAccount') }}</p>
           <p v-if="emailFailed" class="text-xs text-coral-600" role="alert">{{ t('email.error.generic') }}</p>
@@ -871,7 +872,7 @@ const initials = (name: string) => {
           <BaseButton variant="ghost" @click="router.replace('/')">{{ t('setup.done.toPulse') }}</BaseButton>
           <!-- New dishes have prices but no recipes yet: draft them next -->
           <BaseButton v-if="outcome.created" variant="herb" @click="estimateRecipes">
-            ✨ {{ t('setup.done.estimate') }}
+            <AppIcon name="sparkles" class="h-4 w-4 shrink-0" /> {{ t('setup.done.estimate') }}
           </BaseButton>
           <BaseButton v-else variant="herb" @click="router.replace('/menu')">{{ t('setup.done.toMenu') }}</BaseButton>
         </div>

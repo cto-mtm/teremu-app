@@ -333,7 +333,7 @@ export const posSelectLocationSchema = posIntegrationSchema.extend({
   catalog: posMatchSummarySchema.nullable().catch(null),
 })
 
-/** GET /integrations/:provider/links — POS catalog item ↔ dish mappings.
+/** GET /integrations/:provider/links — POS catalog item <-> dish mappings.
  * `price` is already in the restaurant's base currency (major units). */
 export const posLinkSchema = z.object({
   id: z.string(),

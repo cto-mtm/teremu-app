@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import BaseButton from './BaseButton.vue'
 import logoColor from '../assets/logo-color.svg'
+import AppIcon, { type AppIconName } from './AppIcon.vue'
 
 /**
  * First-login tour: the beats of what the app does + the plans. Shown
@@ -18,13 +19,13 @@ const auth = useAuthStore()
 const open = defineModel<boolean>({ required: true })
 
 type Step = 'welcome' | 'scan' | 'email' | 'margins' | 'team' | 'plans'
-const ICONS: Record<Step, string> = {
-  welcome: '', // logo instead
-  scan: '📷',
-  email: '📧',
-  margins: '📈',
-  team: '👥',
-  plans: '✨',
+const ICONS: Record<Exclude<Step, 'welcome'>, AppIconName> = {
+  // welcome shows the logo instead
+  scan: 'camera',
+  email: 'mail',
+  margins: 'trending-up',
+  team: 'users',
+  plans: 'sparkles',
 }
 const emailImport = computed(() => Boolean(auth.profile?.features.emailImport))
 const STEPS = computed<Step[]>(() => ['welcome', 'scan', ...(emailImport.value ? (['email'] as const) : []), 'margins', 'team', 'plans'])
@@ -54,7 +55,7 @@ function finish(): void {
           <Transition name="step" mode="out-in">
             <div :key="current" class="flex flex-col items-center gap-4">
               <img v-if="current === 'welcome'" :src="logoColor" alt="" aria-hidden="true" class="h-20 w-20" />
-              <span v-else class="text-5xl" aria-hidden="true">{{ ICONS[current] }}</span>
+              <AppIcon v-else :name="ICONS[current]" class="h-12 w-12 text-ember-700" />
 
               <h2 class="text-2xl font-bold">{{ t(`onboarding.steps.${current}.title`) }}</h2>
               <p class="max-w-sm text-sm leading-relaxed text-smoke">

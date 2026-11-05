@@ -22,12 +22,12 @@ export interface DishData {
 }
 
 /**
- * Create a dish through "+ Plato". Assumes every ingredient it references
+ * Create a dish through "Plato" (plus icon). Assumes every ingredient it references
  * already exists. Resolves once the dish card is on the menu list.
  */
 export async function createDish(page: Page, data: DishData): Promise<void> {
   await page.goto('/menu')
-  await page.getByRole('button', { name: '+ Plato' }).click()
+  await page.getByRole('button', { name: 'Plato', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Nuevo plato' })).toBeVisible()
 
   await page.getByPlaceholder('Nombre del plato').fill(data.name)
@@ -58,7 +58,7 @@ export interface PrepData {
  */
 export async function createPrep(page: Page, data: PrepData): Promise<void> {
   await page.goto('/menu?tab=preps')
-  await page.getByRole('button', { name: '+ Preparación' }).first().click()
+  await page.getByRole('button', { name: 'Preparación', exact: true }).first().click()
   await expect(page.getByRole('heading', { name: 'Nueva preparación' })).toBeVisible()
 
   await page.getByPlaceholder('Nombre (p. ej. Fondo oscuro)').fill(data.name)
@@ -74,14 +74,14 @@ export async function createPrep(page: Page, data: PrepData): Promise<void> {
 }
 
 /**
- * The tap-to-add flow: "+ Añadir ingredientes" opens the picker, each
+ * The tap-to-add flow: "Añadir ingredientes" opens the picker, each
  * component is one tap (searched first, so it is on screen), then
  * "N seleccionados · Continuar" turns them into rows that only ask for
  * qty (focused on the first) and, when not the stock unit, a unit.
  */
 export async function fillRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
   if (!recipe.length) return
-  await page.getByRole('button', { name: '+ Añadir ingredientes' }).click()
+  await page.getByRole('button', { name: 'Añadir ingredientes', exact: true }).click()
   const picker = page.getByRole('dialog', { name: 'Añadir ingredientes' })
   await expect(picker).toBeVisible()
 

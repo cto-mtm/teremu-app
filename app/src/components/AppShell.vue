@@ -11,7 +11,7 @@ import { AssistantModal, useAssistant } from '@mtmcya/assistant/vue'
 import BootLoader from './BootLoader.vue'
 import LocationSwitcher from './LocationSwitcher.vue'
 import MobileLauncher from './MobileLauncher.vue'
-import NavIcon from './NavIcon.vue'
+import AppIcon from './AppIcon.vue'
 import OnboardingWizard from './OnboardingWizard.vue'
 import PwaBanners from './PwaBanners.vue'
 import { useRange } from '../composables/useRange'
@@ -235,9 +235,7 @@ watch(
           :aria-label="t('shell.closeNav')"
           @click="navOpen = false"
         >
-          <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
+          <AppIcon name="x" class="h-5 w-5 shrink-0" />
         </button>
       </div>
 
@@ -252,7 +250,7 @@ watch(
           :class="isActive(tab.to) ? 'bg-ember-50 text-ember-700' : 'text-smoke hover:bg-gray-50 hover:text-ink'"
           :aria-label="tab.label"
         >
-          <NavIcon :name="tab.icon" class="h-5 w-5 shrink-0" />
+          <AppIcon :name="tab.icon" class="h-5 w-5 shrink-0" />
           <span>{{ tab.label }}</span>
           <span
             v-if="tab.badge"
@@ -269,7 +267,7 @@ watch(
           :aria-label="t('assistant.open')"
           @click="assistant.open()"
         >
-          <NavIcon name="assistant" class="h-5 w-5 shrink-0" />
+          <AppIcon name="assistant" class="h-5 w-5 shrink-0" />
           <span>{{ t('assistant.title') }}</span>
         </button>
         <RouterLink
@@ -278,7 +276,7 @@ watch(
           :class="isActive('/settings') ? 'bg-ember-50 text-ember-700' : 'text-smoke hover:bg-gray-50 hover:text-ink'"
           :aria-label="t('shell.settings')"
         >
-          <NavIcon name="settings" class="h-5 w-5 shrink-0" />
+          <AppIcon name="settings" class="h-5 w-5 shrink-0" />
           <span>{{ t('shell.settings') }}</span>
         </RouterLink>
       </div>
@@ -314,7 +312,7 @@ watch(
         :aria-label="t('assistant.open')"
         @click="assistant.open()"
       >
-        <NavIcon name="assistant" class="h-6 w-6" />
+        <AppIcon name="assistant" class="h-6 w-6 shrink-0" />
       </button>
       <button
         class="pb-safe fixed right-4 bottom-4 z-[55] flex h-14 w-14 items-center justify-center rounded-full bg-ember text-white shadow-lg transition-transform active:scale-90 md:hidden"

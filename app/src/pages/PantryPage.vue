@@ -12,6 +12,7 @@ import { groceryList, normalizeName, possibleDuplicates, productionPlan, vendorK
 import { CATEGORIES, type Category, type Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import PageLoader from '../components/PageLoader.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * The Theoretical Pantry — a reference table, not a daily ledger.
@@ -238,7 +239,7 @@ async function commit(id: string): Promise<void> {
       </div>
       <div class="flex shrink-0 flex-wrap gap-2">
         <BaseButton v-if="canEdit" variant="ghost" @click="showAdd = true">
-          + {{ t('pantry.add.cta') }}
+          <AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('pantry.add.cta') }}
         </BaseButton>
         <BaseButton v-if="kitchen.dishes.length" variant="ghost" @click="showPlan = true">
           {{ t('pantry.plan.cta') }}
@@ -370,7 +371,7 @@ async function commit(id: string): Promise<void> {
         role="status"
       >
         <p class="text-sm text-ember-700">
-          <span aria-hidden="true">⚠</span>
+          <AppIcon name="alert-triangle" class="icon-inline" />
           {{ t('pantry.unused.banner', { n: unusedIds.size }, unusedIds.size) }}
         </p>
         <button class="text-sm font-semibold text-ember-700 hover:underline" @click="onlyUnused = !onlyUnused">
@@ -458,7 +459,7 @@ async function commit(id: string): Promise<void> {
         @click="showDupes = !showDupes"
       >
         {{ showDupes ? t('pantry.merge.dupesTitle', { n: dupes.length }) : t('pantry.merge.dupesToggle') }}
-        {{ showDupes ? '↑' : '↓' }}
+        <AppIcon :name="showDupes ? 'chevron-up' : 'chevron-down'" class="icon-inline" />
       </button>
       <template v-if="showDupes">
         <p class="px-1 text-xs text-smoke">
@@ -471,7 +472,7 @@ async function commit(id: string): Promise<void> {
           class="card flex w-full items-center justify-between gap-3 text-left text-sm hover:border-ember/40"
         >
           <span class="min-w-0 truncate">{{ p.a.name }} · {{ p.b.name }}</span>
-          <span class="shrink-0 text-xs font-semibold text-ember-700">{{ t('pantry.merge.cta') }} →</span>
+          <span class="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-ember-700">{{ t('pantry.merge.cta') }} <AppIcon name="arrow-right" class="h-3.5 w-3.5 shrink-0" /></span>
         </RouterLink>
       </template>
     </div>
@@ -483,7 +484,7 @@ async function commit(id: string): Promise<void> {
         :aria-expanded="showArchived"
         @click="showArchived = !showArchived"
       >
-        {{ t('pantry.archive.title') }} · {{ kitchen.archivedIngredients.length }} {{ showArchived ? '↑' : '↓' }}
+        {{ t('pantry.archive.title') }} · {{ kitchen.archivedIngredients.length }} <AppIcon :name="showArchived ? 'chevron-up' : 'chevron-down'" class="icon-inline" />
       </button>
       <template v-if="showArchived">
         <p class="px-1 text-xs text-smoke">{{ t('pantry.archive.intro') }}</p>
@@ -530,6 +531,7 @@ async function commit(id: string): Promise<void> {
                   @click="emailOrder(group.vendor, group.rows)"
                 >
                   {{ sentVendor === group.vendor ? t('pantry.grocery.orderSent') : t('pantry.grocery.sendEmail') }}
+                  <AppIcon v-if="sentVendor === group.vendor" name="check" class="icon-inline" />
                 </button>
                 <a
                   v-if="whatsappUrl(group.vendor, group.rows)"
@@ -545,6 +547,7 @@ async function commit(id: string): Promise<void> {
                   @click="copyOrder(group.vendor, group.rows)"
                 >
                   {{ copiedVendor === group.vendor ? t('pantry.grocery.orderCopied') : t('pantry.grocery.copyOrder') }}
+                  <AppIcon v-if="copiedVendor === group.vendor" name="check" class="icon-inline" />
                 </button>
               </div>
             </div>
@@ -579,6 +582,7 @@ async function commit(id: string): Promise<void> {
 
           <BaseButton v-if="grocery.length" class="w-full py-3" @click="copyList">
             {{ copied ? t('pantry.grocery.copied') : t('pantry.grocery.copy') }}
+            <AppIcon v-if="copied" name="check" class="h-4 w-4 shrink-0" />
           </BaseButton>
         </div>
       </div>

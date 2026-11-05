@@ -116,7 +116,7 @@ const es = {
     margin: 'margen {pct}',
     editDish: 'Editar plato',
   },
-  // The ⓘ explainers on each chart.
+  // The (i) explainers on each chart.
   info: {
     revenue: {
       p1: 'Compara, periodo a periodo (día, semana o mes según la pestaña), lo que vendiste (verde) con lo que gastaste (rojo): compras a proveedores y otros gastos registrados.',

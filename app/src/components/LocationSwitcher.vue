@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useLocationStore } from '../stores/location'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Sidebar location switcher: shows the active restaurant's name + plan,
@@ -140,7 +141,7 @@ async function createLocation(): Promise<void> {
           class="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium text-ember-700 hover:bg-ember-50"
           @click="startAdd"
         >
-          <span class="text-base leading-none">+</span>
+          <AppIcon name="plus" class="h-4 w-4 shrink-0" />
           <span>{{ t('locations.add') }}</span>
         </button>
         <p v-if="failed" class="px-2 pt-1 text-[11px] text-coral-600">{{ failed === 'limit' ? t('locations.limit') : t('locations.failed') }}</p>

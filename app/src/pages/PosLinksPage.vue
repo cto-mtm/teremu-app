@@ -11,6 +11,7 @@ import { useAuthStore } from '../stores/auth'
 import BaseButton from '../components/BaseButton.vue'
 import MenuScanWizard from '../components/MenuScanWizard.vue'
 import PageLoader from '../components/PageLoader.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 // POS review queue (docs/pos.md §Review queue): every catalog item of the
 // connected POS location, and the dish it counts as. Provider-generic —
@@ -254,7 +255,7 @@ onUnmounted(() => {
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <RouterLink to="/settings" class="text-xs font-medium text-smoke hover:text-ink">← {{ t('settings.title') }}</RouterLink>
+        <RouterLink to="/settings" class="inline-flex items-center gap-1 text-xs font-medium text-smoke hover:text-ink"><AppIcon name="arrow-left" class="h-3.5 w-3.5 shrink-0" /> {{ t('settings.title') }}</RouterLink>
         <h1 class="text-xl font-bold">
           {{ t('integrations.links.title', { provider: t('integrations.provider.' + provider) }) }}
         </h1>
@@ -387,8 +388,8 @@ onUnmounted(() => {
 
             <!-- Linked: the dish it counts as, drift, confirm / unlink -->
             <template v-if="tab === 'linked' || (tab === 'removed' && link.menuItemId)">
-              <p class="text-sm">
-                → {{ dishById.get(link.menuItemId ?? '')?.name ?? '—' }}
+              <p class="text-sm" data-testid="pos-link-dish">
+                <AppIcon name="arrow-right" class="icon-inline text-smoke" /> {{ dishById.get(link.menuItemId ?? '')?.name ?? '—' }}
               </p>
               <div v-if="drift(link) !== null" class="flex flex-wrap items-center gap-2">
                 <p class="text-xs text-ember-700">

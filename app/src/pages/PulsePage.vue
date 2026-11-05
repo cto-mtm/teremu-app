@@ -38,6 +38,7 @@ import TaxPaidCard from '../components/TaxPaidCard.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import AxisTicks from '../components/AxisTicks.vue'
 import { useRange } from '../composables/useRange'
+import AppIcon from '../components/AppIcon.vue'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -495,8 +496,8 @@ watch(showExpense, (open) => {
             {{ csvBusy ? t('common.action.saving') : t('pulse.csv.cta') }}
           </BaseButton>
           <input ref="csvInput" type="file" accept=".csv,text/csv" hidden @change="importCsv" />
-          <BaseButton variant="ghost" @click="openNewExpense">+ {{ t('pulse.logExpense') }}</BaseButton>
-          <BaseButton variant="ghost" @click="openNewRevenue">+ {{ t('pulse.logRevenue') }}</BaseButton>
+          <BaseButton variant="ghost" @click="openNewExpense"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('pulse.logExpense') }}</BaseButton>
+          <BaseButton variant="ghost" @click="openNewRevenue"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('pulse.logRevenue') }}</BaseButton>
         </template>
         <RouterLink v-if="auth.can('scan')" to="/scan" class="btn-primary">{{ t('pulse.scanCta') }}</RouterLink>
       </div>
@@ -767,7 +768,7 @@ watch(showExpense, (open) => {
             </div>
             <Sparkline :values="hist.map((h) => h.unitPrice)" :width="90" :height="26" />
             <span v-if="change != null" :class="change > 0 ? 'chip-up' : 'chip-down'">
-              {{ change > 0 ? '↑' : '↓' }}{{ n(Math.abs(change) / 100, 'percent') }}
+              <AppIcon :name="change > 0 ? 'arrow-up' : 'arrow-down'" class="h-3 w-3" />{{ n(Math.abs(change) / 100, 'percent') }}
             </span>
           </RouterLink>
         </div>
@@ -819,7 +820,7 @@ watch(showExpense, (open) => {
             class="group min-w-0 flex-1"
           >
             <div class="truncate text-sm font-medium" :class="docOf(en) ? 'group-hover:text-ember-700' : ''">
-              {{ entryLabel(en) }}<span v-if="docOf(en)" class="ml-1 text-gray-300 group-hover:text-ember-700" aria-hidden="true">›</span>
+              {{ entryLabel(en) }}<AppIcon v-if="docOf(en)" name="chevron-right" class="icon-inline ml-1 text-gray-300 group-hover:text-ember-700" />
             </div>
             <div class="text-xs text-smoke">{{ d(new Date(en.date + 'T12:00:00'), 'short') }}</div>
             <RouterLink
@@ -853,9 +854,11 @@ watch(showExpense, (open) => {
       </div>
       <div class="space-y-3">
         <div v-for="{ ing, change } in priceAlerts" :key="ing.id" class="flex items-start gap-3 text-sm">
-          <span :class="change > 0 ? 'text-coral' : 'text-herb'" class="mt-0.5 shrink-0 font-bold">
-            {{ change > 0 ? '↑' : '↓' }}
-          </span>
+          <AppIcon
+            :name="change > 0 ? 'arrow-up' : 'arrow-down'"
+            :class="change > 0 ? 'text-coral' : 'text-herb'"
+            class="mt-0.5 h-4 w-4 shrink-0"
+          />
           <div>
             <i18n-t :keypath="change > 0 ? 'pulse.priceUp' : 'pulse.priceDown'" tag="span">
               <template #vendor>
@@ -890,7 +893,7 @@ watch(showExpense, (open) => {
         </div>
 
         <div v-for="{ m, margin, cost } in marginAlerts" :key="m.id" class="flex items-start gap-3 text-sm">
-          <span class="mt-0.5 shrink-0 font-bold text-coral">↓</span>
+          <AppIcon name="arrow-down" class="mt-0.5 h-4 w-4 shrink-0 text-coral" />
           <div>
             <i18n-t keypath="pulse.marginSlip" tag="span">
               <template #name>

@@ -111,7 +111,9 @@ test.describe('Locations & POS', () => {
     await expect(page.getByText('¡Carta importada!')).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Cerrar', exact: true }).click()
     await page.getByRole('button', { name: /^Vinculados \([1-9]\d*\)$/ }).click()
-    await expect(category('Bebidas').getByText('Agua mineral', { exact: true })).toBeVisible()
+    // The POS product, and the dish it is now linked to (same name: created from it).
+    await expect(category('Bebidas').locator('label').getByText('Agua mineral', { exact: true })).toBeVisible()
+    await expect(category('Bebidas').getByTestId('pos-link-dish').filter({ hasText: /^\s*Agua mineral\s*$/ })).toBeVisible()
     // (No "Usar el precio del TPV" step: the mock's prices are the dishes'
     // own here, so there is no drift — the integration suite covers it.)
     await page.getByRole('button', { name: /^Sin vincular \(\d+\)$/ }).click()

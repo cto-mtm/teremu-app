@@ -38,7 +38,7 @@ test.describe('Vendors', () => {
     await page.getByPlaceholder('Correo de pedidos').fill(email)
     await page.getByPlaceholder('WhatsApp (+52…)').fill('+34 600 000 000')
     await page.getByRole('button', { name: 'Guardar' }).click()
-    await expect(page.getByRole('button', { name: 'Guardado ✓' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Guardado', exact: true })).toBeVisible()
 
     await page.reload()
     await expect(page.getByPlaceholder('Correo de pedidos')).toHaveValue(email)

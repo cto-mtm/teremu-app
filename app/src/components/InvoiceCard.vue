@@ -9,6 +9,7 @@ import { useInvoicesStore } from '../stores/invoices'
 import { DEFAULT_CURRENCY, isRateTaxKind } from '../lib/schemas'
 import type { Invoice } from '../lib/types'
 import { payrollTitle } from '../lib/payroll'
+import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ invoice: Invoice; canDismiss?: boolean }>()
 const emit = defineEmits<{ dismiss: [id: string] }>()
@@ -147,7 +148,7 @@ const clickable = computed(
       </div>
       <div class="text-xs text-smoke">
         <!-- Source badge: it arrived by email, nobody scanned it -->
-        <span v-if="invoice.source === 'email'" class="mr-1 font-semibold text-ember-700">📧 {{ t('triage.fromEmail') }} ·</span>
+        <span v-if="invoice.source === 'email'" class="mr-1 font-semibold text-ember-700" data-testid="invoice-source-email"><AppIcon name="mail" class="icon-inline" /> {{ t('triage.fromEmail') }} ·</span>
         <template v-if="invoice.status === 'processing'">
           <span :class="stale ? 'text-coral-600' : ''">
             {{ stale ? t('triage.stuck') : t('triage.processingHint') }}
@@ -196,10 +197,11 @@ const clickable = computed(
       role="status"
       :aria-label="t('common.status.processing')"
     />
-    <span v-else-if="invoice.status === 'needs_review'" class="shrink-0 text-xs font-bold text-ember-600">
-      {{ t('triage.review') }} →
+    <span v-else-if="invoice.status === 'needs_review'" class="inline-flex shrink-0 items-center gap-0.5 text-xs font-bold text-ember-600">
+      {{ t('triage.review') }}
+      <AppIcon name="arrow-right" class="h-3.5 w-3.5 shrink-0" />
     </span>
-    <span v-else-if="invoice.status === 'failed'" class="shrink-0 text-coral">⚠</span>
+    <AppIcon v-else-if="invoice.status === 'failed'" name="alert-triangle" class="h-4 w-4 shrink-0 text-coral" data-testid="invoice-failed-icon" />
     </component>
 
     <!-- A scan that will never be an invoice (a hand, a menu, a blur)
@@ -210,7 +212,7 @@ const clickable = computed(
       :aria-label="t('triage.dismiss')"
       @click="emit('dismiss', invoice.id)"
     >
-      ✕
+      <AppIcon name="x" class="h-4 w-4 shrink-0" />
     </button>
   </div>
 </template>

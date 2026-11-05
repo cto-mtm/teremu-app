@@ -17,6 +17,7 @@ import BaseButton from '../components/BaseButton.vue'
 import MenuScanWizard from '../components/MenuScanWizard.vue'
 import PageLoader from '../components/PageLoader.vue'
 import RecipePickerSheet from '../components/RecipePickerSheet.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * Menu Margin Mapping — every dish costed from this week's rolling
@@ -328,19 +329,16 @@ async function save(): Promise<void> {
       <div v-if="auth.can('menu', 'edit')" class="flex flex-wrap gap-2">
         <BaseButton @click="wizardOpen = true">
           <span class="inline-flex items-center gap-1.5">
-            <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
-              <circle cx="12" cy="13" r="3" />
-            </svg>
+            <AppIcon name="camera" class="h-4 w-4 shrink-0" />
             {{ t('menu.scan.cta') }}
           </span>
         </BaseButton>
         <!-- Easier than the form for many: the assistant asks, one question at a time -->
         <BaseButton variant="ghost" @click="assistant.ask(t('menu.interview.prompt'), { send: true })">
-          💬 {{ t('menu.interview.cta') }}
+          <AppIcon name="message" class="h-4 w-4 shrink-0" /> {{ t('menu.interview.cta') }}
         </BaseButton>
         <BaseButton variant="ghost" @click="openEditor('new')">
-          + {{ tab === 'preps' ? t('menu.addPrep') : t('menu.addDish') }}
+          <AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ tab === 'preps' ? t('menu.addPrep') : t('menu.addDish') }}
         </BaseButton>
       </div>
     </div>
@@ -368,10 +366,10 @@ async function save(): Promise<void> {
       class="card flex flex-wrap items-center justify-between gap-3 !py-3"
     >
       <p class="text-sm">
-        <span aria-hidden="true">📖</span>
+        <AppIcon name="book" class="icon-inline text-ember-700" />
         {{ t('menu.listing.needRecipes', { n: needRecipes.length }, needRecipes.length) }}
       </p>
-      <BaseButton @click="estimateImported">✨ {{ t('menu.listing.estimate') }}</BaseButton>
+      <BaseButton @click="estimateImported"><AppIcon name="sparkles" class="h-4 w-4 shrink-0" /> {{ t('menu.listing.estimate') }}</BaseButton>
     </div>
 
     <PageLoader v-if="!kitchen.loaded || (kitchen.loading && !kitchen.menuItems.length)" :cards="0" :lines="4" />
@@ -389,7 +387,7 @@ async function save(): Promise<void> {
       <p class="text-xs text-smoke">{{ t('menu.prep.intro') }}</p>
       <div v-if="kitchen.loaded && !kitchen.loading && kitchen.preps.length === 0" class="card space-y-3 py-10 text-center text-sm text-smoke">
         <p>{{ t('menu.prep.empty') }}</p>
-        <BaseButton v-if="auth.can('menu', 'edit')" @click="openEditor('new')">+ {{ t('menu.addPrep') }}</BaseButton>
+        <BaseButton v-if="auth.can('menu', 'edit')" @click="openEditor('new')"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('menu.addPrep') }}</BaseButton>
       </div>
       <div v-else-if="kitchen.loaded && search.trim() && prepRows.length === 0" class="card py-8 text-center text-sm text-smoke">
         {{ t('common.filter.noResults') }}
@@ -428,17 +426,14 @@ async function save(): Promise<void> {
       <p>{{ t('menu.empty') }}</p>
       <BaseButton v-if="auth.can('menu', 'edit')" @click="wizardOpen = true">
         <span class="inline-flex items-center gap-1.5">
-          <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
-            <circle cx="12" cy="13" r="3" />
-          </svg>
+          <AppIcon name="camera" class="h-4 w-4 shrink-0" />
           {{ t('menu.scan.cta') }}
         </span>
       </BaseButton>
       <!-- Owners can bring their menu in from their website / Google listing -->
       <div v-if="auth.profile?.role === 'owner' && auth.profile.listingAvailable">
         <RouterLink :to="{ name: 'restaurant-setup' }" class="text-xs font-semibold text-ember-700 hover:underline">
-          🌐 {{ t('menu.listing.importCta') }}
+          <AppIcon name="globe" class="icon-inline" /> {{ t('menu.listing.importCta') }}
         </RouterLink>
       </div>
     </div>
@@ -462,7 +457,7 @@ async function save(): Promise<void> {
               :style="heroStyle('dish', m.id)"
             >
               {{ m.name }}
-              <span v-if="margin != null && margin < m.targetMarginPct" class="shrink-0 text-coral">●</span>
+              <AppIcon v-if="margin != null && margin < m.targetMarginPct" name="dot" class="h-3 w-3 shrink-0 text-coral" data-testid="dish-below-target" />
             </div>
             <div class="mt-0.5 text-xs text-smoke">
               {{ t('menu.plateCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template>
@@ -501,7 +496,7 @@ async function save(): Promise<void> {
         :aria-expanded="showArchived"
         @click="showArchived = !showArchived"
       >
-        {{ t('menu.archive.title') }} · {{ archivedRows.length }} {{ showArchived ? '↑' : '↓' }}
+        {{ t('menu.archive.title') }} · {{ archivedRows.length }} <AppIcon :name="showArchived ? 'chevron-up' : 'chevron-down'" class="icon-inline" />
       </button>
       <template v-if="showArchived">
         <p class="text-xs text-smoke">{{ t('menu.archive.intro') }}</p>
@@ -652,12 +647,12 @@ async function save(): Promise<void> {
                 :aria-label="t('menu.editor.removeLine', { name: lineName(line) || t('menu.editor.selectIngredient') })"
                 @click="recipe.splice(i, 1)"
               >
-                ✕
+                <AppIcon name="x" class="h-4 w-4 shrink-0" />
               </button>
             </div>
             <!-- One picker for any number of components: tap, tap, tap, Continue -->
             <BaseButton :variant="recipe.length ? 'ghost' : 'primary'" class="w-full" @click="openAdd">
-              + {{ t('menu.editor.addIngredient') }}
+              <AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('menu.editor.addIngredient') }}
             </BaseButton>
             <div v-if="kitchen.pantry.length === 0" class="text-xs text-smoke">
               {{ t('menu.editor.noIngredientsHint') }}

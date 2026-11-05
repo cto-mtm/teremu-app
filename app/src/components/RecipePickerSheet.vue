@@ -7,6 +7,7 @@ import { recipeDependents, recipeSuggestions } from '../lib/domain'
 import { CATEGORIES, type Category, type Ingredient, type MenuItem, type Unit } from '../lib/types'
 import BaseButton from './BaseButton.vue'
 import IngredientPicker from './IngredientPicker.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * The recipe editor's component picker (MenuPage), full height on phones.
@@ -135,7 +136,7 @@ const price = (ing: Ingredient) =>
             :aria-label="t('common.action.close')"
             @click="open = false"
           >
-            ✕
+            <AppIcon name="x" class="h-5 w-5 shrink-0" />
           </button>
         </div>
 
@@ -181,7 +182,7 @@ const price = (ing: Ingredient) =>
                 class="w-full rounded-xl border border-dashed border-ember/40 px-3 py-2 text-left text-sm font-medium text-ember-700 hover:bg-ember-50"
                 @click="startCreate(query)"
               >
-                {{ query ? t('menu.picker.createNamed', { name: query }) : t('menu.picker.createNew') }}
+                <AppIcon name="plus" class="icon-inline" /> {{ query ? t('menu.picker.createNamed', { name: query }) : t('menu.picker.createNew') }}
               </button>
               <p v-if="!kitchen.pantry.length" class="pt-2 text-xs text-smoke">{{ t('menu.editor.noIngredientsHint') }}</p>
             </template>

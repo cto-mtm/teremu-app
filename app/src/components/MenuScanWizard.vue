@@ -10,6 +10,7 @@ import { menuScanResponseSchema, recipeDraftsResponseSchema } from '../lib/schem
 import { useKitchenStore } from '../stores/kitchen'
 import type { DraftLine, MenuItem, Unit } from '../lib/types'
 import BaseButton from './BaseButton.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Menu-scan wizard — the anti-Haddock setup flow. Photo of the printed
@@ -317,10 +318,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
         <template v-if="step === 'capture'">
           <p class="text-sm leading-relaxed text-smoke">{{ t('menu.scan.captureHint') }}</p>
           <label class="btn-primary flex w-full cursor-pointer items-center justify-center gap-2 py-3">
-            <svg viewBox="0 0 24 24" class="h-5 w-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
-              <circle cx="12" cy="13" r="3" />
-            </svg>
+            <AppIcon name="camera" class="h-5 w-5 shrink-0" />
             {{ busy ? t('menu.scan.reading') : t('menu.scan.takePhoto') }}
             <input
               type="file"
@@ -351,7 +349,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
                   :aria-label="dish.name"
                   @click="dish.selected = !dish.selected"
                 >
-                  ✓
+                  <AppIcon name="check" class="h-3.5 w-3.5 shrink-0" />
                 </button>
                 <div class="min-w-0 flex-1 truncate text-sm font-medium" @click="dish.selected = !dish.selected">
                   {{ dish.name }}
@@ -368,6 +366,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
             </div>
           </div>
           <label v-if="!seeded" class="btn-ghost flex cursor-pointer items-center justify-center">
+            <AppIcon v-if="!busy" name="plus" class="h-4 w-4 shrink-0" />
             {{ busy ? t('menu.scan.reading') : t('menu.scan.addPage') }}
             <input type="file" accept="image/*" capture="environment" class="hidden" :disabled="busy" @change="onPhoto" />
           </label>
@@ -377,10 +376,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
             </BaseButton>
             <BaseButton :disabled="busy" @click="requestDrafts">
               <span class="inline-flex items-center gap-1.5">
-                <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" />
-                  <path d="M19 15l.6 1.9L21.5 17.5l-1.9.6L19 20l-.6-1.9L16.5 17.5l1.9-.6L19 15Z" />
-                </svg>
+                <AppIcon name="sparkles" class="h-4 w-4 shrink-0" />
                 {{ t('menu.scan.draftCta') }}
               </span>
             </BaseButton>
@@ -390,10 +386,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
         <!-- ── Step 3: review drafts ───────────────────────────── -->
         <template v-else-if="step === 'drafts'">
           <div v-if="busy && !saving" class="flex flex-col items-center gap-3 py-10 text-center">
-            <svg viewBox="0 0 24 24" class="h-10 w-10 animate-pulse text-ember" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" />
-              <path d="M19 15l.6 1.9L21.5 17.5l-1.9.6L19 20l-.6-1.9L16.5 17.5l1.9-.6L19 15Z" />
-            </svg>
+            <AppIcon name="sparkles" stroke-width="1.6" class="h-10 w-10 animate-pulse text-ember" />
             <p class="text-sm text-smoke">{{ t('menu.scan.drafting') }}</p>
           </div>
           <template v-else>
@@ -420,7 +413,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
                     :aria-label="t('triage.detail.removeLine')"
                     @click="dish.lines.splice(i, 1)"
                   >
-                    ✕
+                    <AppIcon name="x" class="h-4 w-4 shrink-0" />
                   </button>
                   <span class="min-w-0 flex-1 truncate">
                     {{ line.name }}

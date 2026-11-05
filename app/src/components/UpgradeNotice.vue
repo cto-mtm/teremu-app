@@ -5,6 +5,7 @@ import { upgradeFrom } from '../lib/plans'
 import type { WaitingItem } from '../lib/types'
 import { useAuthStore } from '../stores/auth'
 import WaitingInvoiceRow from './WaitingInvoiceRow.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * The one paywall banner (docs/email-quota-paywall-plan.md Phase 2): the
@@ -50,7 +51,7 @@ const text = computed(() =>
     <div class="flex items-start gap-2">
       <p class="flex-1 text-xs font-bold">{{ title }}</p>
       <button v-if="dismissible" class="text-white/70" :aria-label="t('upgradeNotice.dismiss')" @click="$emit('dismiss')">
-        ✕
+        <AppIcon name="x" class="h-4 w-4 shrink-0" />
       </button>
     </div>
     <p v-if="text" class="text-[11px] font-medium text-white/85">{{ text }}</p>

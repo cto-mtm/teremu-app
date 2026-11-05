@@ -10,6 +10,7 @@ import { useRange } from '../composables/useRange'
 import BaseButton from '../components/BaseButton.vue'
 import MiniBars from '../components/MiniBars.vue'
 import RangeTabs from '../components/RangeTabs.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * One dish end to end: pricing and margin, sales trend, and which
@@ -77,7 +78,7 @@ async function setActive(active: boolean): Promise<void> {
         :aria-label="t('common.action.back')"
         @click="router.push(isPrep ? { path: '/menu', query: { tab: 'preps' } } : '/menu')"
       >
-        ←
+        <AppIcon name="arrow-left" class="h-5 w-5 shrink-0" />
       </button>
       <!-- HERO TARGET: same name as the menu list card -->
       <h1

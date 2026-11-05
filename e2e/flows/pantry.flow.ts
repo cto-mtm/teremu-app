@@ -18,12 +18,12 @@ export interface IngredientData {
 }
 
 /**
- * Create an ingredient through the pantry's "+ Ingrediente" sheet.
+ * Create an ingredient through the pantry's "Ingrediente" sheet.
  * Assumes the owner is signed in. Resolves once the row is on the list.
  */
 export async function createIngredient(page: Page, data: IngredientData): Promise<void> {
   await page.goto('/pantry')
-  await page.getByRole('button', { name: '+ Ingrediente' }).click()
+  await page.getByRole('button', { name: 'Ingrediente', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Nuevo ingrediente' })).toBeVisible()
 
   await page.getByPlaceholder('Nombre').fill(data.name)

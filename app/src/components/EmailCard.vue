@@ -14,6 +14,7 @@ import { useLocationStore } from '../stores/location'
 import BaseButton from './BaseButton.vue'
 import BaseSpinner from './BaseSpinner.vue'
 import UpgradeNotice from './UpgradeNotice.vue'
+import AppIcon from './AppIcon.vue'
 
 // Email inboxes (docs/email-ingestion.md): connect → Google consent →
 // back here → disconnect. Same flow as IntegrationsCard: the API's OAuth
@@ -263,7 +264,7 @@ onMounted(async () => {
         </div>
         <!-- Not while paused: invoices are waiting, so it isn't "up to date". -->
         <p v-else-if="inbox.status === 'active' && inbox.lastSyncAt && !inbox.paused" class="text-xs font-medium text-ink">
-          ✓ {{ t('email.done', inbox.checked) }}
+          <AppIcon name="check" class="icon-inline" /> {{ t('email.done', inbox.checked) }}
         </p>
         <p v-if="inbox.lastSyncAt || inbox.checked" class="text-xs">{{ t('email.found', inbox.found) }}</p>
         <p v-if="inbox.status === 'active' && !inbox.working && inbox.nextCheckAt > 0" class="text-xs text-smoke">

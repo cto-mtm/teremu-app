@@ -17,6 +17,7 @@ import {
 import { useAuthStore } from '../stores/auth'
 import { useLocationStore } from '../stores/location'
 import BaseButton from './BaseButton.vue'
+import AppIcon from './AppIcon.vue'
 
 // POS connections (docs/pos.md): connect → pick the POS location that is
 // this restaurant → review its products → disconnect. Provider-generic:
@@ -249,7 +250,7 @@ onUnmounted(() => clearTimeout(unhold))
           role="status"
         >
           <p class="text-sm font-semibold text-herb-700">
-            ✓ {{ t('integrations.success.title', { provider: t('integrations.provider.' + i.provider), location: i.locationName ?? '' }) }}
+            <AppIcon name="check" class="icon-inline" /> {{ t('integrations.success.title', { provider: t('integrations.provider.' + i.provider), location: i.locationName ?? '' }) }}
           </p>
           <p class="text-xs">
             {{

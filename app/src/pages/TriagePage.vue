@@ -35,6 +35,7 @@ import { upgradeFrom } from '../lib/plans'
 import { approvableAsIs } from '../lib/batchImport'
 import CurrencyConfirmSheet from '../components/CurrencyConfirmSheet.vue'
 import { DEFAULT_CURRENCY } from '../lib/schemas'
+import AppIcon from '../components/AppIcon.vue'
 
 const { t, n, d } = useI18n()
 const store = useInvoicesStore()
@@ -87,7 +88,7 @@ async function onConnectEmail(provider: string): Promise<void> {
   emailFailed.value = (await connectEmail(provider)) !== null
 }
 
-// Albarán ↔ factura pairing: automatic from scans, manually resolvable.
+// Albarán <-> factura pairing: automatic from scans, manually resolvable.
 // The pantry prices value unpriced albarán lines, the way Pulse does.
 const reconciliation = computed(() => reconcileDeliveryNotes(store.invoices, kitchen.ingredientMap))
 
@@ -215,10 +216,7 @@ onUnmounted(() => {
           :aria-label="t('triage.info.open')"
           @click="showInfo = !showInfo"
         >
-          <svg viewBox="0 0 24 24" class="h-4.5 w-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 11v5M12 8v.01" />
-          </svg>
+          <AppIcon name="info" class="h-4.5 w-4.5 shrink-0" />
         </button>
       </div>
       <RouterLink to="/scan" class="btn-primary self-start sm:self-auto">{{ t('pulse.scanCta') }}</RouterLink>
@@ -251,9 +249,7 @@ onUnmounted(() => {
                 :aria-label="t('triage.info.close')"
                 @click="showInfo = false"
               >
-                <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
+                <AppIcon name="x" class="h-4 w-4 shrink-0" />
               </button>
             </div>
             <div class="space-y-2 text-sm leading-relaxed text-smoke">
@@ -276,7 +272,7 @@ onUnmounted(() => {
         data-testid="triage-batch-chip"
         @click="toggleBatch"
       >
-        {{ t('import.triage.chip', { n: batchCount }) }}<span v-if="batch" aria-hidden="true"> ✕</span>
+        {{ t('import.triage.chip', { n: batchCount }) }}<AppIcon v-if="batch" name="x" class="icon-inline ml-1" />
       </button>
       <BaseButton
         v-if="batch && canEdit && approvable.length"
@@ -321,7 +317,7 @@ onUnmounted(() => {
         </p>
       </template>
       <template v-else-if="emailPrompt">
-        <p>📧 {{ t('triage.emptyEmail') }}</p>
+        <p><AppIcon name="mail" class="icon-inline" /> {{ t('triage.emptyEmail') }}</p>
         <p v-if="emailFailed" class="text-xs text-coral-600" role="alert">{{ t('email.error.generic') }}</p>
         <BaseButton :disabled="emailBusy" @click="onConnectEmail(emailPrompt.provider)">
           {{ emailBusy ? t('email.connecting') : t('email.connect', { provider: t('email.provider.' + emailPrompt.provider) }) }}
@@ -377,7 +373,7 @@ onUnmounted(() => {
               class="shrink-0"
               :class="row.status === 'matched' ? 'chip-down' : 'chip-up'"
             >
-              {{ row.status === 'matched' ? '✓' : row.status === 'unmatched' ? '?' : '≠' }}
+              <AppIcon :name="row.status === 'matched' ? 'check' : row.status === 'unmatched' ? 'circle-help' : 'equal-not'" class="h-3.5 w-3.5 shrink-0" />
             </span>
           </div>
           <p v-for="diff in row.diffs" :key="diff.name" class="text-xs text-smoke">
@@ -419,7 +415,7 @@ onUnmounted(() => {
               class="rounded-full bg-herb-50 px-2.5 py-1 text-[11px] font-semibold text-herb-700 hover:bg-herb-100"
               @click="store.reconcile(row.note.id, { handled: true })"
             >
-              ✓ {{ t('triage.recon.markHandled') }}
+              <AppIcon name="check" class="icon-inline" /> {{ t('triage.recon.markHandled') }}
             </button>
           </div>
         </div>

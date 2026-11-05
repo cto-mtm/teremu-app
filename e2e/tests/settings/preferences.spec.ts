@@ -38,7 +38,7 @@ test.describe('Settings', () => {
     await page.getByRole('button', { name: 'Imperial', exact: true }).click()
 
     await page.goto('/pantry')
-    await page.getByRole('button', { name: '+ Ingrediente' }).click()
+    await page.getByRole('button', { name: 'Ingrediente', exact: true }).click()
     const unit = page.getByLabel('Unidad', { exact: true })
     await expect(unit.locator('option', { hasText: /^lb$/ })).toHaveCount(1)
     await expect(unit.locator('option', { hasText: /^kg$/ })).toHaveCount(0)
@@ -46,7 +46,7 @@ test.describe('Settings', () => {
     await page.goto('/settings')
     await page.getByRole('button', { name: 'Métrico', exact: true }).click()
     await page.goto('/pantry')
-    await page.getByRole('button', { name: '+ Ingrediente' }).click()
+    await page.getByRole('button', { name: 'Ingrediente', exact: true }).click()
     await expect(page.getByLabel('Unidad', { exact: true }).locator('option', { hasText: /^kg$/ })).toHaveCount(1)
   })
 

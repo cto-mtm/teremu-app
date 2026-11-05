@@ -21,6 +21,7 @@ import { useRange } from '../composables/useRange'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToRecipeSheet from '../components/LinkToRecipeSheet.vue'
 import MergeIngredientSheet from '../components/MergeIngredientSheet.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * One ingredient end to end: theoretical stock, price trend, the recipes
@@ -152,7 +153,7 @@ const suppliers = computed(() => {
 
   <div v-else class="space-y-4">
     <div class="flex items-center gap-3">
-      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/pantry')">←</button>
+      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/pantry')"><AppIcon name="arrow-left" class="h-5 w-5 shrink-0" /></button>
       <!-- HERO TARGET: same name as the pantry row -->
       <h1
         class="min-w-0 flex-1 truncate text-xl leading-tight font-bold"
@@ -205,7 +206,7 @@ const suppliers = computed(() => {
         <div class="mt-1 flex items-baseline gap-2">
           <span class="text-2xl font-bold">{{ n(ingredient.lastUnitPrice ?? 0, 'currency') }}</span>
           <span v-if="change != null && Math.abs(change) >= 1" :class="change > 0 ? 'chip-up' : 'chip-down'">
-            {{ change > 0 ? '↑' : '↓' }} {{ n(Math.abs(change) / 100, 'percent') }}
+            <AppIcon :name="change > 0 ? 'arrow-up' : 'arrow-down'" class="h-3 w-3" />{{ n(Math.abs(change) / 100, 'percent') }}
           </span>
         </div>
       </div>
@@ -254,10 +255,10 @@ const suppliers = computed(() => {
         class="mx-4 mb-4 space-y-2 rounded-xl border border-ember-100 bg-ember-50 p-3"
         role="status"
       >
-        <p class="text-sm font-semibold text-ember-700">⚠ {{ t('pantry.detail.unusedTitle') }}</p>
+        <p class="text-sm font-semibold text-ember-700"><AppIcon name="alert-triangle" class="icon-inline" /> {{ t('pantry.detail.unusedTitle') }}</p>
         <p class="text-xs text-ink/70">{{ t('pantry.detail.unusedBody') }}</p>
         <div v-if="canLink || canDismiss" class="flex flex-wrap gap-2 pt-1">
-          <BaseButton v-if="canLink" @click="linkOpen = true">+ {{ t('pantry.detail.linkCta') }}</BaseButton>
+          <BaseButton v-if="canLink" @click="linkOpen = true"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('pantry.detail.linkCta') }}</BaseButton>
           <BaseButton v-if="canDismiss" variant="ghost" :disabled="dismissBusy" @click="setNotInRecipes(true)">
             {{ t('pantry.detail.dismiss') }}
           </BaseButton>
@@ -295,7 +296,7 @@ const suppliers = computed(() => {
         class="w-full border-t border-gray-100 px-4 py-2.5 text-left text-xs font-semibold text-ember-700 hover:bg-gray-50"
         @click="linkOpen = true"
       >
-        + {{ t('pantry.detail.linkCta') }}
+        <AppIcon name="plus" class="icon-inline" /> {{ t('pantry.detail.linkCta') }}
       </button>
     </div>
 
@@ -357,7 +358,7 @@ const suppliers = computed(() => {
             :aria-label="t('pantry.aliases.remove', { alias: a })"
             @click="removeAlias(a)"
           >
-            ×
+            <AppIcon name="x" class="h-3.5 w-3.5 shrink-0" />
           </button>
         </span>
       </div>

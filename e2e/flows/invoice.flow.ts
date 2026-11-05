@@ -52,7 +52,7 @@ export async function scanReceipt(page: Page, testInfo: TestInfo): Promise<strin
  *
  * InvoiceCard is a plain <div> while OCR runs and only becomes a link once
  * the pipeline lands — but the approved invoices further down the page are
- * links too, so the "Revisar →" badge is what actually identifies a
+ * links too, so the "Revisar" badge (text + arrow icon) is what actually identifies a
  * needs_review card. Waiting for it IS waiting for the pipeline. Addressed
  * by id, never "the first reviewable card": other specs leave scans in
  * review on purpose (image-zoom only views its scan), and while this one

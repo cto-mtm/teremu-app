@@ -47,7 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
       const transition = `${_prevUid ?? '(init)'} → ${u ? u.uid : 'null'}`
       console.warn(`[auth] onAuthStateChanged: ${transition}`)
       if (_prevUid && !u && !_explicitSignOut) {
-        console.error('[auth] ⚠️ UNEXPECTED SIGN-OUT — user went from signed-in to null without explicit signOut')
+        console.error('[auth] UNEXPECTED SIGN-OUT — user went from signed-in to null without explicit signOut')
         console.trace()
       }
       _prevUid = u?.uid ?? null
@@ -75,7 +75,6 @@ export const useAuthStore = defineStore('auth', () => {
     if (import.meta.env.DEV) {
       console.warn('[auth] loadProfile result:', res.ok ? 'ok' : `FAILED: ${res.error}`)
     }
-    profile.value = res.ok ? res.data : null
     if (res.ok) {
       if (src) clearSignupSource()
       // Cold start (no/stale X-Restaurant-Id) resolves a default
@@ -83,8 +82,20 @@ export const useAuthStore = defineStore('auth', () => {
       // next request carries the right header.
       setActiveRid(res.data.restaurantId)
       syncLocale(res.data)
-      void prefillRegion(res.data)
+      // Before the profile is published, not fire-and-forget: the region
+      // decides a new location's base currency, so nothing may treat the
+      // profile as ready (router guard, whenProfile — which resolves as
+      // soon as `profile` is set) until the region is written. Otherwise
+      // the first screens show the default currency while a late write
+      // switches the restaurant underneath them, and a scan read in
+      // between is stamped with the new one and lands in Triage as
+      // "foreign", rate required. A no-op after the first time (per
+      // location, per device). When it writes, it re-reads /me and
+      // publishes that profile itself.
+      if (await prefillRegion(res.data)) return
+      profile.value = res.data
     } else {
+      profile.value = null
       error.value = res.error
     }
     resolveProfile?.()
@@ -96,21 +107,26 @@ export const useAuthStore = defineStore('auth', () => {
    * location that has none — shown in Settings, editable, never asked
    * (docs/multi-currency.md). Owner-only (the API refuses others), one
    * attempt per location per device so a failed save can't loop.
+   * Returns true when it saved and re-loaded the profile (which then
+   * published itself); false when there was nothing to do or the save
+   * failed, so the caller publishes the profile it has.
    */
-  async function prefillRegion(me: Me): Promise<void> {
-    if (me.role !== 'owner' || (me.country && me.timezone)) return
+  async function prefillRegion(me: Me): Promise<boolean> {
+    if (me.role !== 'owner' || (me.country && me.timezone)) return false
     const flag = `teremu-region-prefilled:${me.restaurantId}`
-    if (typeof localStorage !== 'undefined' && localStorage.getItem(flag)) return
+    if (typeof localStorage !== 'undefined' && localStorage.getItem(flag)) return false
     const detected = detectRegion()
     const patch: Record<string, string> = {}
     if (!me.country && detected.country) patch.country = detected.country
     if (!me.timezone && detected.timezone) patch.timezone = detected.timezone
     if (typeof localStorage !== 'undefined') localStorage.setItem(flag, '1')
-    if (Object.keys(patch).length === 0) return
+    if (Object.keys(patch).length === 0) return false
     // A guess: an imported listing's real address may replace it.
     patch.regionSource = 'device'
     const res = await apiFetch(`/restaurants/${me.restaurantId}`, { method: 'PUT', body: JSON.stringify(patch) })
-    if (res.ok) await loadProfile()
+    if (!res.ok) return false
+    await loadProfile()
+    return true
   }
 
   function whenReady(): Promise<void> {

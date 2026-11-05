@@ -21,6 +21,7 @@ import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
 import { isPayslipPeriod, payslipAmount, STAFF_TAG, type Locale, type PayslipFigures } from '@teremu/shared'
 import { payrollTitle } from '../lib/payroll'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * Side-by-side review: the receipt image next to the AI transcription.
@@ -589,7 +590,7 @@ async function approve(): Promise<void> {
 
   <div v-else class="space-y-4">
     <div class="flex items-center gap-3">
-      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/triage')">←</button>
+      <button class="text-smoke" :aria-label="t('common.action.back')" @click="router.push('/triage')"><AppIcon name="arrow-left" class="h-5 w-5 shrink-0" /></button>
       <div class="min-w-0 flex-1">
         <!-- HERO TARGET (title): same name as the card's title on the list page -->
         <h1
@@ -688,7 +689,7 @@ async function approve(): Promise<void> {
       </p>
     </div>
 
-    <!-- The frozen rate of a converted document, and the printed ↔ base toggle -->
+    <!-- The frozen rate of a converted document, and the printed <-> base toggle -->
     <div
       v-if="readonly && invoice.fx && invoice.currency"
       class="card flex flex-wrap items-center justify-between gap-2 p-3 text-xs text-smoke"
@@ -786,7 +787,7 @@ async function approve(): Promise<void> {
 
     <!-- Provenance: an emailed document says where it came from -->
     <p v-if="invoice.source === 'email' && invoice.email" class="truncate text-xs text-smoke">
-      📧 {{ t('triage.detail.emailLine', { from: invoice.email.from, subject: invoice.email.subject }) }}
+      <AppIcon name="mail" class="icon-inline" /> {{ t('triage.detail.emailLine', { from: invoice.email.from, subject: invoice.email.subject }) }}
     </p>
 
     <!-- Warnings: before approval the arithmetic cross-checks; after it,
@@ -798,7 +799,7 @@ async function approve(): Promise<void> {
       class="card space-y-1 border-ember-100 bg-ember-50 p-3 text-sm"
     >
       <p v-for="w in invoice.warnings" :key="w" class="flex items-start gap-2 text-ember-700">
-        <span class="mt-0.5 shrink-0">⚠</span>
+        <AppIcon name="alert-triangle" class="mt-0.5 h-4 w-4 shrink-0" />
         <span>{{ t('triage.detail.warn.' + w, warnParams) }}</span>
       </p>
     </div>
@@ -850,12 +851,12 @@ async function approve(): Promise<void> {
           <button
             ref="zoomButton"
             type="button"
-            class="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/70 text-base text-white"
+            class="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/70 text-white"
             :aria-label="t('triage.detail.zoom.open')"
             data-testid="triage-image-open"
             @click="openLightbox"
           >
-            ⤢
+            <AppIcon name="maximize" class="h-4 w-4 shrink-0" />
           </button>
         </div>
         <div v-else class="flex h-40 items-center justify-center text-xs text-smoke">
@@ -872,7 +873,7 @@ async function approve(): Promise<void> {
             :aria-label="t('triage.detail.pagePrev')"
             @click="page -= 1"
           >
-            ‹
+            <AppIcon name="chevron-left" class="h-4 w-4 shrink-0" />
           </button>
           <span class="rounded-full bg-ink/80 px-3 py-1.5 text-white">
             {{ t('triage.detail.page', { n: page, total: pageCount }) }}
@@ -883,7 +884,7 @@ async function approve(): Promise<void> {
             :aria-label="t('triage.detail.pageNext')"
             @click="page += 1"
           >
-            ›
+            <AppIcon name="chevron-right" class="h-4 w-4 shrink-0" />
           </button>
         </div>
       </div>
@@ -921,7 +922,7 @@ async function approve(): Promise<void> {
             <div class="text-xs text-smoke">
               {{ n(line.qty) }} {{ t('common.unit.' + line.unit) }} ×
               {{ fmt(shownLine(i, line).unitPrice, shownLine(i, line).currency) }}
-              <span v-if="line.unitMismatch" class="ml-1 text-ember-700" :title="t('triage.detail.warn.unit_mismatch')">⚠</span>
+              <span v-if="line.unitMismatch" class="ml-1 text-ember-700" :title="t('triage.detail.warn.unit_mismatch')"><AppIcon name="alert-triangle" class="icon-inline" /></span>
             </div>
           </div>
           <div class="shrink-0 text-sm font-semibold">
@@ -1084,7 +1085,7 @@ async function approve(): Promise<void> {
               :aria-label="t('triage.detail.removeLine')"
               @click="lines.splice(i, 1)"
             >
-              ✕
+              <AppIcon name="x" class="h-4 w-4 shrink-0" />
             </button>
           </div>
           <div v-if="linkedTo(line)" class="flex items-center gap-1 text-xs">
@@ -1095,7 +1096,7 @@ async function approve(): Promise<void> {
               :aria-label="t('triage.detail.link.unlink')"
               @click="line.ingredientId = null"
             >
-              ×
+              <AppIcon name="x" class="h-3.5 w-3.5 shrink-0" />
             </button>
           </div>
           <div class="grid grid-cols-4 gap-2">
@@ -1125,7 +1126,7 @@ async function approve(): Promise<void> {
           </div>
         </div>
 
-        <button class="btn-ghost w-full" @click="addLine">+ {{ t('triage.detail.addLine') }}</button>
+        <button class="btn-ghost w-full" @click="addLine"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('triage.detail.addLine') }}</button>
         </template>
       </div>
     </div>
@@ -1136,7 +1137,7 @@ async function approve(): Promise<void> {
         class="w-full text-left text-xs font-semibold text-smoke hover:text-ink"
         @click="showExpenseForm = !showExpenseForm"
       >
-        {{ t('triage.detail.asExpense') }} ↓
+        {{ t('triage.detail.asExpense') }} <AppIcon :name="showExpenseForm ? 'chevron-up' : 'chevron-down'" class="icon-inline" />
       </button>
       <template v-if="showExpenseForm">
         <p class="text-xs text-smoke">{{ t('triage.detail.asExpenseHint') }}</p>

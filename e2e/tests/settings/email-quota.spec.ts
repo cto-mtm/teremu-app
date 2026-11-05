@@ -89,7 +89,7 @@ test.describe('Email import at the plan limit', () => {
 
     // ── Triage: the documents, and no banner ──
     await page.goto('/triage')
-    await expect(page.getByRole('link').filter({ hasText: '📧 Correo' }).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('link').filter({ has: page.getByTestId('invoice-source-email').filter({ hasText: 'Correo' }) }).first()).toBeVisible({ timeout: 15_000 })
     await expect(page.getByRole('alert').filter({ hasText: 'facturas esperando' })).toHaveCount(0)
     await expect(page.getByRole('button').filter({ hasText: 'Esperando tu plan' })).toHaveCount(0)
 

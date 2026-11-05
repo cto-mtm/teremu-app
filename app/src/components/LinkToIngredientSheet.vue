@@ -5,6 +5,7 @@ import { convertQty } from '../lib/units'
 import type { Category, Ingredient, Unit } from '../lib/types'
 import BottomSheet from './BottomSheet.vue'
 import IngredientPicker from './IngredientPicker.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * "This invoice line is an ingredient I already have" — triage's fix for
@@ -58,7 +59,7 @@ function pick(ing: Ingredient): void {
     <IngredientPicker :name="name" :category="category" :selected="armed" i18n="triage.detail.link" @pick="pick">
       <template #row="{ ingredient: ing }">
         <span class="shrink-0 text-xs" :class="unitClash(ing) ? 'text-coral-600' : 'text-smoke'">
-          {{ unitClash(ing) ? '⚠ ' : '' }}{{ t('common.unit.' + ing.unit) }}
+          <AppIcon v-if="unitClash(ing)" name="alert-triangle" class="icon-inline" /> {{ t('common.unit.' + ing.unit) }}
         </span>
       </template>
       <template #below="{ ingredient: ing }">

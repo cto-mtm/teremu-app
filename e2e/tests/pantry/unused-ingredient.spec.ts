@@ -24,7 +24,7 @@ test.describe('Unused ingredients', () => {
 
     await ingredientLink(page, lemon).click()
     await expect(page.getByText('No usas este ingrediente en ninguna receta')).toBeVisible()
-    await page.getByRole('button', { name: '+ Añadir a una receta' }).click()
+    await page.getByRole('button', { name: 'Añadir a una receta', exact: true }).click()
 
     const sheet = page.getByRole('dialog', { name: `Añadir ${lemon} a una receta` })
     await sheet.getByPlaceholder('Busca un plato o preparación').fill(dish)

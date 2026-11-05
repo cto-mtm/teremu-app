@@ -8,6 +8,7 @@ import { useAuthStore } from '../stores/auth'
 import { useListingStore } from '../stores/listing'
 import BaseButton from './BaseButton.vue'
 import type { z } from 'zod'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Settings → "Tu restaurante" (owner only; docs/restaurant-listing.md):
@@ -189,7 +190,7 @@ async function requestReview(): Promise<void> {
     <!-- Not linked yet -->
     <div v-else-if="!status?.listing" class="space-y-2">
       <p class="text-xs text-smoke">{{ t('settings.listing.none') }}</p>
-      <RouterLink v-if="auth.profile?.listingAvailable" :to="{ name: 'restaurant-setup' }" class="btn-primary">🏪 {{ t('settings.listing.find') }}</RouterLink>
+      <RouterLink v-if="auth.profile?.listingAvailable" :to="{ name: 'restaurant-setup' }" class="btn-primary"><AppIcon name="store" class="h-4 w-4 shrink-0" /> {{ t('settings.listing.find') }}</RouterLink>
     </div>
 
     <template v-else>
@@ -203,7 +204,7 @@ async function requestReview(): Promise<void> {
         </div>
         <p v-if="status.claim === 'contested'" class="text-coral-600">{{ t('settings.listing.contestedHelp') }}</p>
         <p v-else-if="status.claim === 'unverified'" class="text-smoke">{{ t('settings.listing.unverifiedHelp') }}</p>
-        <p v-if="verifyDone" class="font-semibold text-herb-700">✓ {{ t('settings.listing.verify.done') }}</p>
+        <p v-if="verifyDone" class="font-semibold text-herb-700"><AppIcon name="check" class="icon-inline" /> {{ t('settings.listing.verify.done') }}</p>
 
         <div v-if="canVerify" class="flex flex-wrap gap-2">
           <BaseButton v-if="!verifying" variant="ghost" @click="verifying = true">{{ t('settings.listing.verify.cta') }}</BaseButton>
@@ -251,7 +252,7 @@ async function requestReview(): Promise<void> {
         <div class="flex flex-wrap items-center gap-2">
           <span class="font-semibold">{{ t('settings.listing.live.title') }}</span>
           <template v-if="live">
-            <span v-if="live.rating !== null" class="font-semibold text-ink">★ {{ n(live.rating, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) }}</span>
+            <span v-if="live.rating !== null" class="font-semibold text-ink"><AppIcon name="star" class="icon-inline fill-current text-ember" /> {{ n(live.rating, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) }}</span>
             <span v-if="live.reviewCount" class="text-smoke">{{ t('setup.review.reviewCount', { n: n(live.reviewCount) }, live.reviewCount) }}</span>
             <span v-if="live.openNow !== null" :class="live.openNow ? 'chip-down' : 'chip-up'">{{ live.openNow ? t('setup.review.openNow') : t('setup.review.closedNow') }}</span>
           </template>
@@ -272,7 +273,7 @@ async function requestReview(): Promise<void> {
               <blockquote class="leading-relaxed">“{{ r.text }}”</blockquote>
               <figcaption class="flex flex-wrap items-center gap-1.5 text-[11px] text-smoke">
                 <img v-if="r.author.photoUri" :src="r.author.photoUri" alt="" class="h-4 w-4 rounded-full" referrerpolicy="no-referrer" />
-                <span class="text-ember" role="img" :aria-label="t('setup.review.stars', { n: r.rating })">{{ '★'.repeat(Math.round(r.rating)) }}</span>
+                <span class="inline-flex text-ember" role="img" :aria-label="t('setup.review.stars', { n: r.rating })"><AppIcon v-for="k in Math.round(r.rating)" :key="k" name="star" class="h-3 w-3 fill-current" /></span>
                 <a v-if="r.author.uri" :href="r.author.uri" target="_blank" rel="noopener" class="hover:underline">{{ r.author.name }}</a>
                 <span v-else>{{ r.author.name }}</span>
                 <span v-if="r.relativeTime">· {{ r.relativeTime }}</span>
@@ -324,17 +325,17 @@ async function requestReview(): Promise<void> {
 
     <!-- What the assistant knows (also for restaurants with no listing) -->
     <div v-if="!loading" class="space-y-1.5">
-      <span class="text-xs font-semibold">✨ {{ t('settings.listing.notes') }}</span>
+      <span class="text-xs font-semibold"><AppIcon name="sparkles" class="icon-inline text-ember" /> {{ t('settings.listing.notes') }}</span>
       <p class="text-xs text-smoke">{{ t('settings.listing.notesHelp') }}</p>
       <ul class="space-y-1">
         <li v-for="(note, i) in notes" :key="i" class="flex items-center gap-2">
           <input v-model="note.text" class="input !py-1.5 text-sm" maxlength="200" :aria-label="t('settings.listing.notes')" @input="note.origin = 'owner'; saved = false" />
-          <button class="shrink-0 rounded px-1.5 text-smoke hover:bg-gray-100 hover:text-ink" :aria-label="t('setup.review.learnRemove')" @click="removeNote(i)">✕</button>
+          <button class="shrink-0 rounded px-1.5 text-smoke hover:bg-gray-100 hover:text-ink" :aria-label="t('setup.review.learnRemove')" @click="removeNote(i)"><AppIcon name="x" class="h-4 w-4 shrink-0" /></button>
         </li>
       </ul>
       <form v-if="notes.length < 20" class="flex gap-2" @submit.prevent="addNote">
         <input v-model="newNote" class="input !py-1.5 text-sm" maxlength="200" :placeholder="t('settings.listing.notesPlaceholder')" :aria-label="t('settings.listing.notesPlaceholder')" />
-        <button type="submit" class="btn-ghost shrink-0" :disabled="!newNote.trim()" :aria-label="t('setup.review.learnAdd')">＋</button>
+        <button type="submit" class="btn-ghost shrink-0" :disabled="!newNote.trim()" :aria-label="t('setup.review.learnAdd')"><AppIcon name="plus" class="h-4 w-4 shrink-0" /></button>
       </form>
     </div>
 

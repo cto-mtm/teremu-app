@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { foldName, suggestIngredients } from '../lib/domain'
 import type { Category, Ingredient, MenuItem } from '../lib/types'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Pick a live pantry ingredient: "Sugerencias" (closest names to `name`,
@@ -134,7 +135,7 @@ function tap(e: Entry): void {
               :class="isOn(e) ? 'border-ember bg-ember' : 'border-gray-300'"
               aria-hidden="true"
             >
-              <template v-if="isOn(e)">✓</template>
+              <AppIcon v-if="isOn(e)" name="check" class="h-3 w-3 shrink-0" />
             </span>
             <span class="truncate font-medium">{{ e.name }}</span>
           </span>

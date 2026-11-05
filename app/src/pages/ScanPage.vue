@@ -9,6 +9,7 @@ import { pendingShare, releaseShared } from '../lib/shareTarget'
 import { fileHash } from '../lib/batchImport'
 import logoWhite from '../assets/logo-white.svg'
 import UpgradeNotice from '../components/UpgradeNotice.vue'
+import AppIcon from '../components/AppIcon.vue'
 
 /**
  * Continuous Invoice Capture. Snap → brief flash confirmation → the
@@ -386,7 +387,7 @@ function discardShared(): void {
           :aria-label="t('scan.close')"
           @click="router.back()"
         >
-          ✕
+          <AppIcon name="x" class="h-5 w-5 shrink-0" />
         </button>
         <!-- Status pill: only once there is something to report — an empty
              scanner is just the camera. -->
@@ -503,7 +504,7 @@ function discardShared(): void {
             key="going"
             class="flex items-center gap-1.5 rounded-full bg-ember px-4 py-1.5 text-xs font-bold text-white shadow-lg"
           >
-            ⚡ {{ t('scan.keepGoing') }}
+            <AppIcon name="zap" class="h-3.5 w-3.5 shrink-0" /> {{ t('scan.keepGoing') }}
           </div>
           <p
             v-else-if="cameraOk"

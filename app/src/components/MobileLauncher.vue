@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
-import NavIcon from './NavIcon.vue'
+import AppIcon from './AppIcon.vue'
 
 /**
  * Full-screen mobile launcher (modal). A 3-per-row grid of page tiles
@@ -133,7 +133,7 @@ async function onFile(e: Event): Promise<void> {
             >
               {{ tile.badge }}
             </span>
-            <NavIcon :name="tile.icon" class="h-8 w-8 text-ember-700" />
+            <AppIcon :name="tile.icon" class="h-8 w-8 text-ember-700" />
             <span class="text-xs font-semibold text-ink">{{ tile.label }}</span>
           </button>
         </div>
