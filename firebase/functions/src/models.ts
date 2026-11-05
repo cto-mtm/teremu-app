@@ -18,6 +18,8 @@ import {
   setupListingSchema,
   subcategorySchema,
   TAX_ID_MAX,
+  taxAttributionSchema,
+  taxKindSchema,
   timezoneSchema,
   unitSchema,
   type Perms,
@@ -67,8 +69,36 @@ export const lineItemSchema = z.object({
   // the printed figures already are base (docs/multi-currency.md).
   baseUnitPrice: z.number().min(0).optional(),
   baseTotal: z.number().min(0).optional(),
+  // The tax rate (percent points, 10 = 10 %) this line is charged at: the
+  // one the document prints on the line, else the country pack's rate for
+  // its category — kept only when the reconciliation against the printed
+  // per-rate bases confirmed it (ocr taxes.ts attributeTaxRates). Absent =
+  // unknown; never a guess the document contradicts.
+  taxRate: z.number().min(0).max(100).nullable().optional(),
+  // The reconciliation had to move this line to another rate to make the
+  // printed bases add up: its category is probably wrong (a drink filed
+  // as dry goods). Validation flag like `flagged`; cleared on approval.
+  categorySuspect: z.boolean().optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
+
+/**
+ * One row of a document's printed totals block ("Base 10 %: 120,00 · IVA
+ * 12,00"). `rate` in percent points; `base` the taxable base it applies
+ * to (null when the document prints only the tax); `amount` the tax, ≥ 0
+ * — a `withholding` subtracts from the total. `baseBase` / `baseAmount`
+ * are the base-currency twins, written once by fx/convert.ts at approval
+ * (docs/multi-currency.md) — absent = the printed figures already are base.
+ */
+export const taxLineSchema = z.object({
+  rate: z.number().min(0).max(100).nullable(),
+  base: z.number().min(0).nullable(),
+  amount: z.number().min(0),
+  kind: taxKindSchema.optional(),
+  baseBase: z.number().min(0).optional(),
+  baseAmount: z.number().min(0).optional(),
+});
+export type TaxLine = z.infer<typeof taxLineSchema>;
 
 /** The frozen rate that took a foreign document to base. Convention in
  * fx/types.ts: document-currency units per ONE base unit. */
@@ -160,13 +190,38 @@ export const invoiceDocSchema = z.object({
   fx: fxDecisionSchema.optional(),
   baseTotal: z.number().min(0).optional(),
   lineItems: z.array(lineItemSchema),
+  // The PRINTED gross total — the canonical money figure, the big number
+  // on every screen (docs/client-feedback-2026-11-plan.md #7). A document
+  // that carries a totals block keeps it through approval; one without
+  // (pre-#7 documents, a reply that read no block) is re-summed from its
+  // lines at approval, as before.
   total: z.number().nullable(),
+  // ── The printed totals block (#7). All optional: absent = not read ─
+  // (pre-#7 documents fall back to the line sum; no backfill).
+  // Net, AFTER any discount, before tax: subtotal + Σ taxes = total.
+  subtotal: z.number().min(0).nullable().optional(),
+  // A printed discount as a POSITIVE amount (never a negative line).
+  discount: z.number().min(0).nullable().optional(),
+  taxes: z.array(taxLineSchema).optional(),
+  // The line prices already include tax (tickets, supermarket receipts):
+  // the lines add up to `total`, not to `subtotal`.
+  linePricesIncludeTax: z.boolean().optional(),
+  // The per-line rate attribution's verdict (taxes.ts). Absent = nothing
+  // to attribute (no rates printed, or no pack rule).
+  taxAttribution: taxAttributionSchema.optional(),
+  // Base-currency twins of subtotal / discount (fx/convert.ts, approval).
+  baseSubtotal: z.number().min(0).optional(),
+  baseDiscount: z.number().min(0).optional(),
   // Validation-stage warning codes: "total_mismatch", "line_math",
   // "currency_assumed" (OCR could not read a currency; base assumed),
   // "thousands_repaired" (a figure read 1000× too big, e.g. 3 kg as 3000,
   // was divided back; the repaired lines are flagged), "vendor_unsure"
   // (the vendor OCR read looked like the restaurant itself, by tax id or
-  // by name, so it was dropped or swapped — the reviewer confirms it).
+  // by name, so it was dropped or swapped — the reviewer confirms it),
+  // "tax_mismatch" (subtotal + taxes ≠ the printed total, or gross-printed
+  // lines with no confirmed rate), "discount_unclear" (a printed discount
+  // the lines and subtotal don't agree on), "category_suspect" (a line had
+  // to move rate to reconcile the printed bases — taxes.ts).
   // Cleared on approval (the human reviewed the numbers).
   warnings: z.array(z.string()),
   // Set when the bill was approved AS AN EXPENSE (non-food): the invoice
@@ -240,6 +295,10 @@ export const menuItemDocSchema = z.object({
   active: z.boolean(),
   // The printed menu heading ("Arroces") — imported menus keep it.
   section: z.string().max(80).nullable().optional(),
+  // A drink (sold from a POS drinks category — docs/pos.md §Categories):
+  // lets Pulse split drinks revenue. Absent = not known to be one.
+  // Server-owned: POST/PUT /menu-items ignore it in the body.
+  beverage: z.boolean().optional(),
   // How the dish got here (absent = manual). docs/restaurant-listing.md.
   origin: menuItemOriginSchema.optional(),
   // dish (absent) or prep; a prep has a yield instead of a price.
@@ -267,6 +326,17 @@ export const approveInvoiceSchema = z.object({
   // amounts are recomputed server-side from this, never trusted from
   // the client.
   fx: fxDecisionSchema.omit({ pickedBy: true }).optional(),
+  // The reviewer's corrections to the printed totals block (#7), in the
+  // document currency. Absent = keep what OCR read. Kept only while the
+  // lines still match (taxes.ts approvalTotals).
+  total: z.number().positive().max(10_000_000).optional(),
+  subtotal: z.number().min(0).max(10_000_000).optional(),
+});
+
+/** GET /taxes?from&to — the Pulse purchase-tax card's period. */
+export const taxesQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
 
 /** POST /menu-items and PUT /menu-items/:id — the doc's shape. A prep
@@ -644,12 +714,18 @@ export const completePosOAuthSchema = z.object({
 
 /** PUT /integrations/:provider/links/:linkId — the owner's decision on
  * one POS catalog item: link it to a dish, ignore it (water, fees), or
- * send it back to the queue. */
+ * send it back to the queue — or copy the POS price onto the linked dish
+ * (`apply_price`, also needs menu:edit). */
 export const posLinkActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("confirm"), menuItemId: z.string().min(1).max(128) }),
   z.object({ action: z.literal("ignore") }),
   z.object({ action: z.literal("unlink") }),
+  z.object({ action: z.literal("apply_price") }),
 ]);
+
+/** PUT /integrations/:provider/categories/:categoryId — the owner says
+ * whether a POS category is drinks (wins over the name rule). */
+export const posCategoryUpdateSchema = z.object({ beverage: z.boolean() }).strict();
 
 /** PUT /members/:uid — adjust a member's perms. */
 export const updateMemberSchema = z.object({

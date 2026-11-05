@@ -24,6 +24,9 @@ export interface SeededDoc {
   total: number | null
   lines: number
   lineSum: number
+  /** The document carries a printed totals block (#7): Triage shows and
+   * approves its printed total rather than the line sum. Absent = older seed. */
+  hasTaxBlock?: boolean
   pages: number
 }
 

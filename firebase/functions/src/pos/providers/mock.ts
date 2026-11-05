@@ -4,6 +4,7 @@ import {
   PosProviderError,
   type PosAdapter,
   type PosCatalogItem,
+  type PosCategory,
   type PosCredentials,
   type PosLocation,
   type PosOrder,
@@ -46,23 +47,40 @@ export const MOCK_LOCATIONS: PosLocation[] = [
   { externalId: "mock-loc-roma", name: "Demo — Roma Norte", timezone: "America/Mexico_City", currency: "MXN", active: true },
 ];
 
-const eur = (externalId: string, groupExternalId: string, name: string, priceMinor: number | null): PosCatalogItem => ({
+/** The mock's categories, shaped like a small Spanish bar's Square catalog:
+ * "Bebidas" is drinks by the name rule, "Extras" is what an owner ignores. */
+const CAT = {
+  tapas: { externalId: "mock-cat-tapas", name: "Tapas", parents: [] },
+  principales: { externalId: "mock-cat-principales", name: "Principales", parents: [] },
+  bebidas: { externalId: "mock-cat-bebidas", name: "Bebidas", parents: [] },
+  extras: { externalId: "mock-cat-extras", name: "Extras", parents: [] },
+} satisfies Record<string, PosCategory>;
+
+const eur = (
+  externalId: string,
+  groupExternalId: string,
+  name: string,
+  priceMinor: number | null,
+  category: PosCategory | null,
+): PosCatalogItem => ({
   externalId,
   groupExternalId,
   name,
   priceMinor,
   currency: "EUR",
+  category,
 });
 
 export const MOCK_CATALOG: Record<string, PosCatalogItem[]> = {
   "mock-loc-centro": [
-    eur("mock-var-croquetas", "mock-item-croquetas", "Croquetas de jamón", 850),
-    eur("mock-var-tortilla", "mock-item-tortilla", "Tortilla española", 900),
-    eur("mock-var-burger-n", "mock-item-burger", "Burger — Normal", 1200),
-    eur("mock-var-burger-g", "mock-item-burger", "Burger — Grande", 1500),
-    eur("mock-var-cafe", "mock-item-cafe", "Café con leche", 180),
-    eur("mock-var-agua", "mock-item-agua", "Agua mineral", 200),
-    eur("mock-var-libre", "mock-item-libre", "Importe libre", null),
+    eur("mock-var-croquetas", "mock-item-croquetas", "Croquetas de jamón", 850, CAT.tapas),
+    eur("mock-var-tortilla", "mock-item-tortilla", "Tortilla española", 900, CAT.tapas),
+    eur("mock-var-burger-n", "mock-item-burger", "Burger — Normal", 1200, CAT.principales),
+    eur("mock-var-burger-g", "mock-item-burger", "Burger — Grande", 1500, CAT.principales),
+    eur("mock-var-cafe", "mock-item-cafe", "Café con leche", 180, CAT.bebidas),
+    eur("mock-var-agua", "mock-item-agua", "Agua mineral", 200, CAT.bebidas),
+    eur("mock-var-queso", "mock-item-queso", "Extra de queso", 150, CAT.extras),
+    eur("mock-var-libre", "mock-item-libre", "Importe libre", null, null),
   ],
   "mock-loc-roma": [
     { externalId: "mock-var-tacos", groupExternalId: "mock-item-tacos", name: "Tacos al pastor", priceMinor: 9500, currency: "MXN" },

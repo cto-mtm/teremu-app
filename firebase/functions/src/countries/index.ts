@@ -64,5 +64,6 @@ export function profileOf(pack: CountryPack): CountryProfile {
     taxIdLabel: pack.taxIdLabel ?? null,
     taxIdPattern: pack.taxIdPattern ?? null,
     taxIdExample: pack.taxIdExample ?? null,
+    purchaseTaxKind: pack.purchaseTax?.kind ?? null,
   };
 }

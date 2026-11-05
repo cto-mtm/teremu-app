@@ -11,7 +11,7 @@ import { todayFor } from '../lib/dates'
 import { useSettingsStore } from '../stores/settings'
 import { apiFetch, fetchBlobUrl } from '../lib/api'
 import { previewBase } from '../lib/money'
-import { CURRENCIES, DEFAULT_CURRENCY, invoiceTextSchema } from '../lib/schemas'
+import { CURRENCIES, DEFAULT_CURRENCY, hasTaxBlock, invoiceTextSchema, keepsTaxBlock, linesMatchTaxBlock } from '../lib/schemas'
 import type { ApprovalMoney, Currency, FxDecision, LineItem, Unit, DocType } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
@@ -275,6 +275,8 @@ function populate(): void {
   invoiceDate.value = inv.invoiceDate ?? ''
   docType.value = inv.docType ?? 'invoice'
   lines.value = inv.lineItems.map((l) => ({ ...l }))
+  totalInput.value = ''
+  subtotalInput.value = ''
   docCurrency.value = inv.currency ?? base.value
   // The printed rate is what the vendor actually charged — preselected.
   if (inv.printedFxRate) pickRate('printed')
@@ -293,8 +295,74 @@ watch(
 )
 
 const total = computed(() => lines.value.reduce((s, l) => s + (Number(l.total) || 0), 0))
+
+// ── The printed totals block (docs/client-feedback-2026-11-plan.md #7) ──
+// One rule everywhere: the big number is the PRINTED gross total; the
+// breakdown sits under it. Approval keeps it only while the block is
+// trustworthy and the reviewed lines still match it — the same shared rule
+// the API applies (@teremu/shared keepsTaxBlock); otherwise it re-sums the
+// lines. The reviewer may correct the printed total / subtotal here.
+const hasBlock = computed(() => Boolean(invoice.value && hasTaxBlock(invoice.value)))
+const totalInput = ref('')
+const subtotalInput = ref('')
+const parseAmount = (v: string): number | undefined => {
+  if (String(v).trim() === '') return undefined
+  const x = Number(String(v).replace(',', '.'))
+  return Number.isFinite(x) && x >= 0 ? x : undefined
+}
+/** The reviewer's corrections, as the approve body carries them. */
+const reviewer = computed(() => {
+  const out: { total?: number; subtotal?: number } = {}
+  const tot = parseAmount(totalInput.value)
+  const sub = parseAmount(subtotalInput.value)
+  if (tot !== undefined && tot > 0) out.total = tot
+  if (sub !== undefined) out.subtotal = sub
+  return out
+})
+const kept = computed(() =>
+  invoice.value ? keepsTaxBlock({ ...invoice.value, warnings: invoice.value.warnings ?? [] }, total.value, reviewer.value) : null,
+)
+const printedTotal = computed(() => reviewer.value.total ?? invoice.value?.total ?? total.value)
+/** What approval will store as the document's total. */
+const approvalTotal = computed(() => (kept.value?.keep ? kept.value.total : total.value))
+/** The header: the printed total for a document with a block, else what approval stores. */
+const headerTotal = computed(() => (hasBlock.value ? printedTotal.value : approvalTotal.value))
 // Preview only — the server recomputes every base figure from the rate.
-const baseTotalPreview = computed(() => (needsRate.value ? previewBase(total.value, rate.value) : null))
+const baseTotalPreview = computed(() => (needsRate.value ? previewBase(approvalTotal.value, rate.value) : null))
+/** The block as shown: canonical, or the printed figures behind the toggle. */
+const block = computed(() => {
+  const inv = invoice.value
+  if (!inv || !hasBlock.value) return null
+  const printedView = readonly.value && showPrinted.value && inv.printed && inv.currency
+  const src = printedView ? inv.printed! : inv
+  return {
+    currency: printedView ? inv.currency! : readonly.value ? canonicalCurrency.value : docCurrency.value,
+    subtotal: src.subtotal ?? null,
+    discount: src.discount ?? null,
+    taxes: src.taxes ?? [],
+    total: printedView ? inv.printed!.total : inv.total,
+  }
+})
+const rateText = (rate: number | null | undefined): string =>
+  rate == null ? '' : n(rate / 100, Number.isInteger(rate) ? 'percentWhole' : 'percent')
+// In review: the line sum, highlighted only when it disagrees with what the
+// block says the lines should add up to (shared linesMatchTaxBlock).
+const linesBasis = computed(() => {
+  const inv = invoice.value
+  if (!inv) return 0
+  const sub = reviewer.value.subtotal ?? inv.subtotal ?? null
+  return (inv.linePricesIncludeTax ? printedTotal.value : (sub ?? printedTotal.value)) + (inv.discount ?? 0)
+})
+const linesDiffer = computed(() => {
+  const inv = invoice.value
+  if (readonly.value || !inv || !hasBlock.value) return false
+  return !linesMatchTaxBlock(total.value, {
+    total: printedTotal.value,
+    subtotal: reviewer.value.subtotal ?? inv.subtotal,
+    discount: inv.discount,
+    linePricesIncludeTax: inv.linePricesIncludeTax,
+  })
+})
 
 function recalc(line: LineItem): void {
   line.total = +(line.qty * line.unitPrice).toFixed(2)
@@ -388,6 +456,7 @@ async function approve(): Promise<void> {
     lines.value.filter((l) => l.name.trim()),
     docType.value,
     money.value,
+    reviewer.value,
   )
   busy.value = false
   if (ok) {
@@ -428,13 +497,73 @@ async function approve(): Promise<void> {
       </div>
       <div class="text-right">
         <div class="text-xs text-smoke">{{ t('triage.detail.total') }}</div>
-        <div class="font-bold">
-          {{ readonly ? fmt(invoice.total ?? 0, canonicalCurrency) : fmt(total, docCurrency) }}
+        <div class="font-bold" data-testid="triage-total">
+          {{ readonly ? fmt(invoice.total ?? 0, canonicalCurrency) : fmt(headerTotal, docCurrency) }}
         </div>
         <div v-if="!readonly && baseTotalPreview != null" class="text-xs text-smoke">
           {{ t('triage.detail.fx.baseTotal', { total: fmt(baseTotalPreview ?? 0, base), base }) }}
         </div>
       </div>
+    </div>
+
+    <!-- The printed totals block under the big number (#7):
+         "Base 150,00 · IVA 10 % 15,00 · Total 165,00", plus the discount. -->
+    <div v-if="block" class="card space-y-1 p-3 text-xs text-smoke" data-testid="triage-breakdown">
+      <div class="flex flex-wrap gap-x-3 gap-y-1">
+        <span v-if="block.discount">{{ t('triage.detail.breakdown.discount', { amount: fmt(block.discount, block.currency) }) }}</span>
+        <span v-if="block.subtotal != null">{{ t('triage.detail.breakdown.subtotal', { amount: fmt(block.subtotal, block.currency) }) }}</span>
+        <span v-for="(tx, i) in block.taxes" :key="i">
+          {{
+            tx.kind === 'withholding'
+              ? t('triage.detail.breakdown.withholding', { amount: fmt(tx.amount, block.currency) })
+              : tx.rate != null
+                ? t('triage.detail.breakdown.tax', { label: t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat')), rate: rateText(tx.rate), amount: fmt(tx.amount, block.currency) })
+                : t('triage.detail.breakdown.taxNoRate', { label: t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat')), amount: fmt(tx.amount, block.currency) })
+          }}
+        </span>
+        <span class="font-semibold text-ink">{{ t('triage.detail.breakdown.total', { amount: fmt(block.total ?? 0, block.currency) }) }}</span>
+      </div>
+      <p v-if="invoice.linePricesIncludeTax">{{ t('triage.detail.breakdown.grossLines') }}</p>
+      <p v-if="linesDiffer" class="font-semibold text-ember-700" data-testid="triage-lines-differ">
+        {{
+          t(invoice.linePricesIncludeTax ? 'triage.detail.breakdown.linesDifferGross' : 'triage.detail.breakdown.linesDiffer', {
+            lines: fmt(total, docCurrency),
+            subtotal: fmt(linesBasis, docCurrency),
+          })
+        }}
+      </p>
+      <!-- The reviewer corrects a misread printed figure (sent on approve). -->
+      <div v-if="canEdit && !readonly" class="flex flex-wrap items-end gap-2 pt-1">
+        <label class="space-y-0.5">
+          <span>{{ t('triage.detail.breakdown.editSubtotal') }}</span>
+          <input
+            v-model="subtotalInput"
+            type="number"
+            inputmode="decimal"
+            step="0.01"
+            min="0"
+            class="input w-28 px-2 py-1 text-xs"
+            :placeholder="invoice.subtotal != null ? String(invoice.subtotal) : ''"
+            data-testid="triage-edit-subtotal"
+          />
+        </label>
+        <label class="space-y-0.5">
+          <span>{{ t('triage.detail.breakdown.editTotal') }}</span>
+          <input
+            v-model="totalInput"
+            type="number"
+            inputmode="decimal"
+            step="0.01"
+            min="0"
+            class="input w-28 px-2 py-1 text-xs"
+            :placeholder="invoice.total != null ? String(invoice.total) : ''"
+            data-testid="triage-edit-total"
+          />
+        </label>
+      </div>
+      <p v-if="!readonly && !kept?.keep" class="text-ember-700" data-testid="triage-block-dropped">
+        {{ t('triage.detail.breakdown.blockDropped', { total: fmt(total, docCurrency) }) }}
+      </p>
     </div>
 
     <!-- The frozen rate of a converted document, and the printed ↔ base toggle -->
@@ -745,8 +874,9 @@ async function approve(): Promise<void> {
           v-for="(line, i) in lines"
           :key="i"
           class="card space-y-2 p-3"
-          :class="line.flagged ? 'border-coral-100 ring-1 ring-coral-100' : ''"
+          :class="line.flagged || line.categorySuspect ? 'border-coral-100 ring-1 ring-coral-100' : ''"
         >
+          <p v-if="line.categorySuspect" class="text-[11px] text-coral-600">{{ t('triage.detail.breakdown.categorySuspect') }}</p>
           <div class="flex items-center gap-2">
             <!-- A renamed line is a different product: the link goes with
                  the old name, or approval would teach the wrong alias. -->
@@ -863,7 +993,7 @@ async function approve(): Promise<void> {
           busy
             ? t('triage.detail.approving')
             : t('triage.detail.approve', {
-                total: baseTotalPreview != null ? fmt(baseTotalPreview, base) : fmt(total, docCurrency),
+                total: baseTotalPreview != null ? fmt(baseTotalPreview, base) : fmt(approvalTotal, docCurrency),
               })
         }}
       </BaseButton>

@@ -141,6 +141,7 @@ describe("countries — the default pack", () => {
       taxIdLabel: null,
       taxIdPattern: null,
       taxIdExample: null,
+      purchaseTaxKind: null,
     });
     // Nothing in the profile is a function or a provider — it is JSON.
     expect(JSON.parse(JSON.stringify(profile))).toEqual(profile);

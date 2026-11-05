@@ -22,6 +22,7 @@ import {
   archiveSchema,
   mergeIngredientSchema,
   rerateSchema,
+  taxesQuerySchema,
   createIngredientSchema,
   DEFAULT_LOCALE,
   DEFAULT_RESTAURANT_NAME,
@@ -36,6 +37,7 @@ import {
   normalizeName,
   orderSchema,
   OWNER_PERMS,
+  posCategoryUpdateSchema,
   posLinkActionSchema,
   posProviderSchema,
   reconcileSchema,
@@ -90,7 +92,9 @@ import {
   findVendorContact,
   taxIdToFile,
 } from "./pipeline.js";
-import { toBaseTotal } from "./fx/convert.js";
+import { convertTotals, toBaseTotal } from "./fx/convert.js";
+import { hasTaxBlock } from "./taxes.js";
+import { sumTaxesPaid } from "@teremu/shared";
 import { packFor, profileOf, taxSettingFor } from "./countries/index.js";
 import { listingBackend } from "./listing/index.js";
 import { adoptedCurrency } from "./baseCurrency.js";
@@ -109,7 +113,15 @@ import {
   selectLocation,
   startConnect,
 } from "./pos/connections.js";
-import { listLinks, rematch, rematchAfterMenuChange, syncCatalog, updateLink } from "./pos/catalog.js";
+import {
+  ignoreCategory,
+  listLinks,
+  rematch,
+  rematchAfterMenuChange,
+  setCategoryBeverage,
+  syncCatalog,
+  updateLink,
+} from "./pos/catalog.js";
 import { POLL_MIN_MS, pollFloorMs, syncNowRetryAt, syncOrders } from "./pos/orders.js";
 import { integrationRef, type IntegrationDoc } from "./pos/store.js";
 import { projectDirtyDays } from "./pos/project.js";
@@ -185,11 +197,24 @@ function permissionList(m: Member): string[] {
 
 function serializeInvoice(id: string, doc: InvoiceDoc) {
   if (!doc.fx) return { id, ...doc };
-  const { baseTotal, lineItems, ...rest } = doc;
+  const { baseTotal, baseSubtotal, baseDiscount, lineItems, taxes, ...rest } = doc;
   return {
     id,
     ...rest,
     total: baseTotal ?? doc.total,
+    // The printed totals block in base too (#7): canonical slots are base
+    // whenever fx is present, the printed figures sit under `printed`.
+    ...(doc.subtotal != null ? { subtotal: baseSubtotal ?? doc.subtotal } : {}),
+    ...(doc.discount != null ? { discount: baseDiscount ?? doc.discount } : {}),
+    ...(taxes
+      ? {
+          taxes: taxes.map(({ baseAmount, baseBase, ...t }) => ({
+            ...t,
+            amount: baseAmount ?? t.amount,
+            base: baseBase ?? t.base,
+          })),
+        }
+      : {}),
     lineItems: lineItems.map(({ baseUnitPrice, baseTotal: lineBase, ...l }) => ({
       ...l,
       unitPrice: baseUnitPrice ?? l.unitPrice,
@@ -198,6 +223,9 @@ function serializeInvoice(id: string, doc: InvoiceDoc) {
     printed: {
       total: doc.total,
       lineItems: lineItems.map((l) => ({ unitPrice: l.unitPrice, total: l.total })),
+      ...(doc.subtotal != null ? { subtotal: doc.subtotal } : {}),
+      ...(doc.discount != null ? { discount: doc.discount } : {}),
+      ...(taxes ? { taxes: taxes.map(({ baseAmount: _a, baseBase: _b, ...t }) => t) } : {}),
     },
   };
 }
@@ -416,6 +444,34 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
   }
 
+  // ── purchase tax (the Pulse "IVA soportado" card, #7) ─────────
+  // Approved documents by invoiceDate in [from, to], summed by THE shared
+  // function (@teremu/shared sumTaxesPaid — the app never re-adds them):
+  // food and expense bills, credit memos subtracted, delivery notes out,
+  // canonical (base) amounts. The range is capped by the plan's history
+  // window; `cappedFrom` says where it was cut, so the card can say so.
+  if (m === "GET" && head === "taxes" && seg.length === 1) {
+    if (!can(member, "finance")) return forbidden(res);
+    const q = taxesQuerySchema.parse(req.query);
+    if (q.from > q.to) return json(res, 400, { error: "from_after_to" });
+    const earliest = todayIn(planInfo.timezone, Date.now() - planInfo.limits.historyDays * DAY_MS);
+    const from = q.from < earliest ? earliest : q.from;
+    const cappedFrom = from !== q.from ? from : null;
+    if (from > q.to) return json(res, 200, { from: q.from, to: q.to, cappedFrom, amount: 0, byRate: [], documents: 0 });
+    // Index: invoices (status, invoiceDate) — firestore.indexes.json.
+    const snap = await col("invoices")
+      .where("status", "==", "approved")
+      .where("invoiceDate", ">=", from)
+      .where("invoiceDate", "<=", q.to)
+      .limit(5000)
+      .get();
+    const docs = snap.docs.map((d) => {
+      const v = serializeInvoice(d.id, d.data() as InvoiceDoc);
+      return { status: v.status, docType: v.docType, invoiceDate: v.invoiceDate, createdAt: v.createdAt, taxes: v.taxes };
+    });
+    return json(res, 200, { from: q.from, to: q.to, cappedFrom, ...sumTaxesPaid(docs, from, q.to, planInfo.timezone) });
+  }
+
   // ── invoices ──────────────────────────────────────────────────
   if (head === "invoices") {
     if (m === "GET" && seg.length === 1) {
@@ -562,6 +618,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
           // Base comes from the restaurant doc (planInfo), never the body.
           { base: planInfo.currency, currency: body.currency, fx: body.fx, uid: member.uid },
           ocr ? taxIdToFile(ocr, body.vendorName, planInfo.taxId) : null,
+          // The reviewer's printed-total corrections (#7), if any.
+          { total: body.total, subtotal: body.subtotal },
         );
         // An approved emailed document vouches for its sender (email stage 0)
         // and counts toward its inbox's junk rate (email/stats.ts).
@@ -613,7 +671,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
           invoiceDate,
           expenseTag: tag.trim(),
           currency: body.currency ?? planInfo.currency,
-          ...(fx ? { fx, baseTotal: amount } : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
+          // The bill keeps its printed tax block (#7) — the Pulse tax card
+          // counts it through this invoice; a foreign one gets base twins.
+          ...(fx
+            ? { fx, ...(hasTaxBlock(inv) ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
+            : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
           warnings: [],
           error: null,
           approvedAt: Date.now(),
@@ -718,6 +780,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
           printedFxRate: FieldValue.delete(),
           fx: FieldValue.delete(),
           baseTotal: FieldValue.delete(),
+          // …and the printed totals block (#7): the fresh read brings its own.
+          subtotal: FieldValue.delete(),
+          discount: FieldValue.delete(),
+          taxes: FieldValue.delete(),
+          linePricesIncludeTax: FieldValue.delete(),
+          taxAttribution: FieldValue.delete(),
+          baseSubtotal: FieldValue.delete(),
+          baseDiscount: FieldValue.delete(),
           ...(inv.pagesPending ? { pagesPending: false } : {}),
         });
         // An emailed document is re-read the way it was read: its text
@@ -850,7 +920,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "POST" && seg.length === 1) {
       if (!can(member, "menu", "edit")) return forbidden(res);
-      const body = menuItemBody(req.body);
+      // `beverage` is server-owned: a new dish gets it when it links to a POS item.
+      const { beverage: _ignored, ...body } = menuItemBody(req.body);
       const ref = await col("menuItems").add(body);
       // A new dish may be what a POS catalog item was waiting for.
       await rematchAfterMenuChange(rid);
@@ -858,7 +929,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "PUT" && id && seg.length === 2) {
       if (!can(member, "menu", "edit")) return forbidden(res);
-      const body = menuItemBody(req.body);
+      const { beverage: _ignored, ...edit } = menuItemBody(req.body);
+      // `beverage` is server-owned (the POS drinks tag, pos/catalog.ts
+      // retagDishes): the replace keeps the stored value, whatever the body says.
+      const stored = (await col("menuItems").doc(id).get()).get("beverage") as boolean | undefined;
+      const body = typeof stored === "boolean" ? { ...edit, beverage: stored } : edit;
       await col("menuItems").doc(id).set(body);
       // Renamed / deactivated dishes re-match (and release dangling links).
       await rematchAfterMenuChange(rid);
@@ -1411,14 +1486,28 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "PUT" && action === "links" && sub && seg.length === 4) {
       const body = posLinkActionSchema.parse(req.body);
+      // Applying the POS price edits a dish: that is the menu's call too.
+      if (body.action === "apply_price" && !can(member, "menu", "edit")) return forbidden(res);
       // req.path is not URL-decoded; link ids may carry an escaped "/".
       const view = await updateLink(rid, p, decodeURIComponent(sub), body);
+      // A price only: no attribution moved, nothing to rebuild.
+      if (body.action === "apply_price") return json(res, 200, view);
       // A mapping change re-attributes history: rebuild the first few days
       // now so Pulse reflects it; the scheduler works through the rest.
       await projectDirtyDays(rid, p, { limit: 10 }).catch((err) =>
         logger.warn("POS reprojection after mapping change failed", { rid, p, err }),
       );
       return json(res, 200, view);
+    }
+    // A POS category: the owner's drinks tag (it retags dishes, so it is
+    // the menu's call too), or "ignore / restore every product in it".
+    if (m === "PUT" && action === "categories" && sub && seg.length === 4) {
+      if (!can(member, "menu", "edit")) return forbidden(res);
+      const body = posCategoryUpdateSchema.parse(req.body);
+      return json(res, 200, await setCategoryBeverage(rid, p, decodeURIComponent(sub), body.beverage));
+    }
+    if ((m === "POST" || m === "DELETE") && action === "categories" && sub && seg[4] === "ignore" && seg.length === 5) {
+      return json(res, 200, await ignoreCategory(rid, p, decodeURIComponent(sub), m === "DELETE"));
     }
   }
 

@@ -5,7 +5,7 @@ import { formatMoney } from '../i18n'
 import { armHero, heroStyle } from '../composables/useHero'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-import { DEFAULT_CURRENCY } from '../lib/schemas'
+import { DEFAULT_CURRENCY, isRateTaxKind } from '../lib/schemas'
 import type { Invoice } from '../lib/types'
 
 const props = defineProps<{ invoice: Invoice; canDismiss?: boolean }>()
@@ -19,6 +19,13 @@ const auth = useAuthStore()
 const docCurrency = computed(
   () => props.invoice.currency ?? auth.profile?.currency ?? DEFAULT_CURRENCY,
 )
+
+// The big number is the PRINTED gross total, everywhere (#7). A document
+// whose totals block prints a tax says so in one small hint.
+const taxed = computed(() =>
+  (props.invoice.taxes ?? []).some((tx) => isRateTaxKind(tx.kind) && tx.amount > 0),
+)
+const taxKind = computed(() => auth.profile?.countryProfile?.purchaseTaxKind ?? 'other')
 
 // Processing normally resolves in seconds; past 90s assume the trigger
 // hiccuped and open the escape hatch (detail page has a retry).
@@ -94,6 +101,9 @@ const clickable = computed(
               date: invoice.invoiceDate ? d(new Date(invoice.invoiceDate + 'T12:00:00'), 'short') : '',
             })
           }}
+          <!-- The gross printed total carries tax; the breakdown is on the
+               detail page (docs/client-feedback-2026-11-plan.md #7). -->
+          <span v-if="taxed" class="ml-0.5">({{ t('triage.taxIncl.' + taxKind) }})</span>
         </template>
         <template v-else-if="invoice.status === 'failed'">
           {{

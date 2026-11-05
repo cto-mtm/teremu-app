@@ -4,7 +4,8 @@
  * offline mock provider in the emulator: consent → posOauthCallback →
  * back to /settings → pick the POS location) and land on the success card
  * with catalog counts, sync sales now, sync the POS catalog into the
- * product-review queue (with its summary), and disconnect.
+ * product-review queue (with its summary) grouped by POS category, ignore a
+ * whole category, and disconnect.
  *
  * Runs in a FRESH location on purpose: the mock POS locations sell in EUR
  * and MXN, and a location's base currency locks once it holds approved
@@ -89,6 +90,38 @@ test.describe('Locations & POS', () => {
     await expect(page.getByText(/^Catálogo sincronizado: .+ · .+ · .+\./)).toBeVisible({ timeout: 15_000 })
     await expect(page.getByText('Croquetas de jamón')).toBeVisible()
     await expect(page.getByRole('button', { name: /^Sin vincular \([1-9]\d*\)$/ })).toBeVisible()
+
+    // ── Grouped by the POS's own categories; "Bebidas" is drinks by its name ──
+    const category = (name: string) =>
+      page.locator('[data-testid^="pos-category-"]').filter({ has: page.getByRole('heading', { name: new RegExp(`^${name}`) }) })
+    await expect(category('Tapas').getByText('Croquetas de jamón')).toBeVisible()
+    await expect(category('Bebidas').getByLabel('Bebidas')).toBeChecked()
+    await expect(category('Tapas').getByLabel('Bebidas')).not.toBeChecked()
+
+    // ── The drinks tag is the owner's call: flip it and back ──
+    await category('Tapas').getByLabel('Bebidas').check()
+    await expect(category('Tapas').getByLabel('Bebidas')).toBeChecked()
+    await category('Tapas').getByLabel('Bebidas').uncheck()
+    await expect(category('Tapas').getByLabel('Bebidas')).not.toBeChecked()
+
+    // ── "Crear todos": one category's products become dishes, and link ──
+    await category('Bebidas').getByRole('button', { name: /^Crear todos \(\d+\)$/ }).click()
+    await expect(page.getByRole('heading', { name: 'Crear platos desde el TPV' })).toBeVisible()
+    await page.getByRole('button', { name: 'Importar sin recetas' }).click()
+    await expect(page.getByText('¡Carta importada!')).toBeVisible({ timeout: 15_000 })
+    await page.getByRole('button', { name: 'Cerrar', exact: true }).click()
+    await page.getByRole('button', { name: /^Vinculados \([1-9]\d*\)$/ }).click()
+    await expect(category('Bebidas').getByText('Agua mineral')).toBeVisible()
+    // (No "Usar el precio del TPV" step: the mock's prices are the dishes'
+    // own here, so there is no drift — the integration suite covers it.)
+    await page.getByRole('button', { name: /^Sin vincular \(\d+\)$/ }).click()
+
+    // ── Ignore a whole category in one tap (the mock's "Extras") ──
+    await category('Extras').getByRole('button', { name: 'Ignorar categoría' }).click()
+    await expect(page.getByText(/^Extras: 1 ignorados/)).toBeVisible()
+    await expect(category('Extras')).toHaveCount(0)
+    await page.getByRole('button', { name: /^Ignorados \(1\)$/ }).click()
+    await expect(page.getByText('Extra de queso')).toBeVisible()
 
     // ── Disconnect (confirm) ──
     await page.goto('/settings')

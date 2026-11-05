@@ -47,7 +47,15 @@ export async function vendors(input: VendorInput, ctx: AssistantContext): Promis
     // A credit memo gives money back and is not a delivery (A8) — the same
     // sign the app's domain.ts applies.
     const credit = inv.docType === "credit_memo";
-    agg.spend += (credit ? -1 : 1) * (num(inv.baseTotal) ?? num(inv.total) ?? 0);
+    // Net, like the app's vendor totals (domain.ts foodSpend): a document
+    // with a printed totals block (#7) keeps its GROSS total, so its spend
+    // is the printed subtotal; one without is its total (= its line sum).
+    const pos = (x: unknown) => {
+      const v = num(x);
+      return v != null && v > 0 ? v : null;
+    };
+    const net = inv.fx ? (pos(inv.baseSubtotal) ?? pos(inv.baseTotal)) : (pos(inv.subtotal) ?? pos(inv.total));
+    agg.spend += (credit ? -1 : 1) * (net ?? 0);
     if (!credit) {
       agg.deliveries += 1;
       if (inv.invoiceDate && (!agg.lastOrder || inv.invoiceDate > agg.lastOrder)) agg.lastOrder = inv.invoiceDate;

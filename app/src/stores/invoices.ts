@@ -149,10 +149,12 @@ export const useInvoicesStore = defineStore('invoices', () => {
     lineItems: LineItem[],
     docType: DocType = 'invoice',
     money: ApprovalMoney = {},
+    // The reviewer's corrections to the printed totals block (#7).
+    printed: { total?: number; subtotal?: number } = {},
   ): Promise<boolean> {
     const res = await apiFetch<Invoice>(
       `/invoices/${id}/approve`,
-      { method: 'PUT', body: JSON.stringify({ vendorName, invoiceDate, lineItems, docType, ...money }) },
+      { method: 'PUT', body: JSON.stringify({ vendorName, invoiceDate, lineItems, docType, ...money, ...printed }) },
       invoiceSchema,
     )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)

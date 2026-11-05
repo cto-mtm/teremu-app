@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { taxIdLooksValid } from "@teremu/shared";
 import { packFor, profileOf } from "../index.js";
 import { toResult } from "../../ocr.js";
+import { attributeTaxRates, packRateFor } from "../../taxes.js";
 
 /**
  * Every US assertion lives here (docs/multi-currency.md boundary test (c),
@@ -76,5 +77,31 @@ describe("US pack — tax ids (EIN)", () => {
     expect(pack.stripeTaxId?.type).toBe("us_ein");
     expect(pack.stripeTaxId?.format("123456789")).toBe("12-3456789");
     expect(pack.ocrHints).toContain("LARGER");
+  });
+});
+
+describe("US pack — sales tax on purchases (docs/client-feedback-2026-11-plan.md #7)", () => {
+  it("exempts food bought for resale and taxes supplies at the printed rate", () => {
+    const rule = pack.purchaseTax!;
+    expect(rule.kind).toBe("sales");
+    expect(packRateFor(rule, "seafood", "fish")).toBe(0);
+    expect(packRateFor(rule, "alcohol", "wine")).toBe(0);
+    expect(packRateFor(rule, "cleaning", "chemicals")).toBe("taxed");
+    expect(profileOf(pack).purchaseTaxKind).toBe("sales");
+    const r = attributeTaxRates(
+      [
+        { name: "Salmon", qty: 10, unit: "lb", unitPrice: 10, total: 100, category: "seafood" },
+        { name: "Degreaser", qty: 1, unit: "each", unitPrice: 20, total: 20, category: "cleaning" },
+      ],
+      { subtotal: 120, discount: null, taxes: [{ rate: 8.25, base: 20, amount: 1.65, kind: "sales" }], linePricesIncludeTax: false },
+      rule,
+    );
+    expect(r.taxAttribution).toBe("confirmed");
+    expect(r.lineItems.map((l) => l.taxRate)).toEqual([0, 8.25]);
+  });
+
+  it("reads Sales Tax and fees into the totals block", () => {
+    expect(pack.ocrHints).toContain('kind "sales"');
+    expect(pack.ocrHints).toContain('kind "other"');
   });
 });

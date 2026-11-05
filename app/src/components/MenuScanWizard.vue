@@ -8,7 +8,7 @@ import { foldName, ingredientKeys, normalizeName } from '../lib/domain'
 import { convertQty } from '../lib/units'
 import { menuScanResponseSchema, recipeDraftsResponseSchema } from '../lib/schemas'
 import { useKitchenStore } from '../stores/kitchen'
-import type { DraftLine, Unit } from '../lib/types'
+import type { DraftLine, MenuItem, Unit } from '../lib/types'
 import BaseButton from './BaseButton.vue'
 
 /**
@@ -28,7 +28,15 @@ const open = defineModel<boolean>({ required: true })
 // a menuItemId is a dish that ALREADY exists (an imported menu — see
 // docs/restaurant-listing.md): saving updates its recipe in place.
 const props = defineProps<{
-  seed?: { key: string; name: string; price: number | null; menuItemId?: string }[]
+  seed?: {
+    key: string
+    name: string
+    price: number | null
+    menuItemId?: string
+    /** The source's own grouping (a POS category) → the dish section. */
+    section?: string | null
+    origin?: MenuItem['origin']
+  }[]
   title?: string
 }>()
 const emit = defineEmits<{ saved: [created: { key: string; menuItemId: string }[]] }>()
@@ -41,7 +49,8 @@ watch(open, (isOpen) => {
     key: s.key,
     name: s.name,
     price: s.price != null ? String(s.price) : '',
-    section: null,
+    section: s.section ?? null,
+    origin: s.origin,
     menuItemId: s.menuItemId,
     selected: true,
     lines: [],
@@ -61,6 +70,7 @@ interface WizardDish {
   name: string
   price: string // editable as text
   section: string | null
+  origin?: MenuItem['origin']
   selected: boolean
   lines: DraftLine[]
 }
@@ -110,6 +120,7 @@ async function onPhoto(event: Event): Promise<void> {
         name: d.name,
         price: d.price != null ? String(d.price) : '',
         section: d.section,
+        origin: 'menu_scan',
         selected: true,
         lines: [],
       })
@@ -254,12 +265,17 @@ async function saveAll(withRecipes: boolean): Promise<void> {
           },
           existing.id,
         )
-      : await kitchen.saveMenuItem({
+      : // A new dish keeps its menu section (printed heading or POS
+        // category) and where it came from. (A POS drinks tag follows when
+        // the page links the dish to its item — the server sets it.)
+        await kitchen.saveMenuItem({
           name: dish.name,
           price: Number(dish.price) || 0,
           targetMarginPct: 70,
           recipe,
           active: true,
+          section: dish.section?.trim().slice(0, 80) || null,
+          ...(dish.origin ? { origin: dish.origin } : {}),
         })
     if (saved) {
       ok += 1

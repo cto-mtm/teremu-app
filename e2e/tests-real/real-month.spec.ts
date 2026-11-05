@@ -87,7 +87,10 @@ test.describe('A real month in the UI', () => {
     await expect(page.getByPlaceholder('Nombre del artículo')).toHaveCount(doc.lines)
 
     const approve = page.getByRole('button', { name: /^Aprobar factura/ })
-    expect(squash((await approve.textContent()) ?? '')).toBe(squash(`Aprobar factura · ${money(doc.lineSum)}`))
+    // The big number is the printed total once a document carries a totals
+    // block (#7); before that, approval re-sums the lines.
+    const expected = doc.hasTaxBlock && doc.total ? doc.total : doc.lineSum
+    expect(squash((await approve.textContent()) ?? '')).toBe(squash(`Aprobar factura · ${money(expected)}`))
 
     await approve.click()
     await expect(page).toHaveURL(/\/triage$/)

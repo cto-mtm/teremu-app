@@ -31,6 +31,7 @@ import PageLoader from '../components/PageLoader.vue'
 import ProvidersPanel from '../components/ProvidersPanel.vue'
 import SpendDrilldown from '../components/SpendDrilldown.vue'
 import Sparkline from '../components/Sparkline.vue'
+import TaxPaidCard from '../components/TaxPaidCard.vue'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -513,6 +514,9 @@ watch(showExpense, (open) => {
         {{ n(realtime.pendingTotal, 'currency') }}
       </div>
     </RouterLink>
+
+    <!-- Purchase tax this quarter / year (IVA soportado — #7) -->
+    <TaxPaidCard :refresh-key="invoicesStore.approved.length" />
 
     <!-- Expenses vs revenue -->
     <div class="card">

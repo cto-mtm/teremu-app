@@ -6,8 +6,18 @@ import { refundScan } from "./plan.js";
 import type { LlmBackend } from "./llm.js";
 import { expandUsage, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
 import { convertQty } from "./units.js";
-import { convertInvoice, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
+import { convertInvoice, convertTotals, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
 import { packFor } from "./countries/index.js";
+import type { CountryPack } from "./countries/types.js";
+import {
+  approvalTotals,
+  attributeTaxRates,
+  checkTaxBlock,
+  hasTaxBlock,
+  linesAreGross,
+  netUnitPrice,
+  type TaxBlock,
+} from "./taxes.js";
 import {
   currencySchema,
   DEFAULT_CURRENCY,
@@ -166,11 +176,17 @@ function repairThousandths(
  */
 export function validateArithmetic(
   rawLineItems: LineItem[],
-  rawTotal: number
-): { lineItems: LineItem[]; total: number; warnings: string[] } {
+  rawTotal: number,
+  // The printed totals block (#7), when the document prints one: the
+  // real identity replaces the 0.98× / 1.25× heuristic.
+  rawBlock?: TaxBlock,
+): { lineItems: LineItem[]; total: number; warnings: string[]; block?: TaxBlock } {
   const warnings: string[] = [];
   const small = repairThousandths(rawLineItems, rawTotal);
   const statedTotal = small.total;
+  // A total read 1000× too small took its block with it ("9.312,00" →
+  // 9.312): the block's sub-cent figures are scaled back the same way.
+  const scaled = rawBlock && statedTotal !== rawTotal ? scaleBlock(rawBlock) : rawBlock;
   const { lineItems, repaired } = repairThousands(small.lineItems, statedTotal);
   if (repaired || small.repaired) warnings.push("thousands_repaired");
   let anyLineOff = false;
@@ -181,6 +197,11 @@ export function validateArithmetic(
   });
   if (anyLineOff) warnings.push("line_math");
 
+  if (scaled && hasTaxBlock(scaled)) {
+    const block = { ...scaled, linePricesIncludeTax: linesAreGross(checked, scaled, statedTotal) };
+    for (const w of checkTaxBlock(checked, statedTotal, block)) if (!warnings.includes(w)) warnings.push(w);
+    return { lineItems: checked, total: statedTotal, warnings, block };
+  }
   const sum = +checked.reduce((s, l) => s + l.total, 0).toFixed(2);
   // Stated total may legitimately exceed the line sum (tax, delivery),
   // so only a total BELOW the line sum — or wildly above — is suspect.
@@ -190,9 +211,21 @@ export function validateArithmetic(
   return { lineItems: checked, total: statedTotal, warnings };
 }
 
+/** The 1000×-too-small repair, applied to a block's sub-cent figures. */
+function scaleBlock(block: TaxBlock): TaxBlock {
+  const up = (x: number | null): number | null => (x != null && subCent(x) ? +(x * 1000).toFixed(2) : x);
+  return {
+    ...block,
+    subtotal: up(block.subtotal),
+    discount: up(block.discount),
+    taxes: block.taxes.map((t) => ({ ...t, base: up(t.base), amount: up(t.amount) ?? t.amount })),
+  };
+}
+
 type OcrPatch =
   | { status: "failed"; error: "not_a_document" | "unreadable" }
-  | (Pick<InvoiceDoc, "docType" | "vendorName" | "vendorTaxId" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> & {
+  | (Pick<InvoiceDoc, "docType" | "vendorName" | "vendorTaxId" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> &
+      Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">> & {
       status: "needs_review";
       error: null;
       currency?: Currency;
@@ -203,10 +236,45 @@ type OcrPatch =
  * sets. Shared by the pipeline and the real-corpus prod seed, so seeded
  * documents are exactly what a scan would have stored.
  */
-export function invoicePatchFromOcr(result: OcrResult, today: string = todayIn(null)): OcrPatch {
+export function invoicePatchFromOcr(
+  result: OcrResult,
+  today: string = todayIn(null),
+  // The restaurant's pack: its purchase-tax map drives the per-line rate
+  // attribution. Absent = no attribution (the block is still checked).
+  pack?: CountryPack,
+): OcrPatch {
   if (result.notDocument) return { status: "failed", error: "not_a_document" };
   if (result.unreadable || result.lineItems.length === 0) return { status: "failed", error: "unreadable" };
-  const { lineItems, total, warnings } = validateArithmetic(result.lineItems, result.total);
+  const read: TaxBlock | undefined = hasTaxBlock(result)
+    ? {
+        subtotal: result.subtotal ?? null,
+        discount: result.discount ?? null,
+        taxes: result.taxes ?? [],
+        linePricesIncludeTax: Boolean(result.linePricesIncludeTax),
+      }
+    : undefined;
+  const checked = validateArithmetic(result.lineItems, result.total, read);
+  const { total, warnings, block } = checked;
+  let lineItems = checked.lineItems;
+  let money: Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">> = {};
+  if (block) {
+    // Deterministic per-line rates, reconciled against the printed bases.
+    // A rate map that postdates the document (rates change by law) is not
+    // applied: no attribution, the printed block is still read and shown.
+    const rule = pack?.purchaseTax;
+    const date = result.date ?? today;
+    const stale = Boolean(rule?.validFrom && date < rule.validFrom);
+    const attributed = stale ? { lineItems, warnings: [] as string[], taxAttribution: undefined } : attributeTaxRates(lineItems, block, rule);
+    lineItems = attributed.lineItems;
+    for (const w of attributed.warnings) if (!warnings.includes(w)) warnings.push(w);
+    money = {
+      subtotal: block.subtotal,
+      discount: block.discount,
+      taxes: block.taxes,
+      ...(block.linePricesIncludeTax ? { linePricesIncludeTax: true } : {}),
+      ...(attributed.taxAttribution ? { taxAttribution: attributed.taxAttribution } : {}),
+    };
+  }
   // The model looked and could not tell → the reviewer must confirm the
   // currency (Triage highlights the header). A reply that simply did not
   // report one (older cassettes) is the base currency, no ceremony.
@@ -225,6 +293,7 @@ export function invoicePatchFromOcr(result: OcrResult, today: string = todayIn(n
     printedFxRate: result.printedFxRate ?? null,
     lineItems,
     total,
+    ...money,
     warnings,
     error: null,
   };
@@ -319,7 +388,7 @@ async function runExtraction(
   try {
     const context = await extractionContext(rid);
     const result = await extract(context);
-    const patch = invoicePatchFromOcr(result, todayIn(context.timezone));
+    const patch = invoicePatchFromOcr(result, todayIn(context.timezone), context.pack);
     const inv = (await ref.get()).data() as InvoiceDoc | undefined;
     // An emailed "document" the model says is no document means the
     // classifier was wrong — the owner should not have to clean that up:
@@ -522,6 +591,18 @@ export async function fileVendorTaxId(
   });
 }
 
+/** Clears the base twins of a block (a same-currency approval, or a
+ * document without a block). */
+const NO_BASE_BLOCK = { baseSubtotal: FieldValue.delete(), baseDiscount: FieldValue.delete() };
+/** Clears a dropped block itself (approval re-summed the lines). */
+const NO_BLOCK = {
+  subtotal: FieldValue.delete(),
+  discount: FieldValue.delete(),
+  taxes: FieldValue.delete(),
+  linePricesIncludeTax: FieldValue.delete(),
+  taxAttribution: FieldValue.delete(),
+};
+
 /**
  * Approve a reviewed invoice in one atomic batch:
  * - match/create the user's ingredients by normalized name
@@ -542,6 +623,9 @@ export async function approveInvoice(
   // The vendor tax id to file on the contact (taxIdToFile decides; the
   // caller has the OCR read in hand). null/absent = nothing to file.
   vendorTaxId: string | null = null,
+  // The reviewer's corrections to the printed totals block (#7), from the
+  // detail page's breakdown card. Absent = keep what OCR read.
+  reviewer: { total?: number; subtotal?: number } = {},
 ): Promise<InvoiceDoc> {
   const db = getFirestore();
   const now = Date.now();
@@ -557,7 +641,13 @@ export async function approveInvoice(
   const fx = resolveFx(money, lineItems);
   const currency = money.currency ?? money.base;
 
-  const ingredientsSnap = await ingredients.get();
+  // The document as OCR read it: its printed totals block (#7) survives
+  // approval — the reviewer corrects lines, not the paper.
+  const [ingredientsSnap, ocrSnap] = await Promise.all([ingredients.get(), restCol(rid, "invoices").doc(invoiceId).get()]);
+  // Not in this restaurant: a 404, not the batch's NOT_FOUND as a 500.
+  if (!ocrSnap.exists) throw new RequestError("invoice not found", 404);
+  const ocrDoc = ocrSnap.data() as InvoiceDoc | undefined;
+  const gross = Boolean(ocrDoc?.linePricesIncludeTax && hasTaxBlock(ocrDoc));
   // Tiered lookup — nameKey, then folded name, then learned alias
   // (docs/architecture.md §Ingredient identity, shared/src/identity.ts).
   type Known = { id: string; data: IngredientDoc };
@@ -576,7 +666,9 @@ export async function approveInvoice(
 
   // Base amounts are computed ONCE, here, by fx/convert.ts — any base
   // figures the client sent are discarded first (never trusted).
-  const cleaned = lineItems.map(({ flagged: _flagged, unitMismatch: _um, baseUnitPrice: _bu, baseTotal: _bt, ...rest }) => rest);
+  const cleaned = lineItems.map(
+    ({ flagged: _flagged, unitMismatch: _um, categorySuspect: _cs, baseUnitPrice: _bu, baseTotal: _bt, ...rest }) => rest,
+  );
   const priced = fx ? convertInvoice(cleaned, fx.rate).lineItems : cleaned;
 
   for (const raw of priced) {
@@ -623,7 +715,10 @@ export async function approveInvoice(
     // first (case → kg); then re-base to the stock unit if it differs.
     // Stock math runs on BASE money: for a foreign document that is the
     // converted unit price, for a same-currency one the printed price.
-    const terms = contentTerms(fx ? { ...li, unitPrice: li.baseUnitPrice ?? li.unitPrice } : li);
+    // A gross-printed line (a ticket) rolls its price NET of the confirmed
+    // rate (taxes.ts); without one the gross price stands, as before.
+    const stockPrice = netUnitPrice(fx ? li.baseUnitPrice ?? li.unitPrice : li.unitPrice, li.taxRate, gross);
+    const terms = contentTerms({ ...li, unitPrice: stockPrice });
     if (existing) {
       const linked: LineItem = { ...li, ingredientId: existing.id };
       // The link is a fact even when nothing else is applied.
@@ -710,19 +805,24 @@ export async function approveInvoice(
     }
   }
 
-  const total = +resolved.reduce((s, l) => s + l.total, 0).toFixed(2);
+  // The printed gross total and its block when the block is trustworthy
+  // and still matches the reviewed lines; the line sum otherwise, with the
+  // block dropped (taxes.ts approvalTotals).
+  const { keptBlock: blocked, ...totals } = approvalTotals(ocrDoc, resolved, reviewer);
   batch.update(restCol(rid, "invoices").doc(invoiceId), {
     status: "approved",
     docType,
     vendorName,
     invoiceDate,
     lineItems: resolved,
-    total,
+    ...(blocked ? totals : { total: totals.total, ...NO_BLOCK }),
     currency,
     // Same write as the base line amounts — fx and base* are one fact.
     ...(fx
-      ? { fx, baseTotal: convertInvoice(resolved, fx.rate).baseTotal }
-      : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
+      ? blocked
+        ? { fx, ...convertTotals(totals, fx.rate) }
+        : { fx, baseTotal: convertInvoice(resolved, fx.rate).baseTotal, ...NO_BASE_BLOCK }
+      : { fx: FieldValue.delete(), baseTotal: FieldValue.delete(), ...NO_BASE_BLOCK }),
     warnings: unitMismatches > 0 ? [UNIT_MISMATCH] : [],
     approvedAt: now,
     error: null,
@@ -897,10 +997,12 @@ export async function rerateInvoice(rid: string, invoiceId: string, rate: number
   const fx: FxDecision = { rate, source: "manual", asOf: inv.fx.asOf, pickedBy: uid };
   const batch = getFirestore().batch();
 
+  // The printed block's base twins move with the rate (fx/convert.ts).
+  const blockBase = hasTaxBlock(inv) ? convertTotals(inv, rate) : null;
   if (inv.expenseTag) {
     const printedTotal = inv.total ?? +inv.lineItems.reduce((s, l) => s + l.total, 0).toFixed(2);
     const amount = toBaseTotal(printedTotal, rate);
-    batch.update(ref, { fx, baseTotal: amount });
+    batch.update(ref, { fx, baseTotal: amount, ...(blockBase ? { ...blockBase, baseTotal: amount } : {}) });
     const expenses = restCol(rid, "expenses");
     let linked = await expenses.where("invoiceId", "==", invoiceId).limit(1).get();
     // Diverted before the link existed: the same day, tag and old amount.
@@ -916,7 +1018,7 @@ export async function rerateInvoice(rid: string, invoiceId: string, rate: number
   } else {
     const printed = inv.lineItems.map(({ baseUnitPrice: _bu, baseTotal: _bt, ...rest }) => rest);
     const { lineItems, baseTotal } = convertInvoice(printed, rate);
-    batch.update(ref, { fx, lineItems, baseTotal });
+    batch.update(ref, { fx, lineItems, baseTotal, ...(blockBase ?? {}) });
     if (inv.docType !== "delivery_note" && inv.approvedAt) {
       const ids = [...new Set(lineItems.map((l) => l.ingredientId).filter((id): id is string => !!id))];
       const snaps = ids.length ? await getFirestore().getAll(...ids.map((id) => restCol(rid, "ingredients").doc(id))) : [];

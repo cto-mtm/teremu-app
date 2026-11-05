@@ -118,8 +118,8 @@ describe("POS catalog sync", () => {
     expect(l.get("mock-var-libre")!.price).toBeNull();
 
     const card = await get("/integrations", owner.token);
-    // burger ×2, café, agua, importe libre
-    expect(card.body[0]).toMatchObject({ status: "active", pendingLinks: 5 });
+    // burger ×2, café, agua, extra de queso, importe libre
+    expect(card.body[0]).toMatchObject({ status: "active", pendingLinks: 6 });
   });
 
   it("returns the active dishes alongside the links, for the picker", async () => {

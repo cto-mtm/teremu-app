@@ -198,7 +198,7 @@ async function main() {
     }
     let patch: { status: string; error?: string | null };
     try {
-      patch = invoicePatchFromOcr(await extractInvoice(images, context));
+      patch = invoicePatchFromOcr(await extractInvoice(images, context), undefined, context.pack);
     } catch (err) {
       // Recorded reply that the pipeline can't parse: prod stores it as a
       // processing failure (pipeline catch) — so does the seed. A cassette
@@ -254,8 +254,10 @@ async function main() {
       invoiceDate: p.data.invoiceDate,
       total: p.data.total,
       lines: (p.data.lineItems as unknown[]).length,
-      // What Triage's header + approve button show (sum of lines, not total).
+      // What approval re-sums for a document without a totals block.
       lineSum: +(p.data.lineItems as { total: number }[]).reduce((s, l) => s + l.total, 0).toFixed(2),
+      // A printed totals block (#7): approval keeps the printed total.
+      hasTaxBlock: p.data.subtotal != null || ((p.data.taxes as unknown[] | undefined)?.length ?? 0) > 0,
       pages: p.pages.length,
     }));
     mkdirSync(dirname(args.out), { recursive: true });

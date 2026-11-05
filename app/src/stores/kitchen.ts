@@ -155,7 +155,8 @@ export const useKitchenStore = defineStore('kitchen', () => {
     id?: string,
   ): Promise<MenuItem | null> {
     // PUT replaces the whole dish doc: keep the printed section and the
-    // provenance of an imported dish unless the caller sets them.
+    // provenance of an imported dish unless the caller sets them. (The POS
+    // drinks tag `beverage` is server-owned: the API keeps it.)
     const prev = id ? menuItems.value.find((m) => m.id === id) : undefined
     const body = prev ? { section: prev.section, origin: prev.origin, kind: prev.kind, yield: prev.yield, ...item } : item
     const res = id

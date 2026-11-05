@@ -24,22 +24,73 @@ export type Presence = {
   present_at_location_ids?: string[];
   absent_at_location_ids?: string[];
 };
+export type SquarePricingType = "FIXED_PRICING" | "VARIABLE_PRICING";
 export type SquareVariation = Presence & {
   id: string;
   is_deleted?: boolean;
   item_variation_data?: {
     name?: string;
-    pricing_type?: "FIXED_PRICING" | "VARIABLE_PRICING";
+    pricing_type?: SquarePricingType;
     price_money?: SquareMoney;
-    location_overrides?: { location_id?: string; price_money?: SquareMoney }[];
+    /** false = not sold on its own (a stock-only variation). Absent = sellable. */
+    sellable?: boolean;
+    /** Per-location price AND pricing type: an override may turn a fixed
+     * price into an open one at one location, or the other way round. */
+    location_overrides?: { location_id?: string; price_money?: SquareMoney; pricing_type?: SquarePricingType }[];
   };
 };
+/** `{ id, ordinal }` — a reference to a CATEGORY object. */
+export type SquareCategoryRef = { id?: string; ordinal?: number };
 export type SquareItem = Presence & {
   id: string;
   type: string;
   is_deleted?: boolean;
-  item_data?: { name?: string; is_archived?: boolean; variations?: SquareVariation[] };
+  item_data?: {
+    name?: string;
+    is_archived?: boolean;
+    variations?: SquareVariation[];
+    /** Every category the item is in (2023+ catalogs). */
+    categories?: SquareCategoryRef[];
+    /** The category Square reports sales under — preferred. */
+    reporting_category?: SquareCategoryRef;
+    /** Pre-2023 single category, still sent on older catalogs. */
+    category_id?: string;
+    /** CatalogTax ids that apply to this item's price. */
+    tax_ids?: string[];
+    /** false = no tax applies, whatever `tax_ids` says. */
+    is_taxable?: boolean;
+    /** Modifier lists — priced at sale time, never part of the item price. */
+    modifier_list_info?: { modifier_list_id?: string; enabled?: boolean }[];
+  };
 };
+export type SquareCategory = Presence & {
+  id: string;
+  type: string; // "CATEGORY"
+  is_deleted?: boolean;
+  category_data?: {
+    name?: string;
+    /** REGULAR_CATEGORY (the owner's) vs MENU_CATEGORY (Square Online menus). */
+    category_type?: string;
+    parent_category?: SquareCategoryRef;
+  };
+};
+export type SquareTax = Presence & {
+  id: string;
+  type: string; // "TAX"
+  is_deleted?: boolean;
+  tax_data?: {
+    name?: string;
+    /** INCLUSIVE: already inside the item price (IVA in Spain); ADDITIVE:
+     * added at the till (US sales tax). */
+    inclusion_type?: "ADDITIVE" | "INCLUSIVE";
+    /** Decimal string, percent: "10.0", "8.875". */
+    percentage?: string;
+    enabled?: boolean;
+  };
+};
+/** One ListCatalog object. Only ITEM, CATEGORY and TAX are read; anything
+ * else on the page (a MODIFIER_LIST, an IMAGE) is skipped. */
+export type SquareCatalogObject = SquareItem & SquareCategory & SquareTax;
 
 // ── Orders ───────────────────────────────────────────────────────────
 export interface SquareOrderLine {

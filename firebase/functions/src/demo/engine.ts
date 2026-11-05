@@ -18,6 +18,7 @@
  */
 import { marginPct, type TaxSetting } from "@teremu/shared";
 import { packFor } from "../countries/index.js";
+import { blockForLines } from "../taxes.js";
 import {
   convertQty,
   IngredientIndex,
@@ -35,6 +36,18 @@ import {
 } from "../models.js";
 
 export const DEMO_PROFILE_NAMES = ["harbor-bistro", "taqueria", "pastry-stall"] as const;
+
+/**
+ * The printed totals block a seeded document carries
+ * (docs/client-feedback-2026-11-plan.md #7), from the country pack's
+ * purchase-tax rates. The profiles are US and buy food for resale, which
+ * is exempt: no tax row, subtotal = total = the line sum — so every
+ * pinned number (food cost, spend, the receipts) is unchanged.
+ */
+function printedBlock(country: string, lines: LineItem[]): Pick<InvoiceDoc, "lineItems" | "subtotal" | "taxes" | "total"> {
+  const b = blockForLines(lines, packFor(country).purchaseTax);
+  return { lineItems: b.lineItems, subtotal: b.subtotal, taxes: b.taxes, total: b.total };
+}
 
 /** The profile's country pack decides whether its menu prices include tax
  * (docs/us-market-readiness.md A6) — the same resolution the app makes. */
@@ -526,8 +539,7 @@ export function buildProfile(spec: ProfileSpec, opts: BuildOptions): BuiltProfil
         vendorName: v.name,
         invoiceDate: cal.iso(d),
         imagePath: "",
-        lineItems: lines,
-        total: r2(lines.reduce((a, l) => a + l.total, 0)),
+        ...printedBlock(spec.country, lines),
         warnings: [],
         expenseTag: null,
         error: null,
@@ -634,8 +646,7 @@ export function buildProfile(spec: ProfileSpec, opts: BuildOptions): BuiltProfil
         imagePath,
         imagePaths: [imagePath],
         pagesPending: false,
-        lineItems,
-        total: r2(lineItems.reduce((a, l) => a + l.total, 0)),
+        ...printedBlock(spec.country, lineItems),
         warnings: [],
         expenseTag: null,
         error: null,

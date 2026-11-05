@@ -33,3 +33,5 @@ export const square: PosProviderModule = {
 // Pure helpers the tests exercise directly.
 export { normalizeSquareOrder } from "./orders.js";
 export type { SquareOrder } from "./types.js";
+export { normalizeSquareCatalog } from "./catalog.js";
+export type { SquareCatalogObject } from "./types.js";

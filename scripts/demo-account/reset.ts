@@ -235,6 +235,8 @@ async function plan(restaurantName: string) {
     try {
       ocr = invoicePatchFromOcr(
         await extractInvoice(images, { restaurantName, baseCurrency: "EUR", pack }),
+        undefined,
+        pack,
       ) as Planned["ocr"];
     } catch (err) {
       if (String((err as Error).message).startsWith("llm cassette miss")) {

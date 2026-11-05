@@ -14,14 +14,17 @@ import {
   SUBCATEGORIES,
   subcategorySchema,
   taxIdFromModel,
+  taxKindSchema,
   unitSchema,
   vendorKey,
   type Currency,
   type DocType,
   type LineItem,
+  type TaxLine,
   type Unit,
 } from "./models.js";
 import type { CountryPack } from "./countries/types.js";
+import { blockForLines, completeTaxBlock, hasTaxBlock } from "./taxes.js";
 
 // "meat: beef|pork|lamb|cured_meats; poultry: chicken|…" — the taxonomy
 // rendered for the prompt straight from the shared vocabulary, so the
@@ -48,8 +51,12 @@ FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdo
   "currency": "ISO 4217 code of the currency the LINE prices are printed in (USD, EUR, VES, MXN, GBP, CAD), or null if it cannot be determined",
   "printedFxRate": null,
   "lineItems": [
-    { "name": "clean product name", "match": "EXACT name from KNOWN INGREDIENTS if it is the same product, else null", "qty": 1.0, "unit": "one of: kg, g, L, ml, lb, oz, gal, qt, pt, floz, each, dozen, case, box, bunch, pack, can", "unitPrice": 0.00, "total": 0.00, "category": "one of: produce, meat, poultry, seafood, dairy, bakery, dry, beverage, alcohol, cleaning, other", "subcategory": "the specific type within the category, or null", "packQty": null, "packUnit": null }
+    { "name": "clean product name", "match": "EXACT name from KNOWN INGREDIENTS if it is the same product, else null", "qty": 1.0, "unit": "one of: kg, g, L, ml, lb, oz, gal, qt, pt, floz, each, dozen, case, box, bunch, pack, can", "unitPrice": 0.00, "total": 0.00, "category": "one of: produce, meat, poultry, seafood, dairy, bakery, dry, beverage, alcohol, cleaning, other", "subcategory": "the specific type within the category, or null", "packQty": null, "packUnit": null, "taxRate": null }
   ],
+  "subtotal": 0.00,
+  "discount": null,
+  "taxes": [ { "rate": 10, "base": 0.00, "amount": 0.00, "kind": "one of: vat, sales, surcharge, withholding, other" } ],
+  "linePricesIncludeTax": false,
   "total": 0.00
 }
 
@@ -65,9 +72,13 @@ Rules:
 - Catch-weight lines are billed by weight ("1 CS  38.6 LB @ 3.29/LB"): qty is the billed weight (38.6), unit "lb", unitPrice the per-lb price.
 - If a line shows only a total, estimate unitPrice = total / qty.
 - Units: "ea", "pc", "pcs" -> "each"; "cs", "ca", "ct" -> "case"; "pk", "bg", "bag" -> "pack"; "bx" -> "box"; "dz", "doz" -> "dozen"; "cn" -> "can". A number followed by "#" is pounds ("25#" = 25 lb); "#10" / "#5" / "#300" next to "CAN" or after a slash is a CAN SIZE, never a weight.
-- A credit memo lists what was returned or credited: positive numbers, docType "credit_memo". A line with a NEGATIVE amount on an ordinary invoice (a discount, a returned item) is not a product line: leave it out of lineItems; the printed total already reflects it.
+- A credit memo lists what was returned or credited: positive numbers, docType "credit_memo". A line with a NEGATIVE amount on an ordinary invoice (a discount, a returned item) is not a product line: leave it out of lineItems and add its amount, as a POSITIVE number, to "discount"; the printed total already reflects it.
 - "subcategory" must come from ITS OWN category's list (or be null when unsure): ${SUBCATEGORY_GUIDE}.
 - Skip non-product lines (tax, delivery, deposits): they are not lineItems, and the printed grand total already includes them.
+- The TOTALS BLOCK: copy what the document prints between the lines and the grand total. "subtotal" is the net amount AFTER any document discount and BEFORE tax (base imponible / subtotal / net amount); "taxes" has one entry per printed tax row — "rate" in percent as printed (10 for 10 %), "base" the taxable amount that row applies to (null if not printed), "amount" the tax, "kind": vat (VAT / IVA), sales (US sales tax), surcharge (a tax added on top: recargo de equivalencia, IGTF), withholding (a tax the buyer keeps back, e.g. retención IRPF — its amount POSITIVE, it is subtracted from the total), other (a fee or deposit printed between the subtotal and the total; rate null). Never invent a rate: copy only rates the document prints; "taxes" is [] when no tax is printed. The rule to check: "subtotal" + the taxes (withholdings subtracted) = "total" within 0.5 %. When only one of subtotal and total is printed, derive the other from the taxes; when no tax is printed, "subtotal" equals "total".
+- "discount": a discount printed on the WHOLE document (discount, descuento, dto., rappel, pronto pago, a coupon) as a POSITIVE amount, or null. A discount already applied inside one line's own amount is not a document discount.
+- "linePricesIncludeTax": true when the line amounts already include tax (tickets, supermarket and cash-and-carry receipts, "IVA incluido", "tax included": the lines add up to the total, not to the subtotal); false when tax is added below the lines.
+- A line's "taxRate" is the rate printed ON that line (a tax-rate column, or a rate code resolved through the document's own legend), in percent; null when the line prints none. Never guess it from the product.
 - A bill for a service rather than goods (a rent receipt, electricity, gas, water, fuel, phone, accounting / legal fees, software or subscriptions) still has lines: one per charged concept or service as printed (e.g. "Rent", "Energy used", "Monthly bookkeeping"), its amount before tax, "qty": 1, "unit": "each", "category": "other". Tax and tax withholding are not lines. Never return an empty lineItems for a document that charges money.
 - Copy the printed grand total into "total" exactly as printed — do NOT recompute it from the lines, and ignore handwritten notes and sums. Only when NO grand total is printed anywhere — the document stops at a pre-tax base (a base or subtotal with no tax line and no grand total) — report that base as "total"; never add tax that is not printed. When a "Total" is printed, it wins over every base or subtotal.
 - Numbers: write every quantity and amount as a plain JSON number with "." as the decimal point and NO thousands separators. Work out the document's own convention first: many documents print "9.312,00", where "." groups thousands and "," is the decimal — that is 9312.00, never 9.312. Money totals never have more than 2 decimals.
@@ -93,6 +104,13 @@ export interface OcrResult {
   currency?: Currency | null;
   /** Exchange rate the document itself prints, if any. */
   printedFxRate: number | null;
+  /** The printed totals block (docs/client-feedback-2026-11-plan.md #7) —
+   * present only when the document prints one (subtotal or a tax row).
+   * `total` stays the printed GROSS figure. */
+  subtotal?: number | null;
+  discount?: number | null;
+  taxes?: TaxLine[];
+  linePricesIncludeTax?: boolean;
   unreadable?: boolean;
   notDocument?: boolean;
 }
@@ -220,6 +238,15 @@ function buildSchemas(convention: NumberConvention) {
     subcategory: subcategorySchema.nullable().catch(null),
     packQty: num().pipe(z.number().positive()).nullable().catch(null),
     packUnit: unitField().nullable().catch(null),
+    taxRate: num().pipe(z.number().min(0).max(100)).nullable().catch(null),
+  });
+  // A totals-block row (docs/client-feedback-2026-11-plan.md #7). Rates
+  // are percent points; completeTaxBlock (taxes.ts) repairs a fraction.
+  const tax = z.object({
+    rate: num().pipe(z.number().min(0).max(100)).nullable().catch(null),
+    base: magnitude().nullable().catch(null),
+    amount: magnitude().catch(0),
+    kind: taxKindSchema.catch("vat"),
   });
   const response = z.object({
     error: z.string().optional().catch(undefined),
@@ -240,6 +267,12 @@ function buildSchemas(convention: NumberConvention) {
     currency: currencySchema.nullable().optional().catch(undefined),
     printedFxRate: num().pipe(z.number().positive()).nullable().optional().catch(null),
     lineItems: z.array(line).catch([]),
+    // The totals block. Required on the wire like the tax ids; a reply
+    // recorded before it existed reads as "no block printed".
+    subtotal: magnitude().nullable().catch(null),
+    discount: magnitude().nullable().catch(null),
+    taxes: z.array(tax).catch([]),
+    linePricesIncludeTax: z.boolean().catch(false),
     // A credit memo's printed total may carry a sign; the magnitude is stored.
     total: num().transform((n) => Math.abs(n)).catch(0),
   });
@@ -421,22 +454,45 @@ function sanitize(
   const credit = parsed.docType === "credit_memo";
   const items: LineItem[] = parsed.lineItems
     .filter((l) => l.name.trim().length > 0 && (credit || l.total >= 0))
-    .map(({ match, total, ...l }) => ({
+    .map(({ match, total, taxRate, ...l }) => ({
       ...l,
       name: (match && canonicalOf(match)) || l.name.trim(),
       // A crossed pair (meat + "fruit") degrades to null, never an error.
       subcategory: pairSubcategory(l.category, l.subcategory),
       // The magnitude; a missing line total is derived from qty × price.
       total: Math.abs(total) > 0 ? Math.abs(total) : +(l.qty * l.unitPrice).toFixed(2),
+      // Only a rate the line prints; 0.1 written for 10 % is scaled.
+      ...(taxRate != null ? { taxRate: taxRate > 0 && taxRate < 1 ? +(taxRate * 100).toFixed(2) : taxRate } : {}),
     }));
+  // The totals block, only when the document prints one — so a reply
+  // recorded before #7 yields exactly the result it always did.
+  const block = { subtotal: parsed.subtotal, discount: parsed.discount, taxes: parsed.taxes as TaxLine[], linePricesIncludeTax: parsed.linePricesIncludeTax };
+  let money: Pick<OcrResult, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax"> = {};
+  let printedTotal = parsed.total;
+  if (hasTaxBlock(block)) {
+    // A negative line the sanitizer dropped was a discount (prompt rule).
+    const dropped = credit ? 0 : parsed.lineItems.filter((l) => l.name.trim() && l.total < 0).reduce((s, l) => s - l.total, 0);
+    const completed = completeTaxBlock(
+      { ...block, discount: block.discount ?? (dropped > 0 ? +dropped.toFixed(2) : null) },
+      printedTotal,
+    );
+    printedTotal = completed.total;
+    money = {
+      subtotal: completed.block.subtotal,
+      discount: completed.block.discount,
+      taxes: completed.block.taxes,
+      ...(completed.block.linePricesIncludeTax ? { linePricesIncludeTax: true } : {}),
+    };
+  }
   return {
+    ...money,
     vendor,
     vendorTaxId,
     ...(warnings.length ? { warnings } : {}),
     date: parsed.date,
     docType: docTypeFromTitle(parsed.title, parsed.docType),
     lineItems: items,
-    total: parsed.total > 0 ? parsed.total : +items.reduce((s, l) => s + l.total, 0).toFixed(2),
+    total: printedTotal > 0 ? printedTotal : +items.reduce((s, l) => s + l.total, 0).toFixed(2),
     confidence: parsed.confidence,
     currency: parsed.currency,
     printedFxRate: parsed.printedFxRate ?? null,
@@ -620,7 +676,7 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
     ["Parmesan", "lb", 12.4, "dairy", "cheese"],
   ];
   const n = 3 + Math.floor(random() * 4);
-  const lineItems = [...pool]
+  const rawLines: LineItem[] = [...pool]
     .sort(() => random() - 0.5)
     .slice(0, n)
     .map(([name, unit, base, category, subcategory]) => {
@@ -630,6 +686,13 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
     });
   const vendors = ["Valley Produce Co.", "Harbor Seafood", "Metro Foods", "Bella Dairy"];
   const pick = Math.floor(random() * vendors.length);
+  // A factura-shaped totals block from the pack's rates (net lines, tax
+  // below them), so local dev, the e2e tier and the demo show the tax
+  // breakdown and the Pulse tax card. No extra random draws: the text
+  // path's seeded sequence is unchanged. A pack without a rule (the
+  // world pack) reads no block at all, exactly as before.
+  const rule = context.pack?.purchaseTax;
+  const printed = blockForLines(rawLines, rule);
   return {
     vendor: vendors[pick],
     // Same id per mock vendor, shaped like the pack's example so the vendor
@@ -637,8 +700,9 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
     vendorTaxId: mockTaxId(context.pack?.taxIdExample, pick),
     date: new Date().toISOString().slice(0, 10),
     docType: "invoice",
-    lineItems,
-    total: +lineItems.reduce((s, l) => s + l.total, 0).toFixed(2),
+    lineItems: printed.lineItems,
+    ...(rule ? { subtotal: printed.subtotal, discount: null, taxes: printed.taxes } : {}),
+    total: printed.total,
     confidence: 1,
     // The offline mock is a same-currency document: the foreign-document
     // path is exercised by tests and, later, by country packs' fixtures.

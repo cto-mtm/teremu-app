@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   actualMarginPct,
   foodSpend,
+  netFactor,
   ingredientSpend,
   reconciliationCandidates,
   startOfWeekFor,
@@ -564,5 +565,30 @@ describe('startOfWeekFor (docs/us-market-readiness.md B7)', () => {
     const sun = new Date(2026, 9, 25, 9)
     expect(iso(startOfWeekFor(sun, 0))).toBe('2026-10-25')
     expect(iso(startOfWeekFor(sun, 1))).toBe('2026-10-19')
+  })
+})
+
+describe('taxes on purchase documents (docs/client-feedback-2026-11-plan.md #7)', () => {
+  const vat = (rate: number, base: number, amount: number) => ({ rate, base, amount, kind: 'vat' as const })
+
+  it('food spend is NET: lines scaled to the printed subtotal (discount spread pro rata)', () => {
+    // 160 of lines, a 10 discount → subtotal 150, IVA 15, total 165.
+    const i = inv({ lineItems: [line('hake', 100), line('prawns', 60)], subtotal: 150, discount: 10, taxes: [vat(10, 150, 15)], total: 165 })
+    expect(netFactor(i)).toBeCloseTo(150 / 160)
+    expect(foodSpend(i)).toBeCloseTo(150)
+  })
+
+  it('gross-printed ticket lines come back to net', () => {
+    const i = inv({ lineItems: [line('gin', 121)], subtotal: 100, taxes: [vat(21, 100, 21)], total: 121, linePricesIncludeTax: true })
+    expect(foodSpend(i)).toBeCloseTo(100)
+  })
+
+  it('a net factura without a discount is its line sum, and a pre-#7 document is unchanged', () => {
+    expect(foodSpend(inv({ lineItems: [line('cod', 120)], subtotal: 120, taxes: [vat(10, 120, 12)], total: 132 }))).toBe(120)
+    expect(foodSpend(inv({ lineItems: [line('cod', 120)], total: 132 }))).toBe(120)
+  })
+
+  it('a document with no lines falls back to its subtotal, then its total', () => {
+    expect(foodSpend(inv({ lineItems: [], subtotal: 80, total: 88 }))).toBe(80)
   })
 })

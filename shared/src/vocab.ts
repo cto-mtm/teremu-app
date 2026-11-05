@@ -143,6 +143,30 @@ export const pairSubcategory = (
 export const docTypeSchema = z.enum(["invoice", "delivery_note", "credit_memo"]);
 export type DocType = z.infer<typeof docTypeSchema>;
 
+// ── Taxes on purchase documents (docs/client-feedback-2026-11-plan.md #7) ──
+/**
+ * What one row of a document's printed totals block is: VAT / IVA (`vat`),
+ * US sales tax (`sales`), a surcharge levied on top (recargo de
+ * equivalencia, IGTF: `surcharge`), a withholding the buyer keeps back
+ * (retención IRPF: `withholding` — its amount SUBTRACTS from the total),
+ * or anything else (`other`). Rates are percent points (10 = 10 %).
+ */
+export const TAX_KINDS = ["vat", "sales", "surcharge", "withholding", "other"] as const;
+export const taxKindSchema = z.enum(TAX_KINDS);
+export type TaxKind = z.infer<typeof taxKindSchema>;
+/** A VAT / sales-tax row — the rate a line is charged at and what the
+ * Pulse tax card counts. A surcharge, a fee or a withholding is not.
+ * Absent kind = VAT, the commonest. */
+export const isRateTaxKind = (kind: TaxKind | null | undefined): boolean => !kind || kind === "vat" || kind === "sales";
+
+/** The deterministic per-line rate attribution's verdict: every rate
+ * group added up to its printed base (`confirmed`, possibly after one
+ * line moved — that line is `categorySuspect`), or it could not be
+ * reconciled and the per-line rates were dropped (`unresolved`). */
+export const TAX_ATTRIBUTIONS = ["confirmed", "unresolved"] as const;
+export const taxAttributionSchema = z.enum(TAX_ATTRIBUTIONS);
+export type TaxAttribution = z.infer<typeof taxAttributionSchema>;
+
 // ── POS integrations (docs/pos.md) ──────────────────────────────────
 // A new provider is one entry here plus its adapter in functions/src/pos/.
 export const POS_PROVIDERS = ["square"] as const;

@@ -18,7 +18,8 @@ npm run test:unit
 
 # Hermetic functions tests (no emulator, not part of test:unit): the country
 # packs (src/countries/*/*.test.ts), the OCR reply parsing (test/ocr-us.test.ts,
-# test/arithmetic.test.ts), the Checkout params (test/billing-units.test.ts) and
+# test/arithmetic.test.ts), the purchase-tax identity and per-line rate
+# attribution (test/taxes.test.ts), the Checkout params (test/billing-units.test.ts) and
 # the boundary scan (test/boundaries.test.ts). They also run inside the
 # integration tier; to run them alone, point vitest at them with a config
 # that has no globalSetup (the package's config boots the emulators).

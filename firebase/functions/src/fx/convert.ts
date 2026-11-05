@@ -1,4 +1,4 @@
-import type { LineItem } from "../models.js";
+import type { LineItem, TaxLine } from "../models.js";
 
 /**
  * Printed → base conversion. THE ONLY PLACE base amounts are computed
@@ -59,3 +59,29 @@ export const rerateBasePrice = (base: number, oldRate: number, newRate: number):
  * convert. */
 export const hasPricedLines = (lineItems: LineItem[]): boolean =>
   lineItems.some((l) => l.unitPrice > 0 || l.total > 0);
+
+/**
+ * The printed totals block in base (docs/client-feedback-2026-11-plan.md
+ * #7): the gross total, the subtotal, the discount and every tax row's
+ * base and amount, each converted on its own at 2 dp. For a document with
+ * a block, `baseTotal` is the printed GROSS total in base — not the line
+ * sum — because the block is what the document charges; the lines stay
+ * converted line by line (convertInvoice), so a per-ingredient view still
+ * adds up. The Pulse tax card sums `taxes[].baseAmount`.
+ */
+export function convertTotals(
+  doc: { total?: number | null; subtotal?: number | null; discount?: number | null; taxes?: TaxLine[] },
+  rate: number,
+): { baseTotal: number; baseSubtotal?: number; baseDiscount?: number; taxes: TaxLine[] } {
+  if (!(rate > 0) || !Number.isFinite(rate)) throw new RangeError("fx rate must be a positive number");
+  return {
+    baseTotal: toBaseTotal(doc.total ?? 0, rate),
+    ...(doc.subtotal != null ? { baseSubtotal: toBaseTotal(doc.subtotal, rate) } : {}),
+    ...(doc.discount != null && doc.discount > 0 ? { baseDiscount: toBaseTotal(doc.discount, rate) } : {}),
+    taxes: (doc.taxes ?? []).map((t) => ({
+      ...t,
+      baseAmount: toBaseTotal(t.amount, rate),
+      ...(t.base != null ? { baseBase: toBaseTotal(t.base, rate) } : {}),
+    })),
+  };
+}

@@ -1,4 +1,4 @@
-import type { Currency, FxSource } from "../models.js";
+import type { Category, Currency, FxSource, Subcategory } from "../models.js";
 import type { RateProvider } from "../fx/types.js";
 
 /**
@@ -66,6 +66,34 @@ export interface CountryPack {
    * normalized id (normalizeTaxId) into the shape Stripe documents for that
    * type. Omit = not written back. Server-only: never on countryProfile. */
   stripeTaxId?: { type: string; format: (normalized: string) => string };
+  /** How purchase documents are taxed (docs/client-feedback-2026-11-plan.md
+   * #7): the rate each category is charged at, used ONLY by the
+   * deterministic per-line attribution (taxes.ts), which reconciles it
+   * against the bases the document prints and drops it when they disagree.
+   * The model never infers a rate. Omit = no attribution (the printed
+   * totals block is still read and shown). */
+  purchaseTax?: PurchaseTaxRule;
+}
+
+/** A category's purchase tax: a rate in percent points (10 = 10 %), or
+ * `"taxed"` — charged at the one rate the document itself prints (US sales
+ * tax varies by locality, so the pack cannot know it). 0 = exempt. */
+export type PurchaseRate = number | "taxed";
+
+export interface PurchaseTaxRule {
+  /** What the market's purchase tax is: VAT / IVA, or US sales tax — the
+   * Pulse card and the triage hint are named by it. */
+  kind: "vat" | "sales";
+  /** First document date (YYYY-MM-DD) this map is right for — rates change
+   * by law. An older document gets no per-line attribution (its printed
+   * block is still read and shown). Absent = always. */
+  validFrom?: string;
+  /** Rate for a line whose category and subcategory have no entry. */
+  default: PurchaseRate;
+  categories?: Partial<Record<Category, PurchaseRate>>;
+  /** Wins over the category (Spain: bread, milk, eggs, fruit and
+   * vegetables at 4 % inside 10 % categories). */
+  subcategories?: Partial<Record<Subcategory, PurchaseRate>>;
 }
 
 export interface PulseCardSpec {
@@ -97,4 +125,8 @@ export interface CountryProfile {
   taxIdLabel: string | null;
   taxIdPattern: string | null;
   taxIdExample: string | null;
+  /** The market's purchase tax (purchaseTax.kind): "vat" names the Pulse
+   * card "IVA soportado" / "VAT paid", "sales" "Sales tax paid"; null =
+   * the generic "Tax paid". */
+  purchaseTaxKind: "vat" | "sales" | null;
 }

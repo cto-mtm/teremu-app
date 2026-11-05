@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { taxIdLooksValid } from "@teremu/shared";
 import { packFor, profileOf } from "../index.js";
 import { toResult } from "../../ocr.js";
+import { packRateFor } from "../../taxes.js";
 
 /**
  * Every Venezuelan assertion lives here (docs/multi-currency.md, boundary
@@ -67,5 +68,17 @@ describe("Venezuela pack — tax ids (RIF)", () => {
     expect(pack.stripeTaxId?.type).toBe("ve_rif");
     expect(pack.stripeTaxId?.format("J123456789")).toBe("J-12345678-9");
     expect(pack.ocrHints).toContain("LARGER");
+  });
+});
+
+describe("Venezuela pack — IVA on purchases (docs/client-feedback-2026-11-plan.md #7)", () => {
+  it("charges 16 % with the basic-food exemptions, and IGTF is a surcharge", () => {
+    const rule = pack.purchaseTax!;
+    expect(rule.kind).toBe("vat");
+    expect(packRateFor(rule, "meat", "beef")).toBe(16);
+    expect(packRateFor(rule, "produce", "fruit")).toBe(0);
+    expect(packRateFor(rule, "dry", "rice_grains")).toBe(0);
+    expect(packRateFor(rule, "dairy", "cheese")).toBe(16);
+    expect(pack.ocrHints).toContain('IGTF kind "surcharge"');
   });
 });

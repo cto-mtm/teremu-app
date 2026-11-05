@@ -1,5 +1,6 @@
 import { getFirestore } from "firebase-admin/firestore";
-import { convertInvoice } from "./fx/convert.js";
+import { convertInvoice, convertTotals } from "./fx/convert.js";
+import { blockForLines } from "./taxes.js";
 import {
   normalizeName,
   type Category,
@@ -190,6 +191,11 @@ export async function seedDemoData(rid: string): Promise<{
   const eurLines = [li(oil, "Olive Oil", "L", 12, 10.3, "dry"), li(rice, "Arborio Rice", "kg", 10, 5.4, "dry")];
   // Same converter approval uses — the seed never does rate math itself.
   const converted = convertInvoice(eurLines, eurRate);
+  // A European factura prints its VAT below net lines (docs/client-
+  // feedback-2026-11-plan.md #7): a 10 % food rate, the gross total is the
+  // printed one, and the block's base twins come from the same converter.
+  const eurBlock = blockForLines(converted.lineItems, { kind: "vat", default: 10 });
+  const eurBase = convertTotals(eurBlock, eurRate);
   const imported: InvoiceDoc = {
     status: "approved",
     docType: "invoice",
@@ -199,9 +205,13 @@ export async function seedDemoData(rid: string): Promise<{
     currency: "EUR",
     printedFxRate: null,
     fx: { rate: eurRate, source: "manual", asOf: iso(13), pickedBy: "seed" },
-    lineItems: converted.lineItems,
-    total: +eurLines.reduce((s, l) => s + l.total, 0).toFixed(2),
-    baseTotal: converted.baseTotal,
+    lineItems: eurBlock.lineItems,
+    total: eurBlock.total,
+    subtotal: eurBlock.subtotal,
+    taxes: eurBase.taxes,
+    taxAttribution: "confirmed",
+    baseTotal: eurBase.baseTotal,
+    ...(eurBase.baseSubtotal != null ? { baseSubtotal: eurBase.baseSubtotal } : {}),
     warnings: [],
     expenseTag: null,
     error: null,
@@ -278,7 +288,11 @@ export async function seedDemoData(rid: string): Promise<{
     invoiceDate: iso(6),
     imagePath: "",
     lineItems: [],
+    // A service bill with VAT: the Pulse tax card counts it through the
+    // expense link (the invoice keeps its block).
     total: 89,
+    subtotal: 73.55,
+    taxes: [{ rate: 21, base: 73.55, amount: 15.45, kind: "vat" }],
     warnings: [],
     expenseTag: "Web",
     error: null,

@@ -62,6 +62,10 @@ what it left:
 - **A7** `domain.ts foodSpend()`: food cost % and the expenses line use
   the sum of invoice lines (what `ingredientSpend` already used), falling
   back to the printed total only when a document has no priced lines.
+  **2026-11-05 (#7):** a document with a printed totals block counts NET
+  — its lines scaled to the printed subtotal (`netFactor`: a document
+  discount spread pro rata, gross-printed ticket lines brought to net);
+  without a block, the line sum as before.
 
 - **A8** `docType: "credit_memo"` in the shared vocabulary, the OCR
   prompt (abono / factura rectificativa / credit note; positive numbers)

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { taxIdLooksValid } from "@teremu/shared";
 import { packFor, profileOf } from "../index.js";
+import { attributeTaxRates, packRateFor } from "../../taxes.js";
+import type { LineItem } from "../../models.js";
 
 /**
  * Every Spanish assertion lives here (docs/multi-currency.md boundary
@@ -67,5 +69,78 @@ describe("Spain pack — tax ids (CIF / NIF / NIE)", () => {
     expect(pack.ocrHints).toContain("LARGER");
     expect(pack.ocrHints).toContain('"vendorTaxId"');
     expect(pack.ocrHints).toContain('"buyerTaxId"');
+  });
+});
+
+describe("Spain pack — IVA on purchases (docs/client-feedback-2026-11-plan.md #7)", () => {
+  const line = (name: string, total: number, category: LineItem["category"], subcategory: LineItem["subcategory"] = null): LineItem => ({
+    name, qty: 1, unit: "each", unitPrice: total, total, category, subcategory,
+  });
+  const vat = (rate: number, base: number, amount: number) => ({ rate, base, amount, kind: "vat" as const });
+
+  it("maps categories to 4 / 10 / 21 %, with the superreducido subcategories", () => {
+    const rule = pack.purchaseTax!;
+    expect(rule.kind).toBe("vat");
+    expect(packRateFor(rule, "produce", "vegetables")).toBe(4);
+    expect(packRateFor(rule, "bakery", "bread")).toBe(4);
+    expect(packRateFor(rule, "bakery", "pastry")).toBe(10);
+    expect(packRateFor(rule, "dairy", "eggs")).toBe(4);
+    expect(packRateFor(rule, "dairy", "butter")).toBe(10);
+    expect(packRateFor(rule, "seafood", "fish")).toBe(10);
+    expect(packRateFor(rule, "beverage", "water")).toBe(10);
+    expect(packRateFor(rule, "alcohol", "wine")).toBe(21);
+    expect(packRateFor(rule, "cleaning", null)).toBe(21);
+    expect(profileOf(pack).purchaseTaxKind).toBe("vat");
+  });
+
+  it("confirms a mixed factura: vegetables 4 %, fish 10 %, wine 21 %", () => {
+    const block = { subtotal: 175, discount: null, taxes: [vat(4, 25, 1), vat(10, 100, 10), vat(21, 50, 10.5)], linePricesIncludeTax: false };
+    const r = attributeTaxRates(
+      [line("Tomate", 25, "produce", "vegetables"), line("Bacalao", 100, "seafood", "fish"), line("Albariño", 50, "alcohol", "wine")],
+      block,
+      pack.purchaseTax,
+    );
+    expect(r.taxAttribution).toBe("confirmed");
+    expect(r.lineItems.map((l) => l.taxRate)).toEqual([4, 10, 21]);
+  });
+
+  it("tells the model to read the totals block, recargo and IRPF", () => {
+    expect(pack.ocrHints).toContain('"taxes"');
+    expect(pack.ocrHints).toContain('kind "withholding"');
+    expect(pack.ocrHints).toContain('"linePricesIncludeTax": true');
+  });
+});
+
+describe("Spain pack — the 2025 IVA map (olive oil 4 %, cream 10 %)", () => {
+  const vat = (rate: number, base: number, amount: number) => ({ rate, base, amount, kind: "vat" as const });
+  const line = (name: string, total: number, category: LineItem["category"], subcategory: LineItem["subcategory"]): LineItem => ({
+    name, qty: 1, unit: "each", unitPrice: total, total, category, subcategory,
+  });
+
+  it("files olive oil at 4 % and cream at 10 % on a fictional factura", () => {
+    const rule = pack.purchaseTax!;
+    expect(rule.validFrom).toBe("2025-01-01");
+    expect(packRateFor(rule, "dry", "oil_vinegar")).toBe(4);
+    expect(packRateFor(rule, "dairy", "milk_cream")).toBe(10);
+    const block = { subtotal: 100, discount: null, taxes: [vat(4, 60, 2.4), vat(10, 40, 4)], linePricesIncludeTax: false };
+    const r = attributeTaxRates(
+      [line("Aceite de oliva virgen extra 5 L", 60, "dry", "oil_vinegar"), line("Nata para cocinar", 40, "dairy", "milk_cream")],
+      block,
+      rule,
+    );
+    expect(r.taxAttribution).toBe("confirmed");
+    expect(r.lineItems.map((l) => l.taxRate)).toEqual([4, 10]);
+  });
+
+  it("a carton of milk (4 %) in the shared milk_cream bucket is the one-line move", () => {
+    const block = { subtotal: 100, discount: null, taxes: [vat(4, 30, 1.2), vat(10, 70, 7)], linePricesIncludeTax: false };
+    const r = attributeTaxRates(
+      [line("Leche entera", 30, "dairy", "milk_cream"), line("Nata", 45, "dairy", "milk_cream"), line("Mantequilla", 25, "dairy", "butter")],
+      block,
+      pack.purchaseTax,
+    );
+    expect(r.taxAttribution).toBe("confirmed");
+    expect(r.lineItems.map((l) => l.taxRate)).toEqual([4, 10, 10]);
+    expect(r.warnings).toEqual(["category_suspect"]);
   });
 });

@@ -63,9 +63,29 @@ export interface PosCatalogItem {
   /** Display name, size included when the product has several
    * ("Burger — Grande"); a single-size product is just its name. */
   name: string;
-  /** Integer minor units; null = priced at sale time (open price). */
+  /** Integer minor units, exactly as the provider stores it for THIS
+   * location; null = priced at sale time (open price). The engine turns
+   * it into the restaurant's menu convention with `priceTaxes`
+   * (`money.ts` `menuPriceMinor`). */
   priceMinor: number | null;
   currency: string;
+  /** The tax the provider applies to `priceMinor`, as fractions (0.10 =
+   * 10 %): `inclusive` is already inside it (IVA in Spain), `additive`
+   * is added at the till (US sales tax). Absent = the provider doesn't
+   * say; the price is taken as the menu prints it. */
+  priceTaxes?: { inclusive: number; additive: number };
+  /** The provider's category for the product (Square: the reporting
+   * category). Null/absent = uncategorized. */
+  category?: PosCategory | null;
+}
+
+/** A provider's product category ("Bebidas", "Tapas"). `parents` are the
+ * names of its ancestors, root first — "Vinos" under "Bebidas" is a drink
+ * too (`categories.ts`). */
+export interface PosCategory {
+  externalId: string;
+  name: string;
+  parents: string[];
 }
 
 /**

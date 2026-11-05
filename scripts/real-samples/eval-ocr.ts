@@ -57,7 +57,7 @@ delete process.env.TEREMU_TEST_MOCKS;
 
 const { llmModel, vertexModel } = await import("../../firebase/functions/src/llm.js");
 const { extractInvoice } = await import("../../firebase/functions/src/ocr.js");
-const { validateArithmetic } = await import("../../firebase/functions/src/pipeline.js");
+const { invoicePatchFromOcr } = await import("../../firebase/functions/src/pipeline.js");
 const { packFor } = await import("../../firebase/functions/src/countries/index.js");
 // llm.ts reads these per call. One cassette set per model, so comparing
 // models (LLM_MODEL=… npm run real:eval, or --vertex) never mixes their
@@ -118,6 +118,12 @@ interface Row {
   docTypeTruth: string | null;
   lines: number;
   warnings: string[];
+  /** The printed totals block (#7): the subtotal read, scored against the
+   * export's "Base imponible"; the per-line rate attribution's verdict. */
+  subtotal?: number | null;
+  subtotalOk?: boolean | null;
+  taxRows?: number;
+  taxAttribution?: string | null;
 }
 
 async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
@@ -145,9 +151,12 @@ async function evalDoc(d: Manifest["docs"][number]): Promise<Row> {
     const r = await withRetry(() => extractInvoice(images, context, args.vertex ? "vertex" : "default"));
     const ms = Date.now() - t0;
     const outcome = r.notDocument ? "not_a_document" : r.unreadable || r.lineItems.length === 0 ? "unreadable" : "ok";
-    const { warnings } = validateArithmetic(r.lineItems, r.total);
-    // Extraction-stage warnings (vendor_unsure) as the pipeline merges them.
-    for (const w of r.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
+    // The pipeline's own stages 1–3 (validation, the totals-block identity,
+    // the per-line rate attribution and the extraction-stage warnings).
+    const patch = invoicePatchFromOcr(r, undefined, context.pack);
+    const warnings = patch.status === "needs_review" ? patch.warnings : [...(r.warnings ?? [])];
+    const subtotal = patch.status === "needs_review" ? (patch.subtotal ?? null) : null;
+    const baseTruth = typeof g.taxBase === "number" ? g.taxBase : null;
     return {
       ...base,
       outcome,
@@ -162,6 +171,10 @@ async function evalDoc(d: Manifest["docs"][number]): Promise<Row> {
       docType: r.docType,
       lines: r.lineItems.length,
       warnings,
+      subtotal,
+      subtotalOk: baseTruth === null || subtotal === null ? null : Math.abs(subtotal - baseTruth) <= 0.01,
+      taxRows: r.taxes?.length ?? 0,
+      taxAttribution: patch.status === "needs_review" ? (patch.taxAttribution ?? null) : null,
     };
   } catch (err) {
     return {
@@ -212,6 +225,15 @@ const summary = {
   // on a historical month that silently books spend in the wrong period.
   dateMissing: count((r) => !r.date, ok),
   totalCorrect: withTotal.length ? pct(count((r) => !!r.totalOk, withTotal), withTotal.length) : "no golden totals yet",
+  // The totals block (#7): read at all, its subtotal against the export's
+  // base, the identity and the per-line attribution.
+  taxBlockRead: count((r) => r.subtotal != null || (r.taxRows ?? 0) > 0, ok),
+  subtotalCorrect: pct(count((r) => !!r.subtotalOk, ok.filter((r) => r.subtotalOk != null)), count((r) => r.subtotalOk != null, ok)),
+  taxMismatch: count((r) => r.warnings.includes("tax_mismatch"), ok),
+  discountUnclear: count((r) => r.warnings.includes("discount_unclear"), ok),
+  attributionConfirmed: count((r) => r.taxAttribution === "confirmed", ok),
+  attributionUnresolved: count((r) => r.taxAttribution === "unresolved", ok),
+  categorySuspect: count((r) => r.warnings.includes("category_suspect"), ok),
   // Albarán vs factura drives reconciliation and spend (albaranes never count as spend).
   docTypeCorrect: pct(count((r) => r.docType === r.docTypeTruth, ok.filter((r) => r.docTypeTruth)), count((r) => !!r.docTypeTruth, ok)),
   warnedLineMath: count((r) => r.warnings.includes("line_math"), ok),

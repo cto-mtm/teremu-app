@@ -458,7 +458,8 @@ export function realtimeSpend(
     // with the notes (which carry the same goods, now at delivery date).
     const remainder = +(billed - byNotes).toFixed(2)
     if (remainder > 0) {
-      const rest = { ...inv, lineItems: [], total: remainder }
+      // remainder is already net (foodSpend): no block to re-apply.
+      const rest = { ...inv, lineItems: [], total: remainder, subtotal: null, discount: null }
       seriesDocs.push(rest)
       if (lineless.has(inv.id)) breakdownDocs.push(rest)
     }
@@ -472,6 +473,9 @@ export function realtimeSpend(
             ...doc,
             lineItems: doc.lineItems.map((l) => ({ ...l, total: +(l.total * k).toFixed(2) })),
             total: +(doc.total! * k).toFixed(2),
+            // The block scales with it, so its net share (netFactor) holds.
+            ...(doc.subtotal != null ? { subtotal: +(doc.subtotal * k).toFixed(2) } : {}),
+            ...(doc.discount != null ? { discount: +(doc.discount * k).toFixed(2) } : {}),
           }
     seriesDocs.push(dated)
     if (!matchId || lineless.has(matchId)) breakdownDocs.push(dated)
@@ -553,11 +557,38 @@ const startOfWeek = (d: Date): Date => startOfWeekFor(d, WEEK_STARTS_ON)
  * also carries tax, delivery and deposits (docs/us-market-readiness.md
  * A7) — dividing that by net revenue overstated food cost % in every
  * market. A document with no priced lines falls back to its total.
+ *
+ * NET, always (docs/client-feedback-2026-11-plan.md #7): a document with a
+ * printed totals block contributes its lines scaled to the printed
+ * subtotal — a document discount spread pro rata, gross-printed ticket
+ * lines brought to net (netFactor) — so it equals `subtotal` when the
+ * reviewer kept every line and stays proportional when they removed one.
+ * Pre-#7 documents (no block) are the line sum, unchanged.
  */
 export function foodSpend(inv: Invoice): number {
   const lines = inv.lineItems.reduce((s, l) => s + (l.total > 0 ? l.total : 0), 0)
-  return lines > 0 ? lines * invoiceSign(inv) : signedTotal(inv)
+  if (lines > 0) return lines * netFactor(inv) * invoiceSign(inv)
+  if (inv.subtotal != null && inv.subtotal > 0) return inv.subtotal * invoiceSign(inv)
+  return signedTotal(inv)
 }
+
+/**
+ * The share of a document's line amounts that is net of tax and
+ * discount, from its printed totals block (unitless, so it holds in base
+ * and in printed figures alike): subtotal ÷ (subtotal + discount) for net
+ * lines, subtotal ÷ (total + discount) for lines printed gross. 1 when the
+ * document carries no subtotal (pre-#7: the line sum, as before).
+ */
+export function netFactor(inv: Pick<Invoice, 'subtotal' | 'discount' | 'total' | 'linePricesIncludeTax'>): number {
+  const subtotal = inv.subtotal
+  if (subtotal == null || !(subtotal > 0)) return 1
+  const discount = inv.discount && inv.discount > 0 ? inv.discount : 0
+  const lines = inv.linePricesIncludeTax ? (inv.total ?? 0) + discount : subtotal + discount
+  return lines > 0 ? Math.min(1, subtotal / lines) : 1
+}
+
+// Purchase tax in a period (the Pulse card) is summed ONCE, server-side,
+// by @teremu/shared sumTaxesPaid behind GET /taxes (#7).
 
 /**
  * Build an 8-week expenses-vs-revenue series for the Pulse chart.
@@ -1058,7 +1089,8 @@ export function ingredientSpend(
     for (const line of inv.lineItems) {
       const key = line.ingredientId ?? foldName(line.name)
       const row = map.get(key) ?? { ingredientId: line.ingredientId ?? null, name: line.name, total: 0 }
-      row.total += signedLineTotal(inv, line)
+      // Net of tax and discount (#7), like every spend figure.
+      row.total += signedLineTotal(inv, line) * netFactor(inv)
       map.set(key, row)
     }
   }
@@ -1237,7 +1269,10 @@ export function spendTree(
     if (!isFoodInvoice(inv)) continue
     const date = inv.invoiceDate ?? new Date(inv.createdAt).toISOString().slice(0, 10)
     if (date < cutoff) continue
-    foodTotal += signedTotal(inv)
+    // Net, the same figure the food-cost chart counts (foodSpend, #7): a
+    // printed gross total would surface its tax as an "uncategorized" slice.
+    foodTotal += foodSpend(inv)
+    const net = netFactor(inv)
     for (const line of inv.lineItems) {
       if (line.total <= 0) continue
       const ing = line.ingredientId ? ingredientsById.get(line.ingredientId) : undefined
@@ -1254,9 +1289,9 @@ export function spendTree(
         total: 0,
         ingredientId: line.ingredientId ?? null,
       }
-      acc.total += signedLineTotal(inv, line)
+      acc.total += signedLineTotal(inv, line) * net
       ings.set(ingKey, acc)
-      linesTotal += signedLineTotal(inv, line)
+      linesTotal += signedLineTotal(inv, line) * net
     }
   }
 
@@ -1289,8 +1324,8 @@ export function spendTree(
     return node(cat, 'category', null, total, children)
   })
 
-  // Approval recomputes invoice totals from the lines, so the two sums
-  // normally agree; any legacy remainder surfaces honestly as one slice,
+  // Both sums are net (foodSpend, #7), so they agree for every document
+  // with lines; a lineless document's amount surfaces honestly as one slice,
   // ranked with the rest. The food total is Σ children BY CONSTRUCTION
   // so slice shares always sum to 100%.
   if (foodTotal - linesTotal > 0.5) {

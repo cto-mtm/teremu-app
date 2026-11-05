@@ -33,13 +33,22 @@ export const US_PACK: CountryPack = {
     '- Pack sizes read COUNT/SIZE: "4/5 LB" is 4 bags of 5 lb (packQty 20, packUnit "lb"); "12/32 OZ" is 12 units of 32 oz (packQty 24, packUnit "lb"); "24/16 FLOZ" is 24 bottles of 16 fl oz (packQty 3, packUnit "gal").',
     '- "CS" / "CA" = case, "EA" = each, "DZ" = dozen, "LB" = lb, "OZ" = oz, "GAL" = gal, "BG"/"BAG" and "BX" = box, "CT"/"PK" = case.',
     '- Catch-weight lines bill by weight ("1 CS  38.6 LB @ 3.29/LB"): qty is the billed weight in lb, unit "lb", unitPrice the per-lb price.',
-    '- "Sales Tax", "Fuel Surcharge", "Delivery Charge", "CRV", "Bottle Deposit" and "Pallet Fee" are not products: skip them as lines — the printed total already includes them.',
+    '- "Sales Tax", "Fuel Surcharge", "Delivery Charge", "CRV", "Bottle Deposit" and "Pallet Fee" are not products: skip them as lines. Report "Sales Tax" in "taxes" (kind "sales", with the printed rate and taxable amount when shown) and each fee, surcharge or deposit printed between the subtotal and the total in "taxes" with kind "other" and rate null.',
+    '- Items marked "T" / "TX" / "*" in a tax column are the taxable ones: copy the printed sales tax rate into their "taxRate"; untaxed items get null.',
   ].join("\n"),
   nonProductLineNames: ["Sales Tax", "Tax", "Fuel Surcharge", "Delivery Charge", "Delivery Fee", "CRV", "Bottle Deposit", "Pallet Fee"],
   // Federal Employer Identification Number: 12-3456789.
   taxIdLabel: "EIN",
   taxIdPattern: "^\\d{9}$",
   taxIdExample: "12-3456789",
+  // Purchases for resale are exempt under a resale certificate (food, drinks,
+  // alcohol); cleaning supplies, paper goods and everything else are taxed
+  // at the local rate the invoice prints ("taxed" — there is no one US rate).
+  purchaseTax: {
+    kind: "sales",
+    default: "taxed",
+    categories: { produce: 0, meat: 0, poultry: 0, seafood: 0, dairy: 0, bakery: 0, dry: 0, beverage: 0, alcohol: 0, cleaning: "taxed", other: "taxed" },
+  },
   // Stripe's us_ein shape: 12-3456789.
   stripeTaxId: { type: "us_ein", format: (n) => (n.length === 9 ? `${n.slice(0, 2)}-${n.slice(2)}` : n) },
 };

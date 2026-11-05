@@ -15,6 +15,8 @@ import {
   permsSchema,
   setupListingSchema,
   subcategorySchema,
+  taxAttributionSchema,
+  taxKindSchema,
   unitSchema,
 } from '@teremu/shared'
 
@@ -52,6 +54,21 @@ export const lineItemSchema = z.object({
   // Contents of ONE container for case/box/bunch lines (OCR-extracted).
   packQty: z.number().positive().nullable().optional(),
   packUnit: unitSchema.nullable().optional(),
+  // The line's tax rate in percent points (docs/client-feedback-2026-11-
+  // plan.md #7): printed on the line, or the pack's, kept only when the
+  // printed bases confirmed it. Sent back on approve unchanged.
+  taxRate: z.number().nullable().optional().catch(undefined),
+  // The rate reconciliation had to move this line: its category looks wrong.
+  categorySuspect: z.boolean().optional().catch(undefined),
+})
+
+/** One row of the printed totals block ("Base 10 %: 120,00 · IVA 12,00").
+ * Amounts are canonical like `total` (base when `fx` is present). */
+export const taxLineSchema = z.object({
+  rate: z.number().nullable().catch(null),
+  base: z.number().nullable().catch(null),
+  amount: z.number().catch(0),
+  kind: taxKindSchema.optional().catch(undefined),
 })
 
 /** The frozen rate that took a foreign document to base (document units
@@ -103,11 +120,22 @@ export const invoiceSchema = z.object({
     .object({
       total: z.number().nullable(),
       lineItems: z.array(z.object({ unitPrice: z.number(), total: z.number() })),
+      subtotal: z.number().nullable().optional().catch(undefined),
+      discount: z.number().nullable().optional().catch(undefined),
+      taxes: z.array(taxLineSchema).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
   lineItems: z.array(lineItemSchema),
+  // The PRINTED gross total — the big number on every screen (#7).
   total: z.number().nullable(),
+  // ── The printed totals block (#7). Absent = not read (pre-#7
+  // documents): net falls back to the line sum.
+  subtotal: z.number().nullable().optional().catch(undefined),
+  discount: z.number().nullable().optional().catch(undefined),
+  taxes: z.array(taxLineSchema).optional().catch(undefined),
+  linePricesIncludeTax: z.boolean().optional().catch(undefined),
+  taxAttribution: taxAttributionSchema.optional().catch(undefined),
   // Server validation codes ("total_mismatch", "line_math", "vendor_unsure"
   // — rendered as triage.detail.warn.<code>). Optional so
   // invoices created before this stage still validate.
@@ -172,6 +200,8 @@ export const menuItemSchema = z.object({
   // Imported menus keep their printed section and provenance. Carried
   // through edits — PUT /menu-items/:id replaces the whole dish doc.
   section: z.string().nullable().optional().catch(undefined),
+  // A drink (from a POS drinks category, docs/pos.md §Categories).
+  beverage: z.boolean().optional().catch(undefined),
   origin: menuItemOriginSchema.optional().catch(undefined),
   // dish (absent) or prep — a prep has a yield instead of a price.
   kind: menuItemKindSchema.optional().catch(undefined),
@@ -279,6 +309,8 @@ export const posLinkSchema = z.object({
   groupExternalId: z.string(),
   name: z.string(),
   price: z.number().nullable(),
+  // The POS category (`posCategorySchema.id`); null = uncategorized.
+  categoryId: z.string().nullable().catch(null),
   status: z.enum(['unmapped', 'auto', 'confirmed', 'ignored']).catch('unmapped'),
   menuItemId: z.string().nullable(),
   matchedBy: z.enum(['exact', 'fuzzy', 'llm', 'manual']).nullable().catch(null),
@@ -287,11 +319,23 @@ export const posLinkSchema = z.object({
     .catch([]),
   removed: z.boolean().catch(false),
 })
+/** A POS category and its drinks tag (by the name rule, or the owner's). */
+export const posCategorySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  beverage: z.boolean().catch(false),
+  beverageBy: z.enum(['rule', 'owner']).catch('rule'),
+  // Ignored as a whole: new products in it are ignored on arrival.
+  ignored: z.boolean().catch(false),
+})
 export const posLinksResponseSchema = z.object({
   links: z.array(posLinkSchema),
   // Active dishes to map onto (the page may not be able to read /menu-items).
   dishes: z.array(z.object({ id: z.string(), name: z.string(), price: z.number() })),
+  categories: z.array(posCategorySchema).catch([]),
 })
+/** POST (ignore) / DELETE (restore) /integrations/:provider/categories/:id/ignore. */
+export const posIgnoreCategorySchema = z.object({ ignored: z.number().catch(0), restored: z.number().catch(0) })
 
 /** POST /integrations/:provider/orders/sync — "sync sales now". */
 export const posOrderSyncSchema = z.object({
@@ -366,6 +410,18 @@ export const emailWaitingSchema = z.object({
 
 /** GET /invoices/:id/text — the text an emailed invoice was read from. */
 export const invoiceTextSchema = z.object({ text: z.string() })
+
+/** GET /taxes?from&to — purchase tax in a period (#7), summed server-side
+ * by @teremu/shared sumTaxesPaid, in base currency. `cappedFrom` = the
+ * plan's history window cut the period there. */
+export const taxesPaidSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  cappedFrom: z.string().nullable().catch(null),
+  amount: z.number(),
+  byRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), amount: z.number() })),
+  documents: z.number(),
+})
 
 /** POST /email/inboxes/:id/sync — what one check did. 429 carries retryAt. */
 export const emailSyncResultSchema = z.object({
@@ -462,6 +518,9 @@ export const countryProfileSchema = z.object({
   taxIdLabel: z.string().nullable().optional().catch(null),
   taxIdPattern: z.string().nullable().optional().catch(null),
   taxIdExample: z.string().nullable().optional().catch(null),
+  // The market's purchase tax (#7): names the Pulse tax card and the
+  // triage card's "tax incl." hint. null = the generic "tax".
+  purchaseTaxKind: z.enum(['vat', 'sales']).nullable().optional().catch(null),
 })
 
 /** GET /me — resolves (and on first sign-in bootstraps) membership for
