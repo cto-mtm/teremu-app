@@ -332,6 +332,13 @@ function openLightbox(e: MouseEvent): void {
   lightboxOpen.value = true
 }
 
+// The reviewer's corrections to the printed totals block (#7, below).
+// Declared before populate(): the immediate watcher calls it during setup,
+// and a `const` read before its line is a TDZ ReferenceError that blanks
+// the whole page.
+const totalInput = ref('')
+const subtotalInput = ref('')
+
 /** Load the editor from the document (first load and after a re-run). */
 function populate(): void {
   const inv = invoice.value
@@ -383,8 +390,6 @@ const total = computed(() => lines.value.reduce((s, l) => s + (Number(l.total) |
 // the API applies (@teremu/shared keepsTaxBlock); otherwise it re-sums the
 // lines. The reviewer may correct the printed total / subtotal here.
 const hasBlock = computed(() => Boolean(invoice.value && hasTaxBlock(invoice.value)))
-const totalInput = ref('')
-const subtotalInput = ref('')
 const parseAmount = (v: string): number | undefined => {
   if (String(v).trim() === '') return undefined
   const x = Number(String(v).replace(',', '.'))

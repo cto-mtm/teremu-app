@@ -40,7 +40,7 @@ import {
 import { cassetteKeyForImages } from "../../src/llm";
 import { imageDataUrl } from "../../src/ocr";
 import type { InvoiceDoc } from "../../src/models";
-import { isFoodInvoice, reconcileDeliveryNotes, realtimeSpend } from "../../../../app/src/lib/domain";
+import { foodSpend, isFoodInvoice, reconcileDeliveryNotes, realtimeSpend } from "../../../../app/src/lib/domain";
 import {
   clearFirestore,
   clearStorage,
@@ -226,20 +226,29 @@ describe.skipIf(!present || covered.length === 0)("real corpus (one client month
     const approvedFood = invoices.filter((i) => i.status === "approved" && isFoodInvoice(i));
     const billed = +approvedFood.reduce((s, i) => s + (i.total ?? 0), 0).toFixed(2);
     const rt = realtimeSpend(invoices, new Map(ingredients.map((i) => [i.id, i])));
-    const realtime = +rt.seriesDocs.filter((i) => i.status === "approved" && isFoodInvoice(i)).reduce((s, i) => s + (i.total ?? 0), 0).toFixed(2);
+    // The charts sum NET food spend (foodSpend — docs/client-feedback-2026-11-plan.md
+    // #7: spend charts and food cost % use net), not the printed gross
+    // `total`: a covered factura's series remainder is net, so summing
+    // `total` there mixes gross and net. `billed` stays the printed books.
+    const net = (docs: any[]) => +docs.filter((i) => i.status === "approved" && isFoodInvoice(i)).reduce((s, i) => s + foodSpend(i), 0).toFixed(2);
+    const billedNet = net(approvedFood);
+    const realtime = net(rt.seriesDocs);
     // Delivery-dated spend = billed + received-but-unbilled; never double
     // counts. Each side is rounded on its own, so a cent may separate them.
-    expect(Math.abs(realtime - (billed + rt.pendingTotal))).toBeLessThanOrEqual(0.011);
-    expect(realtime).toBeGreaterThanOrEqual(billed);
+    expect(Math.abs(realtime - (billedNet + rt.pendingTotal))).toBeLessThanOrEqual(0.011);
+    expect(realtime).toBeGreaterThanOrEqual(billedNet);
 
     const recon = reconcileDeliveryNotes(invoices);
     const reconCounts = recon.reduce<Record<string, number>>((acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + 1 }), {});
-    const byTag = expenses.reduce<Record<string, number>>((acc, e) => ({ ...acc, [e.tag]: +((acc[e.tag] ?? 0) + e.amount).toFixed(2) }), {});
+    const byTagRaw = expenses.reduce<Record<string, number>>((acc, e) => ({ ...acc, [e.tag]: +((acc[e.tag] ?? 0) + e.amount).toFixed(2) }), {});
+    // Keys sorted: the list's order breaks same-day ties on random doc ids,
+    // so first-seen order is not stable across runs (the values are).
+    const byTag = Object.fromEntries(Object.entries(byTagRaw).sort(([a], [b]) => a.localeCompare(b)));
 
     snap("month.json", {
       approvals,
       ingredients: ingredients.length,
-      spend: { billed, realtime, pendingNotes: rt.pendingCount, pendingTotal: rt.pendingTotal, unvaluedLines: rt.unvaluedLines },
+      spend: { billed, billedNet, realtime, pendingNotes: rt.pendingCount, pendingTotal: rt.pendingTotal, unvaluedLines: rt.unvaluedLines },
       reconciliation: reconCounts,
       expensesByTag: byTag,
     });

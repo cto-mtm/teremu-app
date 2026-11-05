@@ -360,7 +360,7 @@ export interface RealtimeSpend<D extends ReconDoc = ReconDoc> {
    * by delivery date for pending ones. */
   breakdownDocs: D[]
   /** Value received but not yet billed — what the charts count that
-   * the books do not yet. */
+   * the books do not yet. NET (foodSpend), the unit the series sums. */
   pendingTotal: number
   pendingCount: number
   /** Delivery date of the oldest note still awaiting its factura. */
@@ -413,11 +413,19 @@ export function realtimeSpend<D extends ReconDoc>(
   const noteDocs: { doc: D; matchId: string | null }[] = []
   for (const { note, match } of rows) {
     const { lineItems, total, unvalued } = valueNote(note, ingredientsById)
-    noteDocs.push({ doc: { ...note, docType: 'invoice', lineItems, total } as D, matchId: match?.id ?? null })
+    const doc = { ...note, docType: 'invoice', lineItems, total } as D
+    noteDocs.push({ doc, matchId: match?.id ?? null })
+    // What the series will count for this note: its NET food spend (#7 —
+    // the note's own printed block brings gross-printed or discounted
+    // lines to net), the same unit as `billed` below. Using the raw line
+    // sum here left a gross-printed albarán's VAT out of the factura's
+    // remainder and in pendingTotal, so the series stopped adding up to
+    // billed + pending.
+    const spend = Math.abs(foodSpend(doc))
     if (match) {
-      covered.set(match.id, (covered.get(match.id) ?? 0) + total)
+      covered.set(match.id, (covered.get(match.id) ?? 0) + spend)
     } else {
-      pendingTotal += total
+      pendingTotal += spend
       pendingCount += 1
       unvaluedLines += unvalued
       if (note.invoiceDate && (!oldestPending || note.invoiceDate < oldestPending)) oldestPending = note.invoiceDate

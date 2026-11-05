@@ -308,6 +308,25 @@ describe('realtimeSpend', () => {
     const rt = realtimeSpend([bill, a], new Map())
     expect(rt.seriesDocs.filter(isFoodInvoice).map((d) => d.invoiceDate)).toEqual(['2026-10-02'])
   })
+
+  it('values gross-printed notes NET, so the series still adds up to billed + pending (#7)', () => {
+    // Ticket-style albaranes: lines printed with IVA, the block says net.
+    const covered = inv({
+      docType: 'delivery_note', vendorName: 'Cash Co', invoiceDate: '2026-10-02',
+      lineItems: [line('Leek', 110)], total: 110, subtotal: 100, linePricesIncludeTax: true,
+    } as Partial<Invoice>)
+    const bill = inv({ vendorName: 'Cash Co', invoiceDate: '2026-10-31', lineItems: [line('Leek', 100), line('Delivery', 20)], total: 145.2, subtotal: 120 } as Partial<Invoice>)
+    const pending = inv({
+      docType: 'delivery_note', vendorName: 'Late Biller', invoiceDate: '2026-10-20',
+      lineItems: [line('Onion', 55)], total: 55, subtotal: 50, linePricesIncludeTax: true,
+    } as Partial<Invoice>)
+    const rt = realtimeSpend([bill, covered, pending], new Map())
+    expect(rt.pendingTotal).toBe(50)
+    expect(food(rt.seriesDocs)).toBeCloseTo(food([bill]) + rt.pendingTotal, 2)
+    const byDate = Object.fromEntries(rt.seriesDocs.filter(isFoodInvoice).map((d) => [d.invoiceDate, foodSpend(d)]))
+    expect(byDate['2026-10-02']).toBeCloseTo(100, 2)
+    expect(byDate['2026-10-31']).toBeCloseTo(20, 2)
+  })
 })
 
 describe('priceChangePct / pantryValue', () => {

@@ -25,16 +25,16 @@ test.describe('Scan → triage → approve', () => {
     test.slow()
     const vendor = unique(testInfo, 'Distribuciones Aurora')
 
-    await scanReceipt(page, testInfo)
+    const id = await scanReceipt(page, testInfo)
 
     // The settled card shows the receipt's own first page, rendered
     // server-side beside OCR (#10), instead of the generic icon.
-    await waitForOcr(page)
-    await expect(pendingTriageCard(page).getByTestId('invoice-thumb')).toBeVisible()
+    await waitForOcr(page, id)
+    await expect(pendingTriageCard(page, id).getByTestId('invoice-thumb')).toBeVisible()
 
     // Triage polls while OCR runs; the card is not even clickable until
     // the pipeline has written a result back (approveInvoice waits on it).
-    const ingredient = await approveInvoice(page, { vendor })
+    const ingredient = await approveInvoice(page, id, { vendor })
 
     // Out of the inbox, into the approved list.
     await page.goto('/triage')

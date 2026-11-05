@@ -87,7 +87,7 @@ test.describe('Dish margins', () => {
     await fillRecipe(page, [{ ingredient: flour, qty: 500, unit: 'g' }])
 
     // Tap the line's name: the picker opens in change mode; one tap swaps it.
-    await page.getByRole('group', { name: flour, exact: true }).getByRole('button', { name: flour }).click()
+    await page.getByRole('group', { name: flour, exact: true }).getByRole('button', { name: flour, exact: true }).click()
     const picker = page.getByRole('dialog', { name: 'Cambiar ingrediente' })
     await expect(picker).toBeVisible()
     await picker.getByPlaceholder('Buscar ingrediente o preparación…').fill(milk)
@@ -97,7 +97,7 @@ test.describe('Dish margins', () => {
     // Same line, now milk, its unit back to the stock unit (L, not g).
     await expect(page.getByRole('group', { name: flour, exact: true })).toHaveCount(0)
     const row = page.getByRole('group', { name: milk, exact: true })
-    await expect(row.getByRole('button', { name: milk })).toBeFocused()
+    await expect(row.getByRole('button', { name: milk, exact: true })).toBeFocused()
     await expect(row.getByLabel('Unidad', { exact: true })).toHaveValue('L')
     await row.getByPlaceholder('cant.').fill('0.5')
 

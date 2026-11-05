@@ -22,7 +22,7 @@ export const OCR_TIMEOUT = 60_000
  * already holds (409 duplicate_image), and both projects share one
  * restaurant — so each gets its own file (see SAMPLE_RECEIPT).
  */
-export async function scanReceipt(page: Page, testInfo: TestInfo): Promise<void> {
+export async function scanReceipt(page: Page, testInfo: TestInfo): Promise<string> {
   const sample = SAMPLE_RECEIPT[testInfo.project.name]
   expect(sample, `a sample receipt is mapped for project "${testInfo.project.name}"`).toBeTruthy()
 
@@ -35,29 +35,36 @@ export async function scanReceipt(page: Page, testInfo: TestInfo): Promise<void>
   // later as "the invoice never appeared in Triage".
   const upload = page.waitForResponse((r) => /\/api\/invoices$/.test(r.url()) && r.request().method() === 'POST')
   await page.locator('input[type="file"][accept="image/*"]').setInputFiles(sample)
-  expect((await upload).status(), 'POST /invoices accepted the upload').toBe(201)
+  const res = await upload
+  expect(res.status(), 'POST /invoices accepted the upload').toBe(201)
+  const { id } = (await res.json()) as { id: string }
+  expect(id, 'the upload returned an invoice id').toBeTruthy()
 
   // .last(): the last-capture thumbnail carries the same accessible name
   // as the review pill.
   await page.getByRole('button', { name: /^Revisar \(/ }).last().click()
   await expect(page).toHaveURL(/\/triage/)
+  return id
 }
 
 /**
- * The triage card of a scan that is ready to review.
+ * The triage card of THIS scan once it is ready to review.
  *
  * InvoiceCard is a plain <div> while OCR runs and only becomes a link once
  * the pipeline lands — but the approved invoices further down the page are
  * links too, so the "Revisar →" badge is what actually identifies a
- * needs_review card. Waiting for it IS waiting for the pipeline.
+ * needs_review card. Waiting for it IS waiting for the pipeline. Addressed
+ * by id, never "the first reviewable card": other specs leave scans in
+ * review on purpose (image-zoom only views its scan), and while this one
+ * is still in OCR the first reviewable card is someone else's.
  */
-export function pendingTriageCard(page: Page): Locator {
-  return page.locator('a[href^="/triage/"]').filter({ hasText: 'Revisar' }).first()
+export function pendingTriageCard(page: Page, id: string): Locator {
+  return page.locator(`a[href="/triage/${id}"]`).filter({ hasText: 'Revisar' })
 }
 
-/** Wait for the newest scan to come back from OCR ready to review. */
-export async function waitForOcr(page: Page): Promise<void> {
-  const card = pendingTriageCard(page)
+/** Wait for this scan to come back from OCR ready to review. */
+export async function waitForOcr(page: Page, id: string): Promise<void> {
+  const card = pendingTriageCard(page, id)
   await expect(card, 'a scan finished OCR and is waiting for review').toBeVisible({
     timeout: OCR_TIMEOUT,
   })
@@ -67,7 +74,7 @@ export async function waitForOcr(page: Page): Promise<void> {
 }
 
 /**
- * Open the newest reviewable scan, overwrite the vendor and date with
+ * Open this reviewable scan, overwrite the vendor and date with
  * known values, and approve it. Returns the first line item's name — the
  * ingredient approval will create or top up in the pantry.
  *
@@ -77,10 +84,11 @@ export async function waitForOcr(page: Page): Promise<void> {
  */
 export async function approveInvoice(
   page: Page,
+  id: string,
   opts: { vendor: string; date?: string },
 ): Promise<string> {
-  await waitForOcr(page)
-  await pendingTriageCard(page).click()
+  await waitForOcr(page, id)
+  await pendingTriageCard(page, id).click()
   await expect(page.getByRole('button', { name: /^Aprobar factura/ })).toBeVisible()
 
   const firstItem = await page.getByPlaceholder('Nombre del artículo').first().inputValue()
@@ -122,10 +130,9 @@ export async function clickApprove(page: Page, button: Locator, gone: Locator = 
 }
 
 // ── Per-scan helpers ────────────────────────────────────────────────
-// The helpers above act on "the first reviewable card", which is right for
-// the golden path but ambiguous once a spec holds several scans at once
-// (or another spec left one behind). These address ONE scan by the id the
-// upload returned.
+// Upload from /scan without the review-pill hand-off, and approve with the
+// header helpers. Like the golden-path helpers above, these address ONE
+// scan by the id the upload returned.
 
 /**
  * Upload a photo from /scan and return the new invoice's id. `file` must
