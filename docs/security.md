@@ -59,6 +59,13 @@ Both layers send headers an external scan checks first;
   - `connect-src`: the API (`us-east1-teremu-app.cloudfunctions.net`) and
     the Firebase Auth endpoints. A new API host (`VITE_API_URL`) or a new
     third-party SDK needs its host here, or the browser blocks it.
+  - `img-src`: `'self'`, `data:`, `blob:` (invoice images fetched through
+    the API) and `https://*.googleusercontent.com` — the Google Places
+    `photoUri` and review-author avatars on the listing card and in
+    restaurant setup load straight from Google (no proxy, see
+    `docs/restaurant-listing.md`). Any other remote image host needs adding
+    here, or it renders as an empty slot in production only (Vite sends no
+    CSP).
   - `frame-src`: the Firebase auth domain only; `frame-ancestors 'none'`,
     `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`.
   - The native shells load the bundle locally; Hosting headers don't

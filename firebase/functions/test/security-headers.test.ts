@@ -66,6 +66,12 @@ describe("Hosting security headers (firebase.json)", () => {
     expect(inline).toBeNull();
   });
 
+  it("lets Google Places photos and review avatars load, and nothing else remote", () => {
+    // photoUri and authorAttributions.photoUri are served from *.googleusercontent.com
+    // (docs/restaurant-listing.md: no proxy, the browser loads them directly).
+    expect(csp.get("img-src")).toEqual(["'self'", "data:", "blob:", "https://*.googleusercontent.com"]);
+  });
+
   it("lets the app reach its production API", () => {
     const api = read("../../../app/src/lib/api.ts").match(/'(https:\/\/[^'/]+)\/api'/)?.[1];
     expect(api).toBeTruthy();
