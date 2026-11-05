@@ -1,8 +1,8 @@
-# Bank transaction feeds (Tink + Plaid)
+# Bank transaction feeds (Plaid first, Tink second)
 
-Status: **design record — not yet implemented.** Markets: **Spain and the US** (both targets, 2026-10-24). First provider: **Tink** (Spain, PSD2); **Plaid** is the US adapter and ships second — a second adapter, not an alternative architecture. Sequenced **after email ingestion ships (~Oct 2026)** — see Phased delivery.
+Status: **design record — not yet implemented. Phase 0 pending (Luis) — no code yet.** Markets: **Spain and the US** (both targets, 2026-10-24). First provider: **Plaid**, for both markets (decision 2026-11-05); **Tink** is the second adapter behind the same interface if Plaid's Spanish coverage falls short — a second adapter, not an alternative architecture. Email ingestion shipped Oct 31, so the sequencing gate is cleared — see Phased delivery.
 
-> **Decision 2026-11-05 (Luis): Plaid ships first, for both markets.** The order below is reversed; the interface and phases stand. Phase 0 adds a per-institution check of Plaid's Spanish coverage for the pilot restaurants' banks; Tink remains the second adapter if that check fails. See `docs/client-feedback-2026-11-plan.md` item 17. The body of this doc has not been rewritten yet.
+> **Decision 2026-11-05 (Luis): Plaid ships first, for both markets.** The interface is unchanged. Phase 0 adds a per-institution check of Plaid's Spanish coverage for the pilot restaurants' banks; Tink remains the second adapter if that check fails. Phase 1 becomes `plaid.ts` + the mock adapter, and the invoice ↔ transaction ledger ("receipt-but-not-paid", which the client asked for) moves from Later into Phase 3. See `docs/client-feedback-2026-11-plan.md` item 17.
 
 Purpose (founder framing): **bookkeeping consolidation**. Money leaves the restaurant's bank account; Teremu knows whether a registered invoice or expense explains it. Whatever is unexplained gets flagged — *"gasto sin registrar"* — and the owner resolves it in seconds. This is the inverse of scanning: scanning captures what the vendor handed you; the bank feed catches what nobody handed you (the SaaS charge, the direct-debited utility, the supplier you paid but whose factura never got photographed).
 
@@ -19,7 +19,7 @@ Read this before touching any bank/aggregator code. Companion docs: `pos.md` (th
 
 ## Provider abstraction
 
-`firebase/functions/src/bank/` — `types.ts` (interface + normalized types), `tink.ts`, `plaid.ts`, `mock.ts`, `sync.ts` (engine), `matching.ts` (pure), `webhook.ts`.
+`firebase/functions/src/bank/` — `types.ts` (interface + normalized types), `plaid.ts` (first), `mock.ts`, `tink.ts` (second, only if needed), `sync.ts` (engine), `matching.ts` (pure), `webhook.ts`.
 
 ```ts
 interface BankProvider {
@@ -44,7 +44,7 @@ Normalized types (money in signed minor units):
 
 Vocabulary (in `shared/src/vocab.ts`, per the schemas rule): `bankProviderSchema = z.enum(["tink", "plaid"])`; `bankTxResolutionSchema = z.enum(["unmatched", "matched", "flagged", "dismissed", "auto_rule"])`. Permission-wise this reuses the **`integrations` perm area planned in `pos.md`** (`none | read | edit`) — one area for all external connections, not one per kind; finance `read` is additionally required to *see* bank amounts (a scan-only runner must not see the bank account through the flag queue).
 
-### Tink vs Plaid for Spain — and which ships first
+### Plaid vs Tink for Spain — and which ships first
 
 | | **Tink** | **Plaid** |
 |---|---|---|
@@ -57,7 +57,7 @@ Vocabulary (in `shared/src/vocab.ts`, per the schemas rule): `bankProviderSchema
 | Pricing | Standard tier reported at **~€0.50/connected user/month** for transactions; enterprise = custom ([merchantmachine.co.uk](https://merchantmachine.co.uk/open-banking-payments/tink/), [blog.finexer.com/tink-pricing](https://blog.finexer.com/tink-pricing/)) | Unpublished; per-Item monthly subscription for Transactions, reported **~$0.30–0.60/Item/month** range, pay-as-you-go has no minimum ([plaid.com/docs/account/billing](https://plaid.com/docs/account/billing/), [vendr.com/marketplace/plaid](https://www.vendr.com/marketplace/plaid), [blog.finexer.com/plaid-pricing](https://blog.finexer.com/plaid-pricing/)) |
 | License | Tink AB, licensed AISP (Swedish Finansinspektionen), passported EU-wide — verify ES passport in checklist | Registered AISP (FCA ref 804718; EU via Plaid B.V., Netherlands) — verify ES passport in checklist ([plaid.com/blog/aisp](https://plaid.com/blog/aisp/)) |
 
-**Recommendation: Tink ships first.** The honest version: Plaid has the better developer experience and the better sandbox, and if Teremu's first market were the US it would win outright. But the product is Spain-first, and the thing that kills bank-feed features is coverage gaps at exactly the banks your users hold — Tink's Eurobits lineage makes it the incumbent aggregator *inside* Spanish banking, its Spain coverage is a first-class product with its own status page, and its EUR per-user pricing is legible for our unit economics today. Plaid is the second adapter and earns its keep the day Teremu sells outside Iberia (or if Tink's enterprise contract terms turn hostile — a two-adapter interface is also negotiating leverage). Building the interface against two known providers from day one (even though only `tink.ts` ships in Phase 1) is what keeps Tink-isms out of the core, exactly as `pos.md` keeps Square-isms out.
+**Decision (Luis, 2026-11-05): Plaid ships first, for both Spain and the US.** One adapter covers both target markets, Plaid has the better developer experience and sandbox, and its `/transactions/sync` cursor model is the cleanest fit for the sync engine. The earlier version of this doc recommended Tink first for Spain on coverage grounds (Eurobits lineage, public ES status page, legible EUR pricing); that concern is not dismissed, it is moved into Phase 0 as a gate: Plaid's Spanish coverage must be verified per institution (CaixaBank, Santander, BBVA, Sabadell, the regional cajas, and business accounts) before Phase 1 commits. If coverage falls short, `tink.ts` becomes the second adapter behind the same unchanged `BankProvider` interface. The interface is still built against both known providers from day one so no Plaid-isms leak into the core — exactly as `pos.md` keeps Square-isms out — and a two-adapter interface is also negotiating leverage.
 
 ## Identity & connections (bank account ≠ restaurant, again)
 
@@ -78,7 +78,7 @@ Same tenancy shape as `posConnections`: the aggregator connection is per **bank 
 - **Storage**: `restaurants/{rid}/bankTransactions/{provider}_{externalId}` — the provider tx id in the doc id **is** the dedup mechanism (idempotent upsert, same as `posOrders`). Doc: normalized `BankTx` fields + `resolution: { status, matchedTo?: { kind: 'invoice' | 'expense', id }, matchedBy?: 'exact' | 'combo' | 'counterparty' | 'llm_confirmed' | 'manual', confidence?, resolvedAt?, resolvedBy? }`.
 - **Pending → posted**: a posted tx carrying `pendingReplacesExternalId` upserts the posted doc and tombstones the pending one, carrying any resolution forward when amounts agree (else back to `unmatched`). The matcher only ever *auto*-matches `booked` transactions; pending ones are visible but grey.
 - **Backfill on first connect**: request the maximum the bank grants during the initial SCA session (this is the one moment deep history is cheaply available — see the coverage table), **process the most recent 90 days** through matching by default (setting-controlled, mirroring the POS 90-day backfill), store the rest untouched. Chunked and checkpoint-resumed like the POS backfill; no single invocation swallows two years of statements.
-- Growth bound: ~200–400 docs/restaurant/month is modest, but apply the repo's standing stance — time-windowed reads everywhere, and a Firestore TTL (~24 months) on `bankTransactions` once the later invoice-reconciliation phase settles what history it needs.
+- Growth bound: ~200–400 docs/restaurant/month is modest, but apply the repo's standing stance — time-windowed reads everywhere, and a Firestore TTL (~24 months) on `bankTransactions` once the Phase 3 invoice-reconciliation ledger settles what history it needs.
 
 ## The matching engine ("the flag")
 
@@ -161,18 +161,18 @@ Both are directional — neither publishes EU list prices, and enterprise contra
 
 Sequenced **after email ingestion ships (~Oct 2026)** — same team, and email ingestion's learnings (sender→vendor mapping is a cousin of counterparty→vendor) feed this design. Target Phase 1 start ~Nov 2026.
 
-0. **Phase 0 (can run during email-ingestion work)**: commercial + compliance groundwork — pricing quotes from Tink (and Plaid for comparison), minimum-commit terms, ES agent-registration question in writing, DPIA draft. No code.
-1. **Foundation** — vocab (`bankProviderSchema`, resolution enum), `bank/` skeleton (types + mock + Tink Link flow, link-state docs, token encryption, connections model, account→rid assignment), Settings connect/disconnect UI, consent-expiry banner plumbing.
+0. **Phase 0 (can run during email-ingestion work)**: commercial + compliance groundwork — **owner: Luis.** Plaid quote and sandbox access, minimum-commit terms, a per-institution check of Plaid's Spanish coverage for CaixaBank, Santander, BBVA, Sabadell and the regional cajas (business accounts included), the ES agent-registration question in writing, DPIA draft. A Tink quote is only needed if that coverage check fails. No code.
+1. **Foundation** — vocab (`bankProviderSchema`, resolution enum), `bank/` skeleton (types + `plaid.ts` + the mock adapter + Plaid Link flow, link-state docs, token encryption, connections model, account→rid assignment), Settings connect/disconnect UI, consent-expiry banner plumbing.
 2. **Ingestion** — daily `onSchedule` sync with cursors, webhook endpoint + emulator injection, pending→posted handling, chunked backfill, `bankTransactions` store.
-3. **Matching + the flag** — `matching.ts` tiers 1–3, counterparty rule table + teaching flow, flag queue UI (link / quick-expense / dismiss / rule), Pulse card, seed descriptor rules for universal Spanish bank noise.
+3. **Matching + the flag** — `matching.ts` tiers 1–3, counterparty rule table + teaching flow, flag queue UI (link / quick-expense / dismiss / rule), Pulse card, seed descriptor rules for universal Spanish bank noise; plus the **invoice ↔ transaction reconciliation ledger** (the "receipt-but-not-paid" direction the client asked for: which approved invoices have no payment yet, and which payments explain which invoices — partial payments, one-invoice-many-payments).
 4. **LLM assist + hardening** — tier 4 batched suggestions via `llm.ts` (with `llm_usage` labels for cost telemetry from day one), consent-renewal emails, plan gating (Max), revocation flows, TTL policy.
-5. **Later** — Plaid adapter (second market or negotiating leverage); **invoice ↔ transaction reconciliation** as a first-class ledger view (partial payments, one-invoice-many-payments, remesa batches beyond 4 legs); inflow/settlement reconciliation joint with the POS integration; split rules for shared accounts across locations; bank data in the assistant snapshot (permission-gated).
+5. **Later** — Tink adapter (second adapter if Plaid's Spanish coverage falls short, or negotiating leverage); remesa batches beyond 4 legs; inflow/settlement reconciliation joint with the POS integration; split rules for shared accounts across locations; bank data in the assistant snapshot (permission-gated).
 
 ## Gap → resolution map
 
 | Gap (from design review) | Resolution |
 |---|---|
-| Which provider first | Tink (Eurobits-rooted ES coverage, EUR pricing); Plaid as second adapter — interface built for two from day one |
+| Which provider first | Plaid for both ES and US (decision 2026-11-05); Tink is the second adapter if Phase 0's per-institution ES coverage check fails — interface built for two from day one |
 | Teremu not an AISP | Providers hold the license; read-only AIS only; no PIS ever; ES agent-registration question is a Phase-0 written-answer item |
 | 180-day consent death | Regulation, not error: `consentExpiresAt`, T−14/T−3 banner+email, one-tap re-link preserving connection doc; treat 180 as config (PSD3/FIDA may move it) |
 | Connection ≠ restaurant | Top-level `bankConnections` + per-rid integration doc; each account assigned to exactly one rid |
@@ -184,7 +184,7 @@ Sequenced **after email ingestion ships (~Oct 2026)** — same team, and email i
 | False-positive matches | Ambiguity never auto-matches; ±1 cent + date window + name agreement; combos require unique solution; LLM is suggestion-only |
 | Queue fatigue | Threshold (€20) + settle delay (5 days) + learned auto-rules + seeded rules for universal bank noise; sub-threshold visible but silent |
 | Recurring rent/payroll | Tier-2 counterparty rules (`auto_expense` / `dismiss`), taught by resolutions |
-| Batched vendor payments | Bounded subset-sum (≤4 legs, ≤12 candidates) in v1; remesas beyond that are the Later reconciliation phase |
+| Batched vendor payments | Bounded subset-sum (≤4 legs, ≤12 candidates) in v1; remesas beyond that stay in Later; the invoice ↔ transaction ledger itself is Phase 3 |
 | IVA mismatch fears | None for matching: bank amount and printed invoice total are both IVA-inclusive |
 | Card settlements / inflows | Stored, not processed; belongs to POS-side revenue reconciliation later |
 | AI cost blowup | Structural non-issue: ≤$0.03/restaurant/month pathological; real COGS is the aggregator fee (~€0.50–1.50) — modeled in §AI cost |
@@ -193,13 +193,13 @@ Sequenced **after email ingestion ships (~Oct 2026)** — same team, and email i
 | Offline dev | Mock provider + emulator webhook injection; no keys needed |
 | Matcher correctness | Pure function, hermetic tests incl. never-touch-manual invariant |
 
-## Verify against live Tink/Plaid docs before Phase 1
+## Verify against live Plaid/Tink docs before Phase 1
 
 (Blocked in the design session — pricing and ES specifics below are from secondary sources and must be confirmed primary.)
 
-1. **Tink commercial**: actual EUR price per connected user/month at our volumes, minimum monthly commitment, contract term; whether "user" = connection or = end-user across connections.
-2. **Plaid commercial** (for comparison/leverage): EU per-Item Transactions subscription price, pay-as-you-go availability in EU, minimums.
-3. **Tink ES coverage list** against a real target-customer bank sample (CaixaBank, Santander, BBVA, Sabadell, Bankinter, Unicaja, Abanca, Cajamar, ING ES, plus rural cajas) — and whether **business accounts** (not just consumer) are supported per bank, since restaurants bank on business accounts; same check for Plaid ES.
+1. **Plaid commercial** (first provider): EU and US per-Item Transactions subscription price, pay-as-you-go availability, minimums, sandbox access.
+2. **Tink commercial** (only if the Plaid ES check fails, or for leverage): actual EUR price per connected user/month, minimum monthly commitment, contract term; whether "user" = connection or = end-user across connections.
+3. **Plaid ES coverage list** against the pilot restaurants' banks (CaixaBank, Santander, BBVA, Sabadell, the regional cajas; also Bankinter, Unicaja, Abanca, Cajamar, ING ES) — and whether **business accounts** (not just consumer) are supported per bank, since restaurants bank on business accounts; same check for Tink ES only if Plaid falls short.
 4. **Consent mechanics per provider**: exact consent lifetime surfaced via API, renewal flow (same connection id?), expiry webhooks; whether any major ES bank still deviates from the 180-day RTS.
 5. **Transaction field fidelity**: does each provider surface SEPA `creditorId` / remittance info / scheme for ES banks; pending→posted linkage id; history depth actually returned per major ES bank at first SCA.
 6. **Webhook**: event names, signature scheme, retry policy; sandbox webhook support (Plaid yes — confirm Tink).
