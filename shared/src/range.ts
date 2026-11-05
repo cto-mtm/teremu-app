@@ -102,6 +102,18 @@ export function rangeWindow(
   return { ...base, bucket: 'week', from, starts }
 }
 
+/**
+ * A window over any inclusive pair of restaurant days, one bucket per
+ * month — for questions the range tabs do not cover ("this month", "in
+ * October"; the assistant's getFoodBeverageCost). `range` is nominal
+ * ('year', the other monthly-bucket window); nothing buckets on it.
+ */
+export function datesWindow(from: string, to: string, timeZone: string | null = null, weekStartsOn: WeekStart = 1): RangeWindow {
+  const starts: string[] = []
+  for (let m = monthStartOf(from); m <= to; m = nextMonth(m)) starts.push(m)
+  return { range: 'year', bucket: 'month', from, to, starts, timeZone, weekStartsOn }
+}
+
 /** The first COUNTED day of bucket `i`: its start, or `from` for a first
  * bucket that opens before the window (a quarter starting mid-week). */
 export const bucketFirstDay = (win: RangeWindow, i: number): string =>

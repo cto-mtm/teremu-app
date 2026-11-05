@@ -219,3 +219,26 @@ data — the restaurant can always read and export its own information.
 - Email we rejected beyond its dedup record, or any mail outside the
   31-day window and the new mail since
 - Customer PII beyond what the restaurant already has in its own invoices
+- Per-employee payroll data. A payslip or payroll summary
+  (docs/client-feedback-2026-11-plan.md #16) keeps its FIGURES only —
+  period, employee count, gross, net paid, employer cost. The extraction
+  prompt forbids copying names, ids, NIF / NIE / SSN, social-security
+  numbers or bank accounts, and `ocr.ts payslipResult` drops every field
+  that could carry them whatever the model replied (vendor, buyer, tax
+  ids, lines, title). The approve body is `.strict()`
+  (`payslipFiguresSchema`), so a client cannot add any. Whenever a
+  document becomes a payslip — read as one, or re-typed by the reviewer
+  at approval — `forgetPayslipText` (pipeline.ts) deletes the stored text
+  it was read from (`text.txt` of an emailed text-layer PDF or body; the
+  doc keeps `email.textPath` only if that delete failed, so it can be
+  retried), blanks the email's subject, drops a batch file's name, and
+  scrubs the message's `emailIngests` record (subject, preview, the
+  classifier's vendor / amount hints, attachment file names). A batch
+  import's `duplicateFiles` keeps no name for a repeat of a payslip.
+  Not linked to any document, a batch's `failedFiles` (files the client
+  could not send, so never read) keep the names the client reported.
+  Document replies (labels `ocr` / `ocr-text`) are never logged verbatim
+  on a parse failure (`parseModelJson` logs length + hash). The email
+  classifier does not import payroll mail at all. The page image stays,
+  under the same per-restaurant Storage rules as every document
+  (deny-all to clients; served only through the API to `triage` members).

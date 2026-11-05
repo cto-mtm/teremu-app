@@ -80,6 +80,15 @@ export const fxDecisionSchema = z.object({
   pickedBy: z.string().optional(),
 })
 
+/** A payslip's figures (#16) — lenient, like every response schema. */
+export const payslipFiguresSchema = z.object({
+  period: z.string().nullable().catch(null),
+  employeeCount: z.number().nullable().catch(null),
+  gross: z.number().nullable().catch(null),
+  netPaid: z.number().nullable().catch(null),
+  employerCost: z.number().nullable().catch(null),
+})
+
 export const invoiceSchema = z.object({
   id: z.string(),
   status: invoiceStatusSchema,
@@ -147,6 +156,8 @@ export const invoiceSchema = z.object({
   // Set when the bill was approved as a non-food expense — the invoice
   // stays for the record but is excluded from all food math.
   expenseTag: z.string().nullable().optional(),
+  // docType "payslip" (#16): the figures — and nothing else; no lines.
+  payslip: payslipFiguresSchema.optional().catch(undefined),
   // Reconciliation resolution (delivery notes): manual link + handled.
   reconInvoiceId: z.string().nullable().optional(),
   reconHandled: z.boolean().optional(),
@@ -243,6 +254,8 @@ export const expenseSchema = z.object({
   vendorName: z.string().nullable().optional(),
   note: z.string().nullable().optional(),
   createdAt: z.number(),
+  // A payslip's expense (#16): the month it covers — Labour % spreads it.
+  period: z.string().optional().catch(undefined),
 })
 
 export const vendorContactSchema = z.object({

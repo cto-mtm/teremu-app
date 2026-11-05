@@ -18,6 +18,8 @@ import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
 import ImageLightbox from '../components/ImageLightbox.vue'
 import { useZoomPan } from '../composables/useZoomPan'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
+import { isPayslipPeriod, payslipAmount, STAFF_TAG, type Locale, type PayslipFigures } from '@teremu/shared'
+import { payrollTitle } from '../lib/payroll'
 
 /**
  * Side-by-side review: the receipt image next to the AI transcription.
@@ -30,7 +32,7 @@ import { ingredientResolver, suggestIngredients } from '../lib/domain'
  * document, or manual); the server converts and freezes. Once approved,
  * the wire amounts are base and the printed figures sit under `printed`.
  */
-const { t, n, d } = useI18n()
+const { t, n, d, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const store = useInvoicesStore()
@@ -53,6 +55,9 @@ function unitOptions(line: LineItem): Unit[] {
 const vendorName = ref('')
 const invoiceDate = ref('')
 const docType = ref<DocType>('invoice')
+// A payslip / payroll summary (#16): figures instead of lines, approved as
+// ONE Staff expense for the employer cost. Nothing per-employee exists.
+const isPayslip = computed(() => docType.value === 'payslip')
 const lines = ref<LineItem[]>([])
 const busy = ref(false)
 const retrying = ref(false)
@@ -61,7 +66,9 @@ const retrying = ref(false)
 const base = computed<Currency>(() => auth.profile?.currency ?? DEFAULT_CURRENCY)
 const docCurrency = ref<Currency>(DEFAULT_CURRENCY)
 const foreign = computed(() => docCurrency.value !== base.value)
-const priced = computed(() => lines.value.some((l) => l.unitPrice > 0 || l.total > 0))
+const priced = computed(() =>
+  isPayslip.value ? slipAmount.value > 0 : lines.value.some((l) => l.unitPrice > 0 || l.total > 0),
+)
 const needsRate = computed(() => foreign.value && priced.value)
 type RateSource = Extract<FxDecision['source'], 'printed' | 'manual'>
 const rateSource = ref<RateSource>('manual')
@@ -138,8 +145,9 @@ async function confirmAsExpense(): Promise<void> {
       currency: docCurrency.value,
       ...(foreign.value ? { fx: money.value.fx ?? { rate: rate.value, source: rateSource.value, asOf: invoiceDate.value || todayFor(auth.profile?.timezone) } } : {}),
     },
-    // The header edits count here too, same as a food approval.
-    { vendorName: vendorName.value.trim() || null, invoiceDate: invoiceDate.value || null },
+    // The header edits count here too, same as a food approval — and the
+    // type the reviewer set (a payslip re-typed as a bill drops its figures).
+    { vendorName: vendorName.value.trim() || null, invoiceDate: invoiceDate.value || null, docType: docType.value },
   )
   expenseBusy.value = false
   if (ok) {
@@ -149,6 +157,63 @@ async function confirmAsExpense(): Promise<void> {
   } else {
     alert(t('triage.detail.asExpenseFailed'))
   }
+}
+
+// ── Payslip review (#16): the figures, editable; no line table ──
+// Inputs hold what the person typed (number inputs hand back a number or
+// ''), parsed into the figures the API stores.
+type SlipField = 'employeeCount' | 'gross' | 'netPaid' | 'employerCost'
+const slip = ref<{ period: string } & Record<SlipField, string | number>>({
+  period: '',
+  employeeCount: '',
+  gross: '',
+  netPaid: '',
+  employerCost: '',
+})
+const slipNumber = (v: string | number): number | null => {
+  if (v === '' || v == null) return null
+  const x = typeof v === 'number' ? v : Number(String(v).replace(',', '.'))
+  return Number.isFinite(x) && x >= 0 ? x : null
+}
+const slipFigures = computed<PayslipFigures>(() => {
+  const count = slipNumber(slip.value.employeeCount)
+  return {
+    period: isPayslipPeriod(slip.value.period) ? slip.value.period : null,
+    employeeCount: count == null ? null : Math.round(count),
+    gross: slipNumber(slip.value.gross),
+    netPaid: slipNumber(slip.value.netPaid),
+    employerCost: slipNumber(slip.value.employerCost),
+  }
+})
+const slipAmount = computed(() => payslipAmount(slipFigures.value))
+const slipHasCost = computed(() => (slipFigures.value.employerCost ?? 0) > 0)
+/** "Nóminas · octubre de 2026" — the card and the header (paired hero). */
+const slipTitle = (period: string | null | undefined): string => payrollTitle(t, d, period)
+/** The tag a payslip files under, in the reviewer's language. */
+const staffTag = computed(() => STAFF_TAG[locale.value as Locale] ?? STAFF_TAG.es)
+const slipView = computed(() => invoice.value?.payslip ?? null)
+
+async function approvePayslip(): Promise<void> {
+  if (confirmCurrencyFirst(approvePayslip)) return
+  if (needsRate.value && rate.value <= 0) {
+    alert(t('triage.detail.fx.required'))
+    return
+  }
+  busy.value = true
+  const ok = await store.approveAsExpense(
+    invoiceId.value,
+    staffTag.value,
+    { currency: docCurrency.value, ...(money.value.fx ? { fx: money.value.fx } : {}) },
+    // No date: the server dates a payslip on its period's last day.
+    { docType: 'payslip' },
+    slipFigures.value,
+  )
+  busy.value = false
+  if (ok) {
+    afterFirstApproval()
+    void kitchen.refresh() // the new Staff expense (Labour % on Pulse)
+    void router.push('/triage')
+  } else alert(t('triage.detail.payslip.approveFailed'))
 }
 
 // ── Ingredient identity: lines that would become a NEW ingredient ──
@@ -275,6 +340,14 @@ function populate(): void {
   invoiceDate.value = inv.invoiceDate ?? ''
   docType.value = inv.docType ?? 'invoice'
   lines.value = inv.lineItems.map((l) => ({ ...l }))
+  const p = inv.payslip
+  slip.value = {
+    period: p?.period ?? '',
+    employeeCount: p?.employeeCount ?? '',
+    gross: p?.gross ?? '',
+    netPaid: p?.netPaid ?? '',
+    employerCost: p?.employerCost ?? '',
+  }
   totalInput.value = ''
   subtotalInput.value = ''
   docCurrency.value = inv.currency ?? base.value
@@ -286,10 +359,17 @@ function populate(): void {
   }
 }
 
+// A payslip has no lines, so "not populated yet" is tracked per document.
+let populatedFor: string | null = null
 watch(
   invoice,
   (inv) => {
-    if (inv && lines.value.length === 0) populate()
+    if (!inv) return
+    const fresh = populatedFor !== `${inv.id}:${inv.status}`
+    if (lines.value.length === 0 && (fresh || inv.docType !== 'payslip')) {
+      populatedFor = `${inv.id}:${inv.status}`
+      populate()
+    }
   },
   { immediate: true },
 )
@@ -328,7 +408,9 @@ const approvalTotal = computed(() => (kept.value?.keep ? kept.value.total : tota
 /** The header: the printed total for a document with a block, else what approval stores. */
 const headerTotal = computed(() => (hasBlock.value ? printedTotal.value : approvalTotal.value))
 // Preview only — the server recomputes every base figure from the rate.
-const baseTotalPreview = computed(() => (needsRate.value ? previewBase(approvalTotal.value, rate.value) : null))
+const baseTotalPreview = computed(() =>
+  needsRate.value ? previewBase(isPayslip.value ? slipAmount.value : approvalTotal.value, rate.value) : null,
+)
 /** The block as shown: canonical, or the printed figures behind the toggle. */
 const block = computed(() => {
   const inv = invoice.value
@@ -481,8 +563,10 @@ async function approve(): Promise<void> {
           :style="{ viewTransitionName: 'invoice-title-' + invoice.id }"
         >
           {{
-            vendorName ||
-            (invoice.status === 'failed' ? t('triage.detail.scanFallback') : t('triage.detail.invoiceFallback'))
+            invoice.docType === 'payslip'
+              ? slipTitle(invoice.payslip?.period)
+              : vendorName ||
+                (invoice.status === 'failed' ? t('triage.detail.scanFallback') : t('triage.detail.invoiceFallback'))
           }}
         </h1>
         <div v-if="readonly" class="mt-1 flex flex-wrap items-center gap-2 text-xs text-smoke">
@@ -498,7 +582,11 @@ async function approve(): Promise<void> {
       <div class="text-right">
         <div class="text-xs text-smoke">{{ t('triage.detail.total') }}</div>
         <div class="font-bold" data-testid="triage-total">
-          {{ readonly ? fmt(invoice.total ?? 0, canonicalCurrency) : fmt(headerTotal, docCurrency) }}
+          {{
+            readonly
+              ? fmt(invoice.total ?? 0, canonicalCurrency)
+              : fmt(isPayslip ? slipAmount : headerTotal, docCurrency)
+          }}
         </div>
         <div v-if="!readonly && baseTotalPreview != null" class="text-xs text-smoke">
           {{ t('triage.detail.fx.baseTotal', { total: fmt(baseTotalPreview ?? 0, base), base }) }}
@@ -691,7 +779,9 @@ async function approve(): Promise<void> {
         <div v-if="isBody" class="space-y-2 p-2">
           <div class="text-xs font-semibold text-smoke">{{ t('triage.detail.bodyTitle') }}</div>
           <pre v-if="bodyText !== null" class="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{{ bodyText }}</pre>
-          <div v-else class="text-xs text-smoke" role="status">{{ t('triage.detail.bodyLoading') }}</div>
+          <div v-else-if="invoice.email?.textPath" class="text-xs text-smoke" role="status">{{ t('triage.detail.bodyLoading') }}</div>
+          <!-- A payslip's text is not kept (#16 — figures only) -->
+          <div v-else class="text-xs text-smoke">{{ t('triage.detail.noImage') }}</div>
         </div>
         <!-- Tap opens the lightbox; on touch, two fingers also pinch right here.
              The frame and its enlarge button stay mounted while a page loads,
@@ -764,8 +854,29 @@ async function approve(): Promise<void> {
         </div>
       </div>
 
+      <!-- Read-only payslip (#16): its figures, never a line table -->
+      <div v-if="readonly && invoice.docType === 'payslip'" class="card space-y-2 self-start p-4 text-sm" data-testid="payslip-view">
+        <div class="flex justify-between gap-3">
+          <span class="text-smoke">{{ t('triage.detail.payslip.employees') }}</span>
+          <span class="font-semibold">{{ slipView?.employeeCount ?? '—' }}</span>
+        </div>
+        <div class="flex justify-between gap-3">
+          <span class="text-smoke">{{ t('triage.detail.payslip.gross', { symbol: canonicalCurrency }) }}</span>
+          <span class="font-semibold">{{ slipView?.gross != null ? fmt(slipView.gross, invoice.currency ?? canonicalCurrency) : '—' }}</span>
+        </div>
+        <div class="flex justify-between gap-3">
+          <span class="text-smoke">{{ t('triage.detail.payslip.netPaid', { symbol: canonicalCurrency }) }}</span>
+          <span class="font-semibold">{{ slipView?.netPaid != null ? fmt(slipView.netPaid, invoice.currency ?? canonicalCurrency) : '—' }}</span>
+        </div>
+        <div class="flex justify-between gap-3">
+          <span class="text-smoke">{{ t('triage.detail.payslip.employerCost', { symbol: canonicalCurrency }) }}</span>
+          <span class="font-semibold">{{ slipView?.employerCost != null ? fmt(slipView.employerCost, invoice.currency ?? canonicalCurrency) : '—' }}</span>
+        </div>
+        <p v-if="invoice.expenseTag" class="text-xs text-smoke">{{ t('triage.detail.payslip.filedAs', { tag: invoice.expenseTag }) }}</p>
+      </div>
+
       <!-- Read-only receipt view for approved documents -->
-      <div v-if="readonly" class="card divide-y divide-gray-100 self-start p-0">
+      <div v-else-if="readonly" class="card divide-y divide-gray-100 self-start p-0">
         <div
           v-for="(line, i) in invoice.lineItems"
           :key="i"
@@ -791,11 +902,12 @@ async function approve(): Promise<void> {
       <div v-else class="space-y-2">
         <div class="card space-y-2 p-3">
           <div class="grid grid-cols-2 gap-2">
-            <label class="space-y-1 text-sm">
+            <label v-if="!isPayslip" class="space-y-1 text-sm">
               <span class="text-xs text-smoke">{{ t('triage.detail.vendor') }}</span>
               <input v-model="vendorName" class="input" />
             </label>
-            <label class="space-y-1 text-sm">
+            <!-- A payslip is dated by its period (the month's last day) -->
+            <label v-if="!isPayslip" class="space-y-1 text-sm">
               <span class="text-xs text-smoke">{{ t('triage.detail.date') }}</span>
               <input v-model="invoiceDate" type="date" class="input" />
             </label>
@@ -804,7 +916,7 @@ async function approve(): Promise<void> {
           <div v-if="canEdit" class="space-y-1">
             <div class="inline-flex overflow-hidden rounded-lg border border-gray-200 text-xs font-semibold">
               <button
-                v-for="dt in ['invoice', 'delivery_note', 'credit_memo'] as const"
+                v-for="dt in ['invoice', 'delivery_note', 'credit_memo', 'payslip'] as const"
                 :key="dt"
                 class="px-3 py-1.5"
                 :class="docType === dt ? 'bg-ink text-white' : 'bg-white text-smoke hover:bg-gray-50'"
@@ -818,6 +930,9 @@ async function approve(): Promise<void> {
             </p>
             <p v-else-if="docType === 'credit_memo'" class="text-[11px] text-smoke">
               {{ t('triage.detail.creditMemoHint') }}
+            </p>
+            <p v-else-if="isPayslip" class="text-[11px] text-smoke">
+              {{ t('triage.detail.payslip.hint') }}
             </p>
           </div>
           <!-- Document currency — OCR's read, confirmable here. Base is the
@@ -870,6 +985,37 @@ async function approve(): Promise<void> {
           </div>
         </div>
 
+        <!-- Payslip figures (#16): what is filed, editable — no line table -->
+        <div v-if="isPayslip" class="card space-y-2 p-3" data-testid="payslip-card">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="space-y-1 text-sm">
+              <span class="text-xs text-smoke">{{ t('triage.detail.payslip.period') }}</span>
+              <input v-model="slip.period" type="month" class="input" data-testid="payslip-period" />
+            </label>
+            <label class="space-y-1 text-sm">
+              <span class="text-xs text-smoke">{{ t('triage.detail.payslip.employees') }}</span>
+              <input v-model="slip.employeeCount" type="number" inputmode="numeric" min="0" step="1" class="input" data-testid="payslip-employees" />
+            </label>
+            <label class="space-y-1 text-sm">
+              <span class="text-xs text-smoke">{{ t('triage.detail.payslip.gross', { symbol: currencyLabel(docCurrency) }) }}</span>
+              <input v-model="slip.gross" type="number" inputmode="decimal" min="0" step="0.01" class="input" data-testid="payslip-gross" />
+            </label>
+            <label class="space-y-1 text-sm">
+              <span class="text-xs text-smoke">{{ t('triage.detail.payslip.netPaid', { symbol: currencyLabel(docCurrency) }) }}</span>
+              <input v-model="slip.netPaid" type="number" inputmode="decimal" min="0" step="0.01" class="input" data-testid="payslip-net" />
+            </label>
+            <label class="col-span-2 space-y-1 text-sm">
+              <span class="text-xs text-smoke">{{ t('triage.detail.payslip.employerCost', { symbol: currencyLabel(docCurrency) }) }}</span>
+              <input v-model="slip.employerCost" type="number" inputmode="decimal" min="0" step="0.01" class="input" data-testid="payslip-employer-cost" />
+              <span class="block text-[11px] text-smoke">{{ t('triage.detail.payslip.employerCostHint') }}</span>
+            </label>
+          </div>
+          <p v-if="!slipHasCost" class="text-[11px] text-ember-700" data-testid="payslip-gross-fallback">
+            {{ t('triage.detail.payslip.grossFallback') }}
+          </p>
+        </div>
+
+        <template v-else>
         <div
           v-for="(line, i) in lines"
           :key="i"
@@ -943,11 +1089,12 @@ async function approve(): Promise<void> {
         </div>
 
         <button class="btn-ghost w-full" @click="addLine">+ {{ t('triage.detail.addLine') }}</button>
+        </template>
       </div>
     </div>
 
     <!-- Divert a non-food bill (hosting, photography…) to expenses -->
-    <div v-if="invoice.status === 'needs_review' && canEdit" class="card space-y-2 p-3">
+    <div v-if="invoice.status === 'needs_review' && canEdit && !isPayslip" class="card space-y-2 p-3">
       <button
         class="w-full text-left text-xs font-semibold text-smoke hover:text-ink"
         @click="showExpenseForm = !showExpenseForm"
@@ -982,7 +1129,24 @@ async function approve(): Promise<void> {
       </button>
     </div>
 
-    <div v-if="canEdit && !readonly" class="sticky bottom-6 pt-2">
+    <div v-if="canEdit && !readonly && isPayslip" class="sticky bottom-6 pt-2">
+      <BaseButton
+        variant="herb"
+        class="w-full py-3.5 text-base"
+        :disabled="busy || invoice.status !== 'needs_review' || !(slipAmount > 0) || (needsRate && rate <= 0)"
+        data-testid="payslip-approve"
+        @click="approvePayslip"
+      >
+        {{
+          busy
+            ? t('triage.detail.approving')
+            : t('triage.detail.payslip.approve', {
+                total: baseTotalPreview != null ? fmt(baseTotalPreview, base) : fmt(slipAmount, docCurrency),
+              })
+        }}
+      </BaseButton>
+    </div>
+    <div v-else-if="canEdit && !readonly" class="sticky bottom-6 pt-2">
       <BaseButton
         variant="herb"
         class="w-full py-3.5 text-base"

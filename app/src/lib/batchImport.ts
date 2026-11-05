@@ -240,6 +240,8 @@ export const settled = (statuses: RowStatus[]): boolean =>
 export function approvableAsIs(inv: Invoice, base: string): boolean {
   return (
     inv.status === 'needs_review' &&
+    // A payslip (#16) is reviewed one by one: its figures, never as read.
+    inv.docType !== 'payslip' &&
     (inv.warnings ?? []).length === 0 &&
     inv.lineItems.length > 0 &&
     inv.lineItems.every((l) => l.name.trim() && !l.flagged) &&

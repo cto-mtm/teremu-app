@@ -14,6 +14,12 @@ import {
   setPlan,
   uniqueId,
 } from "./helpers";
+import { todayIn, type InvoiceDoc, type TaxLine } from "../src/models";
+
+const vat = (rate: number, base: number, amount: number): TaxLine => ({ rate, base, amount, kind: "vat" });
+/** First day of the calendar quarter containing `day` (YYYY-MM-DD). */
+const quarterStart = (day: string): string =>
+  `${day.slice(0, 4)}-${String(Math.floor((+day.slice(5, 7) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
 
 /**
  * The shared assistant (@mtmcya/assistant) mounted at /assistant, through
@@ -552,6 +558,259 @@ describe("assistant", () => {
     await getFirestore().doc(`restaurants/${o.rid}/dailyUsage/${today}`).set({ assistantPlaces: 10 }, { merge: true });
     const capped = await turn(o.token, o.rid, "¿Que valoracion tenemos?");
     expect(capped.toolOutputs[0]).toMatchObject([{ phone: "+34 900 000 000", rating: null, reviewCount: null, openNow: null, googleLinked: true }]);
+  });
+
+  // ── Follow-up rows (docs/client-feedback-2026-11-plan.md §5, after #7 / #12) ──
+
+  it("sums purchase tax by rate exactly as the Pulse card (GET /taxes) does — this restaurant's only", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    const other = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(other.rid, "pro");
+    const day = quarterStart(todayIn(null));
+    const approved = (rid: string, over: Partial<InvoiceDoc>) =>
+      seedInvoice(rid, { status: "approved", invoiceDate: day, lineItems: [{ name: "X", qty: 1, unit: "each", unitPrice: 100, total: 100 }], total: 110, subtotal: 100, taxes: [vat(10, 100, 10)], ...over });
+    await approved(other.rid, { taxes: [vat(10, 7770, 777)] }); // another restaurant: never counted
+    await approved(o.rid, { taxes: [vat(10, 120, 12), vat(21, 30, 6.3)] });
+    await approved(o.rid, { expenseTag: "Web", taxes: [vat(21, 100, 21)] }); // an expense bill counts
+    await approved(o.rid, { docType: "credit_memo", taxes: [vat(10, 20, 2)] }); // subtracts
+    await approved(o.rid, { docType: "delivery_note", taxes: [vat(10, 500, 50)] }); // out
+    await approved(o.rid, { status: "needs_review", taxes: [vat(10, 400, 40)] }); // not approved: out
+    // A converted document counts its base twins.
+    await approved(o.rid, { currency: "EUR", fx: { rate: 0.5, source: "manual", asOf: day, pickedBy: "x" }, taxes: [{ ...vat(10, 100, 10), baseAmount: 20, baseBase: 200 }] });
+    // A non-purchase document type is out even with a tax row (filtered by
+    // the purchase types, not by excluding a list). Written raw: the type
+    // may be newer than the seed helper's schema.
+    await getFirestore()
+      .collection(`restaurants/${o.rid}/invoices`)
+      .add({ status: "approved", docType: "payslip", invoiceDate: day, createdAt: Date.now(), lineItems: [], total: 2000, taxes: [vat(21, 1000, 210)] });
+
+    const t = await turn(o.token, o.rid, "¿Cuánto IVA he pagado este trimestre?");
+    expect(t.status).toBe(200);
+    expect(t.errors).toEqual([]);
+    expect(t.toolCalls.map((c) => c.toolName)).toEqual(["getTaxSummary"]);
+    const rows = t.toolOutputs[0] as Array<{ rate: number | null; base: number; amount: number; from?: string; to?: string; totalTax?: number; documents?: number; cappedFrom?: string | null }>;
+    expect(rows.map(({ rate, base, amount }) => ({ rate, base, amount }))).toEqual([
+      { rate: 21, base: 130, amount: 27.3 },
+      { rate: 10, base: 300, amount: 30 },
+    ]);
+    expect(rows[0]).toMatchObject({ totalTax: 57.3, documents: 4, cappedFrom: null }); // 12 + 6.30 + 21 − 2 + 20
+    expect(rows[0]).toMatchObject({ period: `${rows[0]!.from} – ${rows[0]!.to}`, from: day });
+    expect(t.raw).not.toContain("777");
+
+    // The card's own endpoint over the same period: the same numbers.
+    const card = await get(`/taxes?from=${rows[0]!.from}&to=${rows[0]!.to}`, o.token, o.rid);
+    expect(card.status).toBe(200);
+    expect(card.body.amount).toBe(rows[0]!.totalTax);
+    expect(card.body.documents).toBe(rows[0]!.documents);
+    expect(card.body.byRate).toEqual(rows.map(({ rate, base, amount }) => ({ rate, base, amount })));
+  });
+
+  it("names a past quarter by a day in it, and a year capped by the free plan matches the card", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: "2026-08-10", total: 121, subtotal: 100, taxes: [vat(21, 100, 21)] });
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: "2026-10-10", total: 110, subtotal: 100, taxes: [vat(10, 100, 10)] });
+    const q3 = await turn(o.token, o.rid, "¿Cuánto IVA del tercer trimestre?");
+    expect(q3.toolCalls[0]?.input).toEqual({ period: "quarter", day: "2026-08-15" });
+    expect(q3.toolOutputs[0]).toMatchObject([{ rate: 21, base: 100, amount: 21, from: "2026-07-01", to: "2026-09-30", totalTax: 21, documents: 1 }]);
+
+    // An empty period still answers (one zero row), and Free's 90 days cut a year.
+    const free = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    const year = await turn(free.token, free.rid, "Dime el IVA este año");
+    expect(year.errors).toEqual([]);
+    const row = (year.toolOutputs[0] as Array<Record<string, unknown>>)[0]!;
+    expect(row).toMatchObject({ rate: null, base: 0, amount: 0, totalTax: 0, documents: 0 });
+    const card = await get(`/taxes?from=${row.from}&to=${row.to}`, free.token, free.rid);
+    expect(card.body.cappedFrom).toBe(row.cappedFrom);
+  });
+
+  it("answers beverage vs food cost with the Pulse cards' math — net, credit memos back, notes and bills out", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    const other = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    const today = todayIn(null);
+    const wine = await seedIngredient(o.rid, { name: "Rioja", unit: "each", category: "alcohol", subcategory: "wine" });
+    const line = (name: string, total: number, over: Record<string, unknown> = {}) => ({ name, qty: 1, unit: "each" as const, unitPrice: total, total, ...over });
+    const approved = (rid: string, over: Partial<InvoiceDoc>) => seedInvoice(rid, { status: "approved", invoiceDate: today, ...over });
+    // Food 100 + wine 50 (linked: the pantry's alcohol beats OCR's "dry"); net = subtotal.
+    await approved(o.rid, { lineItems: [line("Entrecot", 100, { category: "meat" }), line("Rioja", 50, { ingredientId: wine.id, category: "dry" })], subtotal: 150, total: 165, taxes: [vat(10, 150, 15)] });
+    // Water 20 with a printed discount of 2: net factor 18 / 20.
+    await approved(o.rid, { lineItems: [line("Agua", 20, { category: "beverage" })], subtotal: 18, discount: 2, total: 19.8, taxes: [vat(10, 18, 1.8)] });
+    await approved(o.rid, { docType: "credit_memo", lineItems: [line("Rioja", 10, { ingredientId: wine.id })], total: 10 });
+    // A delivery note marked handled is out (a pending one would count, as on Pulse).
+    await approved(o.rid, { docType: "delivery_note", reconHandled: true, vendorName: "Otro", lineItems: [line("Cerveza", 999, { category: "alcohol" })], total: 999 });
+    // No printed date: placed on the restaurant day it was created (today).
+    await approved(o.rid, { invoiceDate: null, lineItems: [line("Pan", 10, { category: "bakery" })], total: 10 });
+    await approved(o.rid, { expenseTag: "Web", lineItems: [line("Licor", 500, { category: "alcohol" })], total: 500 });
+    await seedInvoice(o.rid, { status: "needs_review", invoiceDate: today, lineItems: [line("Ginebra", 300, { category: "alcohol" })], total: 300 });
+    await getFirestore()
+      .collection(`restaurants/${o.rid}/invoices`)
+      .add({ status: "approved", docType: "payslip", invoiceDate: today, createdAt: Date.now(), lineItems: [], total: 2000 });
+    await approved(other.rid, { lineItems: [line("Vino ajeno", 777, { category: "alcohol" })], total: 777 });
+    const revenue = (rid: string, amount: number, over: Record<string, unknown> = {}) =>
+      getFirestore().collection(`restaurants/${rid}/revenue`).doc(today).set({ date: today, amount, itemsSold: [], createdAt: Date.now(), ...over });
+    await revenue(o.rid, 1000);
+    await revenue(other.rid, 5);
+
+    const t = await turn(o.token, o.rid, "What's my beverage cost this month?");
+    expect(t.status).toBe(200);
+    expect(t.errors).toEqual([]);
+    expect(t.toolCalls.map((c) => c.toolName)).toEqual(["getFoodBeverageCost"]);
+    // purchases 150 + 18 − 10 + 10 = 168 (drinks included: food cost % unchanged);
+    // beverage = wine 50 − 10 + water 18 = 58, over ALL sales (no drinks tagged).
+    expect(t.toolOutputs[0]).toMatchObject([
+      { from: `${today.slice(0, 7)}-01`, to: today, revenue: 1000, purchases: 168, foodCostPct: 16.8, foodSpend: 110, beverageSpend: 58, beveragePct: 5.8, beverageBasis: "total", beverageRevenue: 1000, cappedFrom: null, truncated: false },
+    ]);
+    expect(t.raw).not.toContain("777");
+
+    // Once the POS tags a drink dish, the ratio is over drinks sales.
+    const cana = await seedMenuItem(o.rid, { name: "Caña", price: 2, beverage: true });
+    await revenue(o.rid, 1000, { itemsSold: [{ menuItemId: cana.id, qty: 100 }], itemsNet: { [cana.id]: 290 } });
+    const tagged = await turn(o.token, o.rid, "¿Cuál es mi costo de bebida?");
+    expect(tagged.toolOutputs[0]).toMatchObject([{ beverageSpend: 58, beveragePct: 20, beverageBasis: "drinks", beverageRevenue: 290, foodCostPct: 16.8 }]);
+
+    // A Pulse range tab: the quarter so far.
+    const quarter = await turn(o.token, o.rid, "¿Costo de bebida del trimestre?");
+    expect(quarter.toolCalls[0]?.input).toEqual({ range: "quarter" });
+    expect(quarter.toolOutputs[0]).toMatchObject([{ from: quarterStart(today), to: today, beverageSpend: 58, cappedFrom: null }]);
+  });
+
+  it("dates food cost by delivery like Pulse: a November factura billing October albaranes counts in October", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    const line = (name: string, total: number, category: string) => ({ name, qty: 1, unit: "each" as const, unitPrice: total, total, category: category as "produce" });
+    const note = (invoiceDate: string, l: ReturnType<typeof line>) =>
+      seedInvoice(o.rid, { status: "approved", docType: "delivery_note", vendorName: "Makro", invoiceDate, lineItems: [l], total: l.total });
+    await note("2026-10-10", line("Tomate", 60, "produce"));
+    await note("2026-10-20", line("Vino", 40, "alcohol"));
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Makro", invoiceDate: "2026-11-02", lineItems: [line("Tomate", 60, "produce"), line("Vino", 40, "alcohol")], total: 100 });
+    const revenue = (date: string) => getFirestore().collection(`restaurants/${o.rid}/revenue`).doc(date).set({ date, amount: 1000, itemsSold: [], createdAt: Date.now() });
+    await revenue("2026-10-15");
+    await revenue("2026-11-05");
+
+    // Food cost follows the goods (seriesDocs); the category split follows
+    // the billed factura (breakdownDocs) — exactly the two Pulse cards.
+    const oct = await turn(o.token, o.rid, "¿Costo de comida de octubre?");
+    expect(oct.errors).toEqual([]);
+    expect(oct.toolOutputs[0]).toMatchObject([{ from: "2026-10-01", to: "2026-10-31", revenue: 1000, purchases: 100, foodCostPct: 10, beverageSpend: 0 }]);
+    const nov = await turn(o.token, o.rid, "¿Costo de comida de noviembre?");
+    expect(nov.toolOutputs[0]).toMatchObject([{ from: "2026-11-01", to: "2026-11-30", revenue: 1000, purchases: 0, foodCostPct: 0, beverageSpend: 40 }]);
+  });
+
+  it("caps a long period at the plan's history and flags a read that hit its limit", async () => {
+    const free = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    const t = await turn(free.token, free.rid, "¿Costo de comida desde 2020?");
+    expect(t.errors).toEqual([]);
+    const earliest = todayIn(null, Date.now() - 90 * 86_400_000);
+    expect(t.toolOutputs[0]).toMatchObject([{ from: earliest, to: todayIn(null), cappedFrom: earliest, revenue: 0, purchases: 0, foodCostPct: null, truncated: false }]);
+
+    // More revenue documents in the period than one read takes: partial, and said so.
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    const batch = getFirestore().batch();
+    for (let i = 0; i < 400; i += 1) {
+      batch.set(getFirestore().collection(`restaurants/${o.rid}/revenue`).doc(), { date: "2026-10-15", amount: 1, itemsSold: [], createdAt: Date.now() });
+    }
+    await batch.commit();
+    const oct = await turn(o.token, o.rid, "¿Costo de comida de octubre?");
+    expect(oct.toolOutputs[0]).toMatchObject([{ revenue: 400, truncated: true }]);
+  });
+
+  it("refuses the tax summary and the beverage cost to a member without finance access", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: todayIn(null), lineItems: [{ name: "Vino secreto", qty: 1, unit: "each", unitPrice: 4321, total: 4321, category: "alcohol" }], total: 4753.1, subtotal: 4321, taxes: [vat(10, 4321, 432.1)] });
+    const uid = `cook-${uniqueId()}`;
+    await seedMember(o.rid, uid, { triage: "edit", menu: "read", pantry: "read", finance: "none", vendors: "none", integrations: "none", scan: true });
+    const token = await makeUserToken({ uid, email: `${uid}@test.local` });
+    for (const prompt of ["¿Cuánto IVA he pagado este trimestre?", "What's my beverage cost this month?"]) {
+      const t = await turn(token, o.rid, prompt);
+      expect(t.status).toBe(200);
+      expect(t.toolOutputs).toEqual([]);
+      expect(t.raw).not.toContain("432.1");
+      expect(t.raw).not.toContain("4321");
+    }
+  });
+
+  it("adds net and tax to invoice rows and lines when the document printed a totals block", async () => {
+    const o = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(o.rid, "pro");
+    const other = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    const lines = [
+      { name: "Tomate", qty: 60, unit: "kg" as const, unitPrice: 2, total: 120, taxRate: 10 },
+      { name: "Vino", qty: 5, unit: "each" as const, unitPrice: 6, total: 30, taxRate: 21 },
+    ];
+    // The fixed id the script asks getInvoiceLineItems for.
+    const { id: _seeded, ...withBlock } = await seedInvoice(o.rid, { status: "approved", vendorName: "Con bloque", lineItems: lines, subtotal: 150, total: 168.3, taxes: [vat(10, 120, 12), vat(21, 30, 6.3)], taxAttribution: "confirmed" });
+    await getFirestore().doc(`restaurants/${o.rid}/invoices/${_seeded}`).delete();
+    await getFirestore().doc(`restaurants/${o.rid}/invoices/factura-iva`).set(withBlock);
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Sin bloque", lineItems: [{ name: "Sal", qty: 1, unit: "kg", unitPrice: 1, total: 1 }], total: 1 });
+    await seedInvoice(o.rid, {
+      status: "approved",
+      vendorName: "Extranjero",
+      currency: "EUR",
+      fx: { rate: 0.5, source: "manual", asOf: "2026-10-06", pickedBy: "x" },
+      lineItems: [{ name: "Queso", qty: 1, unit: "kg", unitPrice: 100, total: 100, baseUnitPrice: 200, baseTotal: 200 }],
+      total: 110,
+      baseTotal: 220,
+      subtotal: 100,
+      baseSubtotal: 200,
+      taxes: [{ ...vat(10, 100, 10), baseAmount: 20, baseBase: 200 }],
+    });
+    // Another restaurant's document under the same fixed id: never read.
+    await getFirestore().doc(`restaurants/${other.rid}/invoices/factura-iva`).set({ ...withBlock, vendorName: "Ajeno", lineItems: [{ ...lines[0]!, name: "Ajeno 999" }] });
+
+    const recent = await turn(o.token, o.rid, "Últimas facturas");
+    expect(recent.errors).toEqual([]);
+    const rows = recent.toolOutputs[0] as Array<{ vendorName: string; total: number; net: number | null; tax: number | null }>;
+    const by = Object.fromEntries(rows.map((r) => [r.vendorName, r]));
+    expect(by["Con bloque"]).toMatchObject({ total: 168.3, net: 150, tax: 18.3 });
+    expect(by["Sin bloque"]).toMatchObject({ total: 1, net: null, tax: null });
+    expect(by["Extranjero"]).toMatchObject({ total: 220, net: 200, tax: 20 }); // base currency
+    expect(recent.raw).not.toContain("Ajeno");
+
+    const t = await turn(o.token, o.rid, "Enséñame las lineas de la factura");
+    expect(t.errors).toEqual([]);
+    expect(t.toolCalls.map((c) => c.toolName)).toEqual(["getInvoiceLineItems"]);
+    expect(t.toolOutputs[0]).toEqual([
+      { name: "Tomate", qty: 60, unit: "kg", unitPrice: 2, total: 120, net: 120, tax: 12 },
+      { name: "Vino", qty: 5, unit: "each", unitPrice: 6, total: 30, net: 30, tax: 6.3 },
+    ]);
+    expect(t.raw).not.toContain("Ajeno 999");
+
+    // A rate the reconciliation could not confirm is never used for tax.
+    await getFirestore().doc(`restaurants/${o.rid}/invoices/factura-iva`).update({ taxAttribution: "unresolved" });
+    const unresolved = await turn(o.token, o.rid, "Enséñame las lineas de la factura");
+    expect(unresolved.toolOutputs[0]).toMatchObject([
+      { name: "Tomate", net: 120, tax: null },
+      { name: "Vino", net: 30, tax: null },
+    ]);
+
+    // A gross-printed ticket with a printed discount: the discount spread
+    // pro rata (0.9), each line divided by (1 + its confirmed rate).
+    const { id: ticketSeed, ...ticket } = await seedInvoice(o.rid, {
+      status: "approved",
+      vendorName: "Ticket",
+      linePricesIncludeTax: true,
+      lineItems: [
+        { name: "Agua", qty: 1, unit: "each", unitPrice: 11, total: 11, taxRate: 10 },
+        { name: "Vino", qty: 1, unit: "each", unitPrice: 12.1, total: 12.1, taxRate: 21 },
+      ],
+      discount: 2.31,
+      subtotal: 18,
+      total: 20.79,
+      taxes: [vat(10, 9, 0.9), vat(21, 9, 1.89)],
+      taxAttribution: "confirmed",
+    });
+    await getFirestore().doc(`restaurants/${o.rid}/invoices/${ticketSeed}`).delete();
+    await getFirestore().doc(`restaurants/${o.rid}/invoices/ticket-bruto`).set(ticket);
+    const gross = await turn(o.token, o.rid, "Las lineas del ticket");
+    expect(gross.errors).toEqual([]);
+    expect(gross.toolOutputs[0]).toMatchObject([
+      { name: "Agua", total: 11, net: 9, tax: 0.9 },
+      { name: "Vino", total: 12.1, net: 9, tax: 1.89 },
+    ]);
   });
 
   it("rejects requests without a bearer token", async () => {

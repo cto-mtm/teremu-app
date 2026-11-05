@@ -24,6 +24,7 @@ import {
   vendorSpendSeries,
   vendorKey,
 } from '../lib/domain'
+import { labourCost } from '@teremu/shared'
 import type { ExpenseEntry, Ingredient, MenuItem, RevenueEntry } from '../lib/types'
 import { CHART_COLORS, CHART_REST_COLOR, QUADRANT_COLORS } from '../lib/palette'
 import BaseButton from '../components/BaseButton.vue'
@@ -156,6 +157,10 @@ const bevCost = computed(() =>
     auth.tax,
   ),
 )
+// ── Labour % (#16): Staff-tagged expenses in the range — the payslips'
+// employer cost, plus any staff expense typed by hand under that tag —
+// ÷ the range's revenue, beside food and beverage %.
+const labour = computed(() => labourCost(win.value, kitchen.expenses, totals.value.revenue))
 const FC = { w: 300, h: 150, pad: 8 }
 const fcMax = computed(() => Math.max(50, ...foodCost.value.map((p) => p.pct ?? 0)) * 1.15)
 const fcY = (pct: number) => FC.h - FC.pad - (pct / fcMax.value) * (FC.h - 2 * FC.pad)
@@ -526,7 +531,7 @@ watch(showExpense, (open) => {
     <div v-show="tab === 'overview'" class="space-y-4">
 
     <!-- Stat cards -->
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       <div class="card">
         <div class="text-xs text-smoke">{{ t('pulse.expensesIn', { period }) }}</div>
         <div class="mt-1 text-2xl font-bold" data-testid="pulse-stat-expenses">{{ n(totals.expenses, 'currency') }}</div>
@@ -554,7 +559,21 @@ watch(showExpense, (open) => {
           {{ t('pulse.beverageBasis.' + bevCost.basis) }}
         </div>
       </div>
-      <RouterLink to="/pantry" class="card col-span-2 block hover:border-ember/40 md:col-span-1">
+      <div class="card">
+        <div class="flex items-center gap-1 text-xs text-smoke">
+          {{ t('pulse.labourCostIn', { period }) }}
+          <InfoButton :title="t('pulse.labourInfo.title')">
+            <p>{{ t('pulse.labourInfo.p1') }}</p>
+            <p>{{ t('pulse.labourInfo.p2') }}</p>
+            <p>{{ t('pulse.labourInfo.p3') }}</p>
+          </InfoButton>
+        </div>
+        <div class="mt-1 text-2xl font-bold" data-testid="pulse-stat-labour">
+          {{ labour.pct == null ? '—' : n(labour.pct / 100, 'percent') }}
+        </div>
+        <div class="text-[11px] text-smoke">{{ t('pulse.labourBasis') }}</div>
+      </div>
+      <RouterLink to="/pantry" class="card block hover:border-ember/40">
         <div class="text-xs text-smoke">{{ t('pulse.pantryValue') }}</div>
         <div class="mt-1 text-2xl font-bold">{{ n(stockValue, 'currency') }}</div>
       </RouterLink>

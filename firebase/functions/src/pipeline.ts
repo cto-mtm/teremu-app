@@ -5,7 +5,7 @@ import { extractInvoice, extractInvoiceFromText, VENDOR_UNSURE, type ExtractionC
 import { refundScan } from "./plan.js";
 import { storeThumb } from "./thumbs.js";
 import type { LlmBackend } from "./llm.js";
-import { expandUsage, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
+import { expandUsage, payslipDate, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
 import { convertQty } from "./units.js";
 import { convertInvoice, convertTotals, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
 import { packFor } from "./countries/index.js";
@@ -226,7 +226,7 @@ function scaleBlock(block: TaxBlock): TaxBlock {
 type OcrPatch =
   | { status: "failed"; error: "not_a_document" | "unreadable" }
   | (Pick<InvoiceDoc, "docType" | "vendorName" | "vendorTaxId" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> &
-      Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution">> & {
+      Partial<Pick<InvoiceDoc, "subtotal" | "discount" | "taxes" | "linePricesIncludeTax" | "taxAttribution" | "payslip">> & {
       status: "needs_review";
       error: null;
       currency?: Currency;
@@ -253,6 +253,7 @@ export function invoicePatchFromOcr(
   if (result.unreadable || (result.lineItems.length === 0 && !(result.total > 0))) {
     return { status: "failed", error: "unreadable" };
   }
+  if (result.docType === "payslip" && result.payslip) return payslipPatch(result, result.payslip, today);
   const read: TaxBlock | undefined = hasTaxBlock(result)
     ? {
         subtotal: result.subtotal ?? null,
@@ -307,6 +308,75 @@ export function invoicePatchFromOcr(
     warnings,
     error: null,
   };
+}
+
+/**
+ * A payslip's fields (#16): its figures, no lines, no vendor, no tax block
+ * — there is nothing to cross-check but the figures themselves (ocr.ts
+ * payslipWarnings). The date the expense lands on is the last day of the
+ * period it covers (never after today), else the printed date, else today
+ * (@teremu/shared payslipDate). `total` is the expense amount (employer
+ * cost, else gross).
+ */
+function payslipPatch(result: OcrResult, payslip: NonNullable<OcrResult["payslip"]>, today: string): OcrPatch {
+  return {
+    status: "needs_review",
+    docType: "payslip",
+    vendorName: null,
+    vendorTaxId: null,
+    invoiceDate: payslipDate(payslip.period, result.date, today),
+    ...(result.currency ? { currency: result.currency } : {}),
+    printedFxRate: null,
+    lineItems: [],
+    total: result.total,
+    payslip,
+    warnings: [...(result.warnings ?? [])],
+    error: null,
+  };
+}
+
+/**
+ * Personal data a payslip's ingestion may have left next to it (#16 —
+ * figures only, docs/security.md), scrubbed wherever the document BECOMES
+ * a payslip (OCR here, or the reviewer re-typing it — api.ts):
+ * - the stored text an email's text layer or body was read from
+ *   (`text.txt` — it names every employee). `email.textPath` goes only
+ *   once the delete succeeded, so a failure can be retried;
+ * - the email's subject and a batch file's name (both often carry a name);
+ * - the message's ingest record (email/sync.ts): subject, preview, the
+ *   classifier's hints and the attachments' file names.
+ * The page images stay, under the same per-restaurant rules as any
+ * document. Returns the invoice-doc patch; the rest is written here.
+ */
+export async function forgetPayslipText(ref: FirebaseFirestore.DocumentReference, inv: InvoiceDoc): Promise<Record<string, unknown>> {
+  const patch: Record<string, unknown> = {};
+  if (inv.email) {
+    const { textPath, ...email } = inv.email;
+    let textGone = !textPath;
+    if (textPath) {
+      try {
+        await getStorage().bucket().file(textPath).delete({ ignoreNotFound: true });
+        textGone = true;
+      } catch (err) {
+        logger.warn(`payslip ${ref.id}: could not delete its stored text`, err);
+      }
+    }
+    patch.email = { ...email, subject: "", ...(textGone ? {} : { textPath }) };
+    const ingest = ref.parent.parent?.collection("emailIngests").doc(`${inv.email.connectionId}_${inv.email.messageId}`);
+    const snap = ingest ? await ingest.get() : null;
+    if (ingest && snap?.exists) {
+      const attachments = (snap.get("attachments") as { filename?: string }[] | undefined) ?? [];
+      await ingest.update({
+        subject: "",
+        snippet: FieldValue.delete(),
+        vendorHint: FieldValue.delete(),
+        amountHint: FieldValue.delete(),
+        ...(attachments.length ? { attachments: attachments.map((a) => ({ ...a, filename: "" })) } : {}),
+      });
+    }
+  }
+  if (inv.fileName) patch.fileName = FieldValue.delete();
+  return patch;
 }
 
 /**
@@ -425,7 +495,9 @@ async function runExtraction(
         await Promise.all(twins.pending.map((t) => t.ref.update({ warnings: FieldValue.arrayUnion(POSSIBLE_DUPLICATE) })));
       }
     }
-    await ref.update(patch);
+    // A payslip keeps its figures and nothing else (#16).
+    const forget = patch.status === "needs_review" && patch.docType === "payslip" && inv ? await forgetPayslipText(ref, inv) : {};
+    await ref.update({ ...patch, ...forget });
     if (patch.status === "needs_review") {
       logger.info(
         `Invoice ${invoiceId} digitized for ${rid}: ${patch.lineItems.length} items` +
@@ -464,9 +536,37 @@ async function possibleDuplicates(
   invoiceId: string,
   patch: Extract<ReturnType<typeof invoicePatchFromOcr>, { status: "needs_review" }>,
 ): Promise<{ found: boolean; pending: FirebaseFirestore.QueryDocumentSnapshot[] }> {
+  if (patch.docType === "payslip") return payslipTwins(rid, invoiceId, patch.payslip);
   if (!patch.vendorName || !patch.invoiceDate || !patch.total) return { found: false, pending: [] };
   const snap = await restCol(rid, "invoices").where("invoiceDate", "==", patch.invoiceDate).limit(50).get();
   const twins = snap.docs.filter((d) => d.id !== invoiceId && isTwin(patch, d.data() as InvoiceDoc));
+  return { found: twins.length > 0, pending: twins.filter((d) => d.get("status") === "needs_review") };
+}
+
+/**
+ * A payslip has no vendor to compare: the same payroll twice is the same
+ * period with the same employer cost (±0.5 %), approved or waiting.
+ * Equality on docType only — the automatic single-field index.
+ */
+async function payslipTwins(
+  rid: string,
+  invoiceId: string,
+  figures: InvoiceDoc["payslip"],
+): Promise<{ found: boolean; pending: FirebaseFirestore.QueryDocumentSnapshot[] }> {
+  const cost = figures?.employerCost ?? null;
+  if (!figures?.period || !(cost && cost > 0)) return { found: false, pending: [] };
+  const snap = await restCol(rid, "invoices").where("docType", "==", "payslip").limit(200).get();
+  const twins = snap.docs.filter((d) => {
+    const other = d.data() as InvoiceDoc;
+    const otherCost = other.payslip?.employerCost ?? null;
+    return (
+      d.id !== invoiceId &&
+      (other.status === "approved" || other.status === "needs_review") &&
+      other.payslip?.period === figures.period &&
+      otherCost != null &&
+      Math.abs(otherCost - cost) <= cost * 0.005
+    );
+  });
   return { found: twins.length > 0, pending: twins.filter((d) => d.get("status") === "needs_review") };
 }
 
@@ -856,6 +956,9 @@ export async function approveInvoice(
   batch.update(restCol(rid, "invoices").doc(invoiceId), {
     status: "approved",
     docType,
+    // A document OCR read as a payslip and the reviewer approved as a
+    // purchase keeps no payroll figures (#16).
+    payslip: FieldValue.delete(),
     vendorName,
     invoiceDate,
     lineItems: resolved,

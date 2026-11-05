@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { card, type ToolRow } from "@mtmcya/assistant";
-import { categorySchema, normalizeName, pairSubcategory, settingsCardSchema, subcategorySchema, unitSchema } from "@teremu/shared";
+import { categorySchema, hasTaxBlock, normalizeName, pairSubcategory, RANGES, settingsCardSchema, subcategorySchema, unitSchema } from "@teremu/shared";
+import type { TaxLine } from "../models.js";
+import { sumTaxes } from "../taxes.js";
 import { dishCosts } from "./code/dishCost.js";
 import { priceChanges } from "./code/priceChange.js";
 import { invoiceLines } from "./code/invoiceLines.js";
@@ -9,6 +11,8 @@ import { getCounts } from "./code/counts.js";
 import { getAppHelp } from "./code/appHelp.js";
 import { getRestaurantListing } from "./code/listing.js";
 import { ingredientsByCategory } from "./code/byCategory.js";
+import { taxSummary } from "./code/taxSummary.js";
+import { foodBeverageCost } from "./code/foodBeverage.js";
 
 /**
  * The assistant's capabilities, as data. Each row is a `query` the engine
@@ -95,13 +99,17 @@ export const PriceChangeRow = z.object({
 export type PriceChangeRowT = z.infer<typeof PriceChangeRow>;
 
 /** One line of an approved invoice (getInvoiceLineItems). Money is base
- *  currency (unit price derived from baseUnitPrice when present). */
+ *  currency (unit price derived from baseUnitPrice when present). `net` /
+ *  `tax` only when the document printed a totals block (#7): the line
+ *  net of discount and tax, and its tax when its rate is known. */
 export const InvoiceLineRow = z.object({
   name: z.string().meta(card({ label: { es: "Concepto", en: "Item" } })),
   qty: z.number().meta(card({ label: { es: "Cantidad", en: "Qty" }, format: "number" })),
   unit: z.string().meta(card({ label: { es: "Unidad", en: "Unit" } })),
   unitPrice: z.number().meta(card({ label: { es: "Precio ud.", en: "Unit price" }, format: "money" })),
   total: z.number().meta(card({ label: { es: "Total", en: "Total" }, format: "money" })),
+  net: z.number().nullable().meta(card({ label: { es: "Neto", en: "Net" }, format: "money" })),
+  tax: z.number().nullable().meta(card({ label: { es: "Impuesto", en: "Tax" }, format: "money" })),
 });
 export type InvoiceLineRowT = z.infer<typeof InvoiceLineRow>;
 
@@ -137,12 +145,49 @@ export const AppHelpRow = z.object({
 });
 export type AppHelpRowT = z.infer<typeof AppHelpRow>;
 
+/** Purchase tax of a period, one row per rate (getTaxSummary). The first
+ *  row alone carries the period (shown) and the totals (hidden). */
+export const TaxSummaryRow = z.object({
+  period: z.string().optional().describe("First row: from – to").meta(card({ label: { es: "Periodo", en: "Period" } })),
+  rate: z.number().nullable().describe("Percent points; null = no rate printed").meta(card({ label: { es: "Tipo %", en: "Rate %" }, format: "number" })),
+  base: z.number().meta(card({ label: { es: "Base imponible", en: "Taxable base" }, format: "money" })),
+  amount: z.number().meta(card({ label: { es: "Cuota", en: "Tax" }, format: "money" })),
+  from: z.string().optional().meta(card({ hidden: true })),
+  to: z.string().optional().meta(card({ hidden: true })),
+  totalTax: z.number().optional().describe("First row: tax paid in the period, all rates").meta(card({ hidden: true })),
+  documents: z.number().optional().meta(card({ hidden: true })),
+  cappedFrom: z.string().nullable().optional().describe("Plan history cut the period here").meta(card({ hidden: true })),
+});
+export type TaxSummaryRowT = z.infer<typeof TaxSummaryRow>;
+
+/** Food vs beverage cost over a period (getFoodBeverageCost): one row. */
+export const FoodBeverageRow = z.object({
+  from: z.string().meta(card({ label: { es: "Desde", en: "From" }, format: "date" })),
+  to: z.string().meta(card({ label: { es: "Hasta", en: "To" }, format: "date" })),
+  revenue: z.number().meta(card({ label: { es: "Ventas", en: "Sales" }, format: "money" })),
+  purchases: z.number().meta(card({ label: { es: "Compras netas", en: "Net purchases" }, format: "money" })),
+  foodCostPct: z.number().nullable().meta(card({ label: { es: "Costo de comida %", en: "Food cost %" }, format: "number" })),
+  foodSpend: z.number().meta(card({ hidden: true })),
+  beverageSpend: z.number().meta(card({ label: { es: "Compras bebida", en: "Beverage spend" }, format: "money" })),
+  beveragePct: z.number().nullable().meta(card({ label: { es: "Bebidas %", en: "Beverage %" }, format: "number" })),
+  beverageBasis: z.enum(["drinks", "total"]).describe("drinks = over drinks sales; total = over all sales").meta(card({ hidden: true })),
+  beverageRevenue: z.number().meta(card({ hidden: true })),
+  suppliesSpend: z.number().meta(card({ hidden: true })),
+  cappedFrom: z.string().nullable().describe("Period cut here: plan history or the 366-day maximum").meta(card({ hidden: true })),
+  truncated: z.boolean().describe("A read hit its limit: the figures may be partial; say so").meta(card({ hidden: true })),
+});
+export type FoodBeverageRowT = z.infer<typeof FoodBeverageRow>;
+
 const InvoiceRow = z.object({
   id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "invoice" })),
   vendorName: z.string().nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
   invoiceDate: z.string().nullable().meta(card({ label: { es: "Fecha", en: "Date" }, format: "date" })),
   docType: z.string().meta(card({ label: { es: "Tipo", en: "Type" }, format: "badge" })),
   total: z.number().nullable().meta(card({ label: { es: "Total", en: "Total" }, format: "money" })),
+  // Only when the document printed a totals block (#7); base currency.
+  // `tax` = every printed tax row (surcharge in, withholding out).
+  net: z.number().nullable().meta(card({ label: { es: "Neto", en: "Net" }, format: "money" })),
+  tax: z.number().nullable().meta(card({ label: { es: "Impuesto", en: "Tax" }, format: "money" })),
   expenseTag: z.string().nullable().meta(card({ label: { es: "Gasto", en: "Expense" }, format: "badge" })),
 });
 
@@ -318,7 +363,7 @@ export const tools: ToolRow[] = [
     kind: "query",
     name: "getRecentInvoices",
     label: { es: "Facturas recientes", en: "Recent invoices" },
-    description: "The 20 most recent approved supplier invoices and delivery notes, newest first, with vendor, date and base-currency total.",
+    description: "The 20 most recent approved supplier invoices and delivery notes, newest first: vendor, date, base-currency total, and net and all printed taxes when shown. A payslip row is payroll (figures only).",
     permission: "triage:read",
     input: z.object({}),
     query: {
@@ -326,14 +371,25 @@ export const tools: ToolRow[] = [
       where: [["status", "==", "approved"]],
       orderBy: ["createdAt", "desc"],
       limit: 20,
-      map: (d) => ({
-        id: d.id,
-        vendorName: str(d.vendorName),
-        invoiceDate: str(d.invoiceDate),
-        docType: String(d.docType ?? "invoice"),
-        total: num(d.baseTotal) ?? num(d.total),
-        expenseTag: str(d.expenseTag),
-      }),
+      map: (d) => {
+        // The printed block in base currency: the base twins, written only
+        // when the document was converted (docs/multi-currency.md).
+        const taxes = Array.isArray(d.taxes) ? (d.taxes as Array<Record<string, unknown>>) : [];
+        const block = hasTaxBlock({ subtotal: num(d.subtotal), taxes });
+        return {
+          id: d.id,
+          // A payslip (#16) has no vendor: the row says what it is instead.
+          vendorName: d.docType === "payslip" ? "Nómina / Payslip" : str(d.vendorName),
+          invoiceDate: str(d.invoiceDate),
+          docType: String(d.docType ?? "invoice"),
+          total: num(d.baseTotal) ?? num(d.total),
+          net: block ? (num(d.baseSubtotal) ?? num(d.subtotal)) : null,
+          tax: taxes.length
+            ? sumTaxes(taxes.map((t) => ({ amount: num(t.baseAmount) ?? num(t.amount) ?? 0, kind: t.kind as TaxLine["kind"] })))
+            : null,
+          expenseTag: str(d.expenseTag),
+        };
+      },
     },
     output: z.array(InvoiceRow),
   },
@@ -347,6 +403,39 @@ export const tools: ToolRow[] = [
     input: z.object({ id: z.string().describe("Invoice id from getRecentInvoices") }),
     output: z.array(InvoiceLineRow),
     execute: invoiceLines,
+  },
+  {
+    // Code: an aggregate over a period, read by the SAME function as GET
+    // /taxes (invoiceView.ts taxesPaid -> @teremu/shared sumTaxesPaid).
+    kind: "code",
+    name: "getTaxSummary",
+    label: { es: "IVA soportado", en: "Tax paid" },
+    description:
+      "Purchase tax paid (IVA soportado, sales tax) by rate for a calendar quarter or year: '¿cuánto IVA he pagado este trimestre?'. State the period and any cappedFrom. To file the last quarter, pass a day in it.",
+    permission: "finance:read",
+    input: z.object({
+      period: z.enum(["quarter", "year"]).default("quarter"),
+      day: z.string().regex(DATE).optional().describe("Any day in the period; omit = the current one (Pulse shows the previous quarter in its first 20 days)"),
+    }),
+    output: z.array(TaxSummaryRow),
+    execute: taxSummary,
+  },
+  {
+    // Code: invoices x ingredients x menu x revenue, through the Pulse
+    // cards' own @teremu/shared functions (code/foodBeverage.ts).
+    kind: "code",
+    name: "getFoodBeverageCost",
+    label: { es: "Costo de comida y bebida", en: "Food and beverage cost" },
+    description:
+      "Food cost % and beverage (drinks) cost % from net purchases and sales, as on Pulse: 'what's my beverage cost this month'. No dates = this month so far; max 366 days.",
+    permission: "finance:read",
+    input: z.object({
+      range: z.enum(RANGES).optional().describe("Ignored when from/to are given"),
+      from: z.string().regex(DATE).optional().describe("YYYY-MM-DD"),
+      to: z.string().regex(DATE).optional().describe("YYYY-MM-DD"),
+    }),
+    output: z.array(FoodBeverageRow),
+    execute: foodBeverageCost,
   },
   {
     kind: "code",

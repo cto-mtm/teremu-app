@@ -113,6 +113,8 @@ The decisions that shaped the briefs are recorded at the end (§ Decisions). Wav
 
 **Follow-up rows (after items 7 and 12 land, same skill, same agent or a later one):** `getTaxSummary` ("¿cuánto IVA he pagado este trimestre?", by rate, same numbers as the Pulse card) and a beverage-vs-food cost answer from the new grouping ("what's my beverage cost this month"). Add `net` / `tax` to `getInvoiceLineItems` and `getRecentInvoices` rows when the tax block exists.
 
+**Follow-up status (2026-11-05):** implemented, not committed — `getTaxSummary` (`code/taxSummary.ts`, the same `invoiceView.ts` `taxesPaid` read as `GET /taxes`), `getFoodBeverageCost` (`code/foodBeverage.ts` over the new `shared/src/spend.ts` and `shared/src/reconcile.ts` — `realtimeSpend` / `reconcileDeliveryNotes` moved from the app's `domain.ts`, which now re-exports them — so food cost uses `seriesDocs` and beverage `breakdownDocs` exactly as Pulse), `net` / `tax` on both invoice rows; integration cases in `test/assistant.test.ts`.
+
 **Done:** the eval case "¿cuántos vinos tenemos?" returns the count and names; conformance passes. The follow-up rows have their own eval cases when they land.
 
 **Use the `assistant-tool` skill.** **Files:** `assistant/tools.ts`, `assistant/code/*` if the list needs computation, fixtures and evals under the assistant test folder.

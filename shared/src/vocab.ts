@@ -175,9 +175,31 @@ export const pairSubcategory = (
  * vendor giving money back for returned or short goods: approving one
  * SUBTRACTS stock and spend and never rolls a price
  * (docs/us-market-readiness.md A8). Its amounts are stored positive.
+ *
+ * A payslip (nómina / recibo de salarios / pay stub, or the gestoría's
+ * monthly summary sheet — docs/client-feedback-2026-11-plan.md #16) is not
+ * a purchase: it carries no lines and no purchase tax, and approving it
+ * files ONE expense tagged `STAFF_TAG` for the employer cost. Figures
+ * only — never a name, an id or an account number (docs/security.md).
  */
-export const docTypeSchema = z.enum(["invoice", "delivery_note", "credit_memo"]);
+export const docTypeSchema = z.enum(["invoice", "delivery_note", "credit_memo", "payslip"]);
 export type DocType = z.infer<typeof docTypeSchema>;
+
+/**
+ * The expense tag a payslip is filed under, in the approving person's UI
+ * language. Tags are free text (expenses.tag), so Labour % recognises a
+ * staff expense by its FOLDED tag against `STAFF_TAG_KEYS` — which also
+ * catches the "Personal" / "Staff" / "Nóminas" tags owners already type
+ * by hand (seeds, demo profiles).
+ */
+export const STAFF_TAG: Record<Locale, string> = { es: "Personal", en: "Staff" };
+export const STAFF_TAG_KEYS: readonly string[] = [
+  "staff", "personal", "payroll", "labor", "labour", "wages", "salaries",
+  "nomina", "nominas", "salarios", "sueldos", "sueldos y salarios",
+];
+// Not "seguridad social" / "seguros sociales": the employer's social
+// security is already INSIDE a payslip's employer cost, so a tag for the
+// TC1 / RNT payment would count it twice.
 
 // ── Taxes on purchase documents (docs/client-feedback-2026-11-plan.md #7) ──
 /**

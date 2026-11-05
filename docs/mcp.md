@@ -96,12 +96,15 @@ decision does not block step 1 of the rollout.
 | `listIngredientsByCategory` | yes | count + stock value on the first row; rows capped by the output limit |
 | `getPriceChanges` | yes | |
 | `getDishCosts` | yes | |
-| `getRecentInvoices` | yes | approved only, as today |
-| `getInvoiceLineItems` | yes | |
+| `getRecentInvoices` | yes | approved only, as today; `net` / `tax` (all printed taxes) when the document printed a totals block |
+| `getInvoiceLineItems` | yes | `net` / `tax` per line when the block exists; `tax` only when the rate attribution is `confirmed` |
+| `getTaxSummary` | yes | `finance:read`; purchase tax by rate for a quarter / year, the Pulse tax card's number (`invoiceView.ts` `taxesPaid`, shared with `GET /taxes`); period and totals on the first row |
+| `getFoodBeverageCost` | yes | `finance:read`; food cost % and beverage % over a range or dates (≤ 366 days, `cappedFrom`, `truncated`), through `@teremu/shared` `reconcile.ts` / `spend.ts` — the Pulse cards' functions, delivery-date consolidation included |
 | `getVendors` | yes | |
 | `getCounts` | yes | |
 | `getAppHelp` | yes | static help; answers "how do I upload" too, and its upload entry carries the `/scan` URL so a member without `scan:write` still gets the link |
 | `getRevenue`, `getExpenses` | yes | `finance:read` |
+| (payslips) | — | a `payslip` document (#16) carries figures only (period, employees, gross, net, employer cost) and no lines or vendor; invoice rows, `search` and `fetch` must expose those figures and nothing else — never its page image |
 | `getRestaurantNotes` | yes | owner-written text |
 | `listMenuItems` | yes | |
 | `getRestaurantListing` | **no** | live Google Places call with its own paid daily cap (`assistantPlaces`); not reachable from third-party bots |

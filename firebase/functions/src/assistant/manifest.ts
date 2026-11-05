@@ -113,8 +113,10 @@ export const manifest = {
   // 16k is sized for a smaller tool set, so the budget is raised here and
   // still asserted at startup. Raised to 19k with listIngredientsByCategory
   // (17.9k used then), leaving room for the tax / beverage-cost rows
-  // planned next (docs/client-feedback-2026-11-plan.md §5).
-  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 19_000 },
+  // planned next (docs/client-feedback-2026-11-plan.md §5). Raised to 20k
+  // when those landed (getTaxSummary, getFoodBeverageCost and net / tax
+  // on the invoice rows, the period / truncation prompt line: ~19.4k used).
+  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 20_000 },
   tools,
 } satisfies Manifest;
 

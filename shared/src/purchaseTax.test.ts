@@ -49,6 +49,15 @@ describe("sumTaxesPaid", () => {
     ]);
   });
 
+  it("counts purchase types only (invoice, credit memo; absent = invoice) — any other type is out", () => {
+    const docs = [
+      doc({ docType: undefined, taxes: [vat(10, 100, 10)] }),
+      // Not a purchase, whatever it carries (a payslip, or a type added later).
+      doc({ docType: "payslip" as TaxDocLike["docType"], taxes: [vat(21, 1000, 210)] }),
+    ];
+    expect(sumTaxesPaid(docs, "2026-10-01", "2026-12-31")).toMatchObject({ amount: 10, documents: 1 });
+  });
+
   it("a dateless document lands on the restaurant's day, not UTC's (quarter boundary)", () => {
     // 2026-10-01 03:00 UTC is still 30 September in Los Angeles.
     const createdAt = Date.UTC(2026, 9, 1, 3, 0);

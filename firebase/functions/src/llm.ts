@@ -516,19 +516,29 @@ function repairJson(text: string): string {
  * the payload logged, since otherwise the next occurrence is a stack
  * trace with no evidence.
  */
-export function parseModelJson(raw: string): unknown {
+export function parseModelJson(raw: string, label?: string): unknown {
   const match = raw.match(/[[{][\s\S]*[\]}]/);
   if (!match) throw new Error("Model returned no JSON");
+  // A document reply (labels "ocr" / "ocr-text") can name people — a
+  // payslip lists every employee (#16) — so its text never reaches the
+  // logs: its length and a short hash identify it instead.
+  const evidence = (n: number) =>
+    label && SENSITIVE_LABELS.has(label)
+      ? { label, length: match[0].length, sha256: createHash("sha256").update(match[0]).digest("hex").slice(0, 16) }
+      : { snippet: match[0].slice(0, n) };
   try {
     return JSON.parse(match[0]);
   } catch {
     try {
       const value = JSON.parse(repairJson(match[0]));
-      logger.warn("llm_json_repaired", { snippet: match[0].slice(0, 400) });
+      logger.warn("llm_json_repaired", evidence(400));
       return value;
     } catch (err) {
-      logger.error("llm_json_unparseable", { snippet: match[0].slice(0, 1500) });
+      logger.error("llm_json_unparseable", evidence(1500));
       throw err;
     }
   }
 }
+
+/** Labels whose replies are documents' contents (never logged verbatim). */
+const SENSITIVE_LABELS = new Set(["ocr", "ocr-text"]);

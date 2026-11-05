@@ -63,6 +63,7 @@ e2e/
     ├── pulse/               # revenue entry → pantry depletion
     ├── scan/                # the golden path: scan → triage → approve; batch import (drop → pre-check → summary → Triage batch filter)
     ├── triage/              # dismiss → restore → approve as expense; albarán ↔ factura reconciliation;
+    │                        #   payroll sheet → payslip figures → Staff expense → Labour % card;
     │                        #   link a line to an existing ingredient ("Nuevo" → picker → alias);
     │                        #   first-approval main-currency prompt (fresh location);
     │                        #   empty queue → connect an inbox → the email card in Settings
@@ -142,6 +143,12 @@ Authenticated specs must therefore import `{ test, expect }` from
   exist and that approval moved the numbers — never a specific vendor or item.
   The one-shot runner forces the mock via `TEREMU_TEST_MOCKS=1`; a run against
   your own already-running emulators uses whatever they were started with.
+  The one deterministic exception is a **payslip**: a page whose top-left
+  corner is a solid magenta tab (`docs/samples/dummy/payslip-summary-*.jpg`,
+  rendered by `scripts/demo-receipts/payslip.ts`) makes the mock return a
+  payslip with fixed figures (`MOCK_PAYSLIP` in `firebase/functions/src/ocr.ts`).
+  It is a pixel mark because the app re-encodes every capture before upload,
+  so neither a file name nor JPEG metadata survives.
 
 ## Real-data specs (opt-in, not in the gate)
 

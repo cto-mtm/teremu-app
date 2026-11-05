@@ -74,6 +74,16 @@ const es = {
     drinks: 'sobre ventas de bebidas',
     total: 'sobre ventas totales',
   },
+  // Labour % card (#16): gastos de Personal (las nóminas por su coste
+  // empresa, más lo que se apunte a mano con esa etiqueta) ÷ ventas.
+  labourCostIn: 'Personal · {period}',
+  labourBasis: 'coste empresa ÷ ventas',
+  labourInfo: {
+    title: '% de personal',
+    p1: 'Lo que cuesta tu equipo (el coste empresa de las nóminas aprobadas en Revisar, más lo que apuntes a mano con la etiqueta Personal o Nóminas) dividido entre las ventas del periodo.',
+    p2: 'Cada nómina se reparte entre los días del mes que cubre: si el periodo elegido solo incluye parte de ese mes, cuenta esa parte.',
+    p3: 'La Seguridad Social a cargo de la empresa ya va dentro del coste empresa: no la apuntes aparte como gasto de Personal, o contará dos veces.',
+  },
   pantryValue: 'Valor en despensa',
   foodCostTitle: 'Costo de comida %',
   foodCostBand: 'banda objetivo 28–35 %',
@@ -239,6 +249,14 @@ const en: typeof es = {
   beverageBasis: {
     drinks: 'of drinks sales',
     total: 'of total sales',
+  },
+  labourCostIn: 'Labor % · {period}',
+  labourBasis: 'employer cost ÷ sales',
+  labourInfo: {
+    title: 'Labor %',
+    p1: 'What your team costs (the employer cost of the payroll documents approved in Review, plus anything you log by hand under a Staff or Payroll tag) divided by the period’s sales.',
+    p2: 'Each payroll document is spread over the days of the month it covers: when the selected period holds only part of that month, only that part counts.',
+    p3: 'Employer payroll taxes are already inside the employer cost: do not log them again as a Staff expense, or they count twice.',
   },
   pantryValue: 'Pantry value',
   foodCostTitle: 'Food cost %',

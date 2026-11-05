@@ -6,6 +6,7 @@ import {
   currencySchema,
   docTypeSchema,
   extractionPathSchema,
+  PAYSLIP_PERIOD,
   fxSourceSchema,
   invoiceSourceSchema,
   invoiceStatusSchema,
@@ -130,6 +131,24 @@ export type RecipeLine = z.infer<typeof recipeLineSchema>;
 // ── Firestore document shapes (plain JSON, ms-epoch numbers) ────────
 // (docTypeSchema comes from @teremu/shared, re-exported above.)
 
+/**
+ * A payslip's figures (docs/client-feedback-2026-11-plan.md #16) — the
+ * ONLY thing a payslip document keeps: no names, ids, NIF / SSN or bank
+ * accounts, ever (docs/security.md). Strict: an unknown key is a 400, so a
+ * client can never smuggle per-employee data into the record.
+ */
+const payslipMoney = () => z.number().min(0).max(100_000_000);
+export const payslipFiguresSchema = z
+  .object({
+    period: z.string().regex(PAYSLIP_PERIOD).nullable(),
+    employeeCount: z.number().int().min(0).max(100_000).nullable(),
+    gross: payslipMoney().nullable(),
+    netPaid: payslipMoney().nullable(),
+    employerCost: payslipMoney().nullable(),
+  })
+  .strict();
+export type PayslipFiguresDoc = z.infer<typeof payslipFiguresSchema>;
+
 export const invoiceDocSchema = z.object({
   status: invoiceStatusSchema,
   // .catch so pre-docType documents read as regular invoices.
@@ -245,6 +264,10 @@ export const invoiceDocSchema = z.object({
   // Set when the bill was approved AS AN EXPENSE (non-food): the invoice
   // stays for the record but is excluded from pantry/food-cost math.
   expenseTag: z.string().nullable().optional(),
+  // docType "payslip" only: the figures OCR read (the reviewer's, once
+  // approved). The document then has no lines and no tax block; its
+  // `total` is the expense amount (payslipAmount).
+  payslip: payslipFiguresSchema.optional(),
   // Reconciliation resolution (delivery notes only): a manual link to a
   // specific invoice overrides the auto-matcher; handled hides the row.
   reconInvoiceId: z.string().nullable().optional(),
@@ -469,6 +492,9 @@ export const expenseDocSchema = z.object({
   // rate correction on that bill restates this amount. Absent = manual
   // entry, or diverted before the link existed.
   invoiceId: z.string().optional(),
+  // A payslip's expense (#16): the month it covers, so Labour % spreads it
+  // over that month's days (@teremu/shared labourCost).
+  period: z.string().regex(PAYSLIP_PERIOD).optional(),
 });
 export type ExpenseDoc = z.infer<typeof expenseDocSchema>;
 
@@ -485,6 +511,12 @@ export const approveAsExpenseSchema = z.object({
   // so the expense lands in base (docs/multi-currency.md).
   currency: currencySchema.optional(),
   fx: fxDecisionSchema.omit({ pickedBy: true }).optional(),
+  // The reviewer's document type. Absent = keep the stored one (older
+  // clients). Anything but "payslip" drops a payslip's figures.
+  docType: docTypeSchema.optional(),
+  // A payslip (#16): the reviewer's figures. The expense amount is derived
+  // from them server-side (employer cost, else gross) — never sent.
+  payslip: payslipFiguresSchema.optional(),
 });
 
 // ── Membership & granular permissions ───────────────────────────────

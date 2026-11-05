@@ -25,6 +25,7 @@ import {
 } from "./models.js";
 import type { CountryPack } from "./countries/types.js";
 import { blockForLines, completeTaxBlock, hasTaxBlock } from "./taxes.js";
+import { PAYSLIP_PERIOD, payslipAmount, payslipWarnings, periodEnd, todayIn, type PayslipFigures } from "@teremu/shared";
 
 // "meat: beef|pork|lamb|cured_meats; poultry: chicken|…" — the taxonomy
 // rendered for the prompt straight from the shared vocabulary, so the
@@ -34,14 +35,14 @@ const SUBCATEGORY_GUIDE = Object.entries(SUBCATEGORIES)
   .map(([cat, subs]) => `${cat}: ${subs.join("|")}`)
   .join("; ");
 
-const EXTRACTION_PROMPT = `You are an expert at reading the documents a restaurant is billed with (vendor invoices, delivery notes, receipts, rent and utility bills), including crumpled, handwritten, or poorly printed ones.
+const EXTRACTION_PROMPT = `You are an expert at reading the documents a restaurant is billed with (vendor invoices, delivery notes, receipts, rent and utility bills) and its payroll documents (payslips, payroll summaries), including crumpled, handwritten, or poorly printed ones.
 
 FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdown fences, no commentary) in exactly this shape:
 
 {
-  "kind": "one of: receipt (any document that bills or charges the business: a purchase receipt, vendor invoice or delivery note, and also rent receipts, utility and fuel bills, professional fees, subscriptions), other (anything that is not such a document: people, food photos, menus, screenshots, blank pages)",
+  "kind": "one of: receipt (any document that bills or charges the business: a purchase receipt, vendor invoice or delivery note, and also rent receipts, utility and fuel bills, professional fees, subscriptions, and payroll documents — payslips and payroll summaries), other (anything that is not such a document: people, food photos, menus, screenshots, blank pages)",
   "title": "the document's own heading as printed (e.g. FACTURA, Factura simplificada, ALBARÁN, Albarán valorado, Nota de entrega, Invoice, Packing slip, Delivery note, Abono), or null",
-  "docType": "one of: invoice (factura / bill / ticket / receipt — the vendor charging money), delivery_note (albarán / packing slip / nota de entrega / delivery note — goods handed over, to be billed later; an albarán VALORADO shows prices and is STILL a delivery note), credit_memo (abono / factura rectificativa / credit note / credit memo / return — the vendor crediting money back; report its quantities and amounts as POSITIVE numbers)",
+  "docType": "one of: invoice (factura / bill / ticket / receipt — the vendor charging money), delivery_note (albarán / packing slip / nota de entrega / delivery note — goods handed over, to be billed later; an albarán VALORADO shows prices and is STILL a delivery note), credit_memo (abono / factura rectificativa / credit note / credit memo / return — the vendor crediting money back; report its quantities and amounts as POSITIVE numbers), payslip (nómina / recibo de salarios / recibo de nómina / payslip / pay stub / earnings statement, or a payroll SUMMARY covering every employee: resumen de nóminas, the gestoría's monthly payroll sheet, a payroll register / payroll journal)",
   "confidence": 0.9,
   "vendor": "vendor or supplier business name, or null",
   "vendorTaxId": "the SELLER's tax id exactly as printed (CIF / NIF / NIE / VAT number / EIN / RIF), or null",
@@ -57,11 +58,13 @@ FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdo
   "discount": null,
   "taxes": [ { "rate": 10, "base": 0.00, "amount": 0.00, "kind": "one of: vat, sales, surcharge, withholding, other" } ],
   "linePricesIncludeTax": false,
-  "total": 0.00
+  "total": 0.00,
+  "payslip": null
 }
 
 Rules:
 - If "kind" is "other", set lineItems to [] and everything else to null — do NOT invent data.
+- PAYSLIPS ("docType" "payslip"): report FIGURES ONLY, in "payslip": { "period": "the month the pay covers as YYYY-MM", "employeeCount": the number of employees the document covers (a summary sheet prints it; 1 for a single payslip; null if unclear), "gross": total gross pay (total devengado / gross pay / gross earnings), "netPaid": total net paid to the employees (líquido a percibir / líquido total / net pay), "employerCost": gross pay PLUS the employer's own social security or payroll taxes (coste empresa / total coste empresa / coste total; on a US register: gross + employer taxes such as employer FICA, FUTA, SUTA) — null when the document does not print or add up to it }. A summary sheet's TOTAL row, never one employee's row. Set "lineItems" to [], "taxes" to [], "vendor", "vendorTaxId", "buyer" and "buyerTaxId" to null, "subtotal" and "discount" to null, and "total" to the employer cost (else the gross). NEVER copy any person's name, employee number, NIF / NIE / DNI / SSN, social security number, IBAN or bank account, address or any other personal detail anywhere in the reply — not in "title" either (write just "Nómina" / "Payslip"). For every other document "payslip" is null.
 - "vendorTaxId" / "buyerTaxId": copy each party's tax id from that party's own block (letters, digits and dashes as printed); null when the document prints none for that party. Never copy one party's id into the other's field.
 - "confidence" is how sure you are about the classification AND the extraction overall (0 to 1).
 - "docType" follows what the document CALLS itself, not whether it shows prices: a vendor on monthly billing delivers on priced albaranes for weeks and sends one factura at month end, and that factura is the only one that charges. Copy the heading into "title"; still extract every line and price an albarán prints. A document with no invoice heading that labels its number as a delivery-note number (a field label, or the header of the number column) is a delivery note too, even with till totals (TOTAL / CASH / CHANGE) printed; a heading that names both a delivery note and an invoice is an invoice.
@@ -111,6 +114,9 @@ export interface OcrResult {
   discount?: number | null;
   taxes?: TaxLine[];
   linePricesIncludeTax?: boolean;
+  /** docType "payslip" only (#16): the figures — and nothing else about
+   * the people on it. Such a result has no lines, no vendor, no taxes. */
+  payslip?: PayslipFigures;
   unreadable?: boolean;
   notDocument?: boolean;
 }
@@ -275,10 +281,35 @@ function buildSchemas(convention: NumberConvention) {
     linePricesIncludeTax: z.boolean().catch(false),
     // A credit memo's printed total may carry a sign; the magnitude is stored.
     total: num().transform((n) => Math.abs(n)).catch(0),
+    // A payslip's figures (#16). Required on the wire like the tax ids; a
+    // reply recorded before it existed (or any non-payslip) reads as null.
+    payslip: z
+      .object({
+        period: z.preprocess(periodFromModel, z.string().regex(PAYSLIP_PERIOD).nullable()).catch(null),
+        employeeCount: num().pipe(z.number().int().min(0).max(100_000)).nullable().catch(null),
+        gross: magnitude().nullable().catch(null),
+        netPaid: magnitude().nullable().catch(null),
+        employerCost: magnitude().nullable().catch(null),
+      })
+      .nullable()
+      .catch(null),
   });
   return { line, response };
 }
 type OcrResponse = z.infer<ReturnType<typeof buildSchemas>["response"]>;
+
+/** "2026-10", "2026-10-31", "10/2026", "10-2026" → "2026-10"; anything
+ * else → null (the reviewer types it). */
+export function periodFromModel(value: unknown): unknown {
+  if (value == null) return null;
+  if (typeof value !== "string") return value;
+  const v = value.trim();
+  let m = v.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}`;
+  m = v.match(/^(\d{1,2})[-/.](\d{4})$/);
+  if (m) return `${m[2]}-${m[1].padStart(2, "0")}`;
+  return null;
+}
 
 /**
  * Country-pack aliases ("Bs.D" → "VES") applied to the RAW reply before
@@ -321,6 +352,17 @@ function applyDateOrder(raw: unknown, order: "DMY" | "MDY" = "DMY"): unknown {
 // notes it covers); one that says "albarán" and not "factura" is a
 // delivery note, priced or not.
 const INVOICE_TITLE = /\b(factura|invoice|bill|ticket|recibo|receipt|fattura|rechnung|facture)\b/i;
+// A payroll heading (#16). "Recibo de salarios" carries the word recibo,
+// so it is tested BEFORE the invoice words. A bare "payroll" is left to
+// the model ("ADP Payroll Fees" is a bill); only the payroll documents
+// themselves are named here.
+const PAYSLIP_TITLE =
+  /(\bn[oó]minas?\b|\bpay ?slips?\b|\bpay ?stubs?\b|\bpayroll (?:summary|register|journal)\b|\bearnings statement\b|\brecibos? de (?:salarios?|n[oó]mina)|\bresumen de costes\b|\bcoste empresa\b)/i;
+// A heading that also names a fee, a service or an invoice is someone
+// billing FOR payroll (the gestoría, ADP), not the payroll.
+const FEE_TITLE = /\b(factura|invoice|fees?|honorarios|servicios|services)\b/i;
+/** A payroll heading that is not a bill for payroll work. */
+const isPayrollHeading = (text: string): boolean => PAYSLIP_TITLE.test(text) && !FEE_TITLE.test(text);
 const DELIVERY_TITLE = /\b(albar[aá]n|albaranes|nota de entrega|packing (?:slip|list)|delivery (?:note|slip|docket)|bon de livraison|remisi[oó]n|lieferschein|bolla)\b/i;
 
 /**
@@ -333,6 +375,9 @@ const DELIVERY_TITLE = /\b(albar[aá]n|albaranes|nota de entrega|packing (?:slip
  */
 export function docTypeFromTitle(title: string | null | undefined, model: DocType): DocType {
   if (model === "credit_memo" || !title) return model;
+  if (isPayrollHeading(title)) return "payslip";
+  // The model's payslip under a fee / invoice heading is a bill for payroll work.
+  if (model === "payslip") return FEE_TITLE.test(title) ? "invoice" : model;
   if (INVOICE_TITLE.test(title)) return "invoice";
   if (DELIVERY_TITLE.test(title)) return "delivery_note";
   return model;
@@ -430,6 +475,47 @@ export function resolveVendor(
   return { vendor: parsed.vendor, vendorTaxId, warnings: [] };
 }
 
+/**
+ * A payslip's result (#16): FIGURES ONLY. Every field the model may have
+ * filled with a person's data — vendor, buyer, tax ids, lines, the title —
+ * is dropped here, whatever the reply said, so nothing per-employee ever
+ * reaches the invoice document. The total is the expense amount.
+ */
+function payslipResult(parsed: OcrResponse): OcrResult {
+  const p = parsed.payslip;
+  const figures: PayslipFigures = {
+    period: p?.period ?? (parsed.date ? parsed.date.slice(0, 7) : null),
+    employeeCount: p?.employeeCount ?? null,
+    gross: p?.gross ?? null,
+    netPaid: p?.netPaid ?? null,
+    employerCost: p?.employerCost ?? null,
+  };
+  // A reply that put the money in "total" but not in the figures: that
+  // is the employer cost the prompt asked for.
+  if (figures.gross == null && figures.employerCost == null && parsed.total > 0) figures.employerCost = parsed.total;
+  return payslipOcrResult(figures, { date: parsed.date, confidence: parsed.confidence, currency: parsed.currency });
+}
+
+/** THE payslip OcrResult — read or mocked: figures, and nothing else. */
+function payslipOcrResult(
+  figures: PayslipFigures,
+  meta: Pick<OcrResult, "date" | "confidence" | "currency">,
+): OcrResult {
+  return {
+    vendor: null,
+    vendorTaxId: null,
+    warnings: payslipWarnings(figures),
+    date: meta.date,
+    docType: "payslip",
+    lineItems: [],
+    total: payslipAmount(figures),
+    confidence: meta.confidence,
+    currency: meta.currency,
+    printedFxRate: null,
+    payslip: figures,
+  };
+}
+
 function sanitize(
   parsed: OcrResponse,
   knownIngredients: string[],
@@ -437,6 +523,8 @@ function sanitize(
   notVendorNames: string[] = [],
   aliasNames: Record<string, string> = {},
 ): OcrResult {
+  const docType = docTypeFromTitle(parsed.title, parsed.docType);
+  if (docType === "payslip") return payslipResult(parsed);
   const { vendor, vendorTaxId, warnings } = resolveVendor(parsed, restaurant, notVendorNames);
   // AI catalog matching: when the model recognized an existing product,
   // adopt the canonical name so approval merges instead of duplicating
@@ -490,7 +578,7 @@ function sanitize(
     vendorTaxId,
     ...(warnings.length ? { warnings } : {}),
     date: parsed.date,
-    docType: docTypeFromTitle(parsed.title, parsed.docType),
+    docType,
     lineItems: items,
     total: printedTotal > 0 ? printedTotal : +items.reduce((s, l) => s + l.total, 0).toFixed(2),
     confidence: parsed.confidence,
@@ -521,6 +609,7 @@ export async function extractInvoice(
 ): Promise<OcrResult> {
   if (!llmEnabled(backend)) {
     logger.warn("LLM backend not configured — returning mock OCR extraction");
+    if (imagesBase64[0] && (await hasPayslipMark(imagesBase64[0]))) return mockPayslip(context);
     return mockExtraction(context);
   }
 
@@ -588,7 +677,8 @@ function contextPrompt(context: ExtractionContext): string {
 export function toResult(raw: string, context: ExtractionContext): OcrResult {
   const { response } = schemasFor(conventionFor(context.baseCurrency));
   const parsed = response.parse(
-    applyDateOrder(applyCurrencyAliases(parseModelJson(raw), context.pack?.currencyAliases), context.pack?.dateOrder),
+    // Labelled: a document reply is never logged verbatim (a payslip names people).
+    applyDateOrder(applyCurrencyAliases(parseModelJson(raw, "ocr"), context.pack?.currencyAliases), context.pack?.dateOrder),
   );
   if (parsed.error)
     return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0, printedFxRate: null, unreadable: true };
@@ -644,6 +734,8 @@ export async function extractInvoiceFromText(text: string, context: ExtractionCo
     if (!AMOUNT.test(clipped)) {
       return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0.9, printedFxRate: null, notDocument: true };
     }
+    // A payroll heading in the text reads as a payslip offline too (#16).
+    if (isPayrollHeading(clipped.slice(0, 600))) return mockPayslip(context);
     return mockExtraction(context, seededRandom(clipped));
   }
   const raw = await chatCompletion(
@@ -709,6 +801,59 @@ function mockExtraction(context: ExtractionContext, random: () => number = Math.
     currency: baseCurrency,
     printedFxRate: null,
   };
+}
+
+/**
+ * The offline payslip (#16): the figures of a fictional gestoría summary
+ * for LAST month, always the same, so tests and the e2e spec can assert
+ * them. Never a name — there is none to leave out.
+ */
+export const MOCK_PAYSLIP: Omit<PayslipFigures, "period"> = {
+  employeeCount: 4,
+  gross: 9800,
+  netPaid: 7889.6,
+  employerCost: 13034,
+};
+function mockPayslip(context: ExtractionContext): OcrResult {
+  const today = todayIn(context.timezone ?? null);
+  const [y, m] = today.split("-").map(Number);
+  const period = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  return payslipOcrResult(
+    { period, ...MOCK_PAYSLIP },
+    { date: periodEnd(period), confidence: 1, currency: context.baseCurrency ?? DEFAULT_CURRENCY },
+  );
+}
+
+/**
+ * The offline mock's ONE deterministic switch for page images: a page
+ * whose top-left corner is a solid magenta tab (#FF00FF, the fictional
+ * sheets in docs/samples/dummy/payslip-*.jpg) reads as a payslip. A pixel
+ * mark, not a file name or a JPEG comment, because the app re-encodes
+ * every capture before upload (compress.ts) and only pixels survive it.
+ * Mock mode only — a real model never sees this.
+ */
+export async function hasPayslipMark(b64: string): Promise<boolean> {
+  try {
+    const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+    const img = await loadImage(Buffer.from(b64, "base64"));
+    const side = Math.max(4, Math.round(Math.min(img.width, img.height) * 0.04));
+    const canvas = createCanvas(side, side);
+    const ctx = canvas.getContext("2d");
+    // The tab's inner square (2–6 % in from the corner), shrunk to side².
+    const at = Math.round(Math.min(img.width, img.height) * 0.02);
+    ctx.drawImage(img, at, at, side, side, 0, 0, side, side);
+    const px = ctx.getImageData(0, 0, side, side).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      r += px[i];
+      g += px[i + 1];
+      b += px[i + 2];
+    }
+    const n = px.length / 4;
+    return r / n > 200 && g / n < 70 && b / n > 200;
+  } catch {
+    return false;
+  }
 }
 
 /** A deterministic PRNG seeded from a string (FNV-1a → mulberry32). */

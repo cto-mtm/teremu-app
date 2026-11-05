@@ -23,6 +23,21 @@ export const script: MockScript = {
   cervezas: [toolCall("listIngredientsByCategory", { subcategory: "beer", inStockOnly: true }), text("Estas son las **cervezas** que tienes en stock.")],
   facturas: [toolCall("getRecentInvoices", {}), text("Estas son las últimas facturas aprobadas.")],
   invoices: [toolCall("getRecentInvoices", {}), text("These are the latest approved invoices.")],
+  // The invoice id is the one test/assistant.test.ts seeds on purpose.
+  "lineas de la factura": [toolCall("getInvoiceLineItems", { id: "factura-iva" }), text("Estas son las líneas de esa factura, con neto e impuesto.")],
+  "iva he pagado": [toolCall("getTaxSummary", { period: "quarter" }), text("Este es el **IVA soportado** de este trimestre, por tipo.")],
+  "iva este año": [toolCall("getTaxSummary", { period: "year" }), text("Este es el IVA soportado del año, por tipo.")],
+  // A past quarter: any day inside it names it.
+  "iva del tercer trimestre": [toolCall("getTaxSummary", { period: "quarter", day: "2026-08-15" }), text("IVA soportado del tercer trimestre, por tipo.")],
+  "tax have i paid": [toolCall("getTaxSummary", { period: "quarter" }), text("This is the **purchase tax** you paid this quarter, by rate.")],
+  "beverage cost": [toolCall("getFoodBeverageCost", {}), text("Your **beverage cost** this month, beside food cost.")],
+  "de bebida": [toolCall("getFoodBeverageCost", {}), text("Tu **costo de bebida** este mes, junto al costo de comida.")],
+  // Fixed periods for the delivery-date and cap cases in test/assistant.test.ts.
+  "comida de octubre": [toolCall("getFoodBeverageCost", { from: "2026-10-01", to: "2026-10-31" }), text("Costo de comida y bebida de octubre.")],
+  "comida de noviembre": [toolCall("getFoodBeverageCost", { from: "2026-11-01", to: "2026-11-30" }), text("Costo de comida y bebida de noviembre.")],
+  "comida desde 2020": [toolCall("getFoodBeverageCost", { from: "2020-01-01" }), text("Costo de comida desde 2020, hasta donde llega tu plan.")],
+  "lineas del ticket": [toolCall("getInvoiceLineItems", { id: "ticket-bruto" }), text("Estas son las líneas del ticket, en neto.")],
+  "bebida del trimestre": [toolCall("getFoodBeverageCost", { range: "quarter" }), text("Costo de bebida del trimestre, como en el Panel.")],
   proveedores: [toolCall("getVendors", { limit: 10 }), text("Estos son tus proveedores por gasto total.")],
   "cuanto llevo": [toolCall("getCounts", {}), text("Esto es lo que llevas registrado.")],
   "escaneos me quedan": [text("Te quedan escaneos este mes según tu plan — mira el dato de arriba; al agotarlos, sube de plan en Ajustes.")],

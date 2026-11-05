@@ -437,7 +437,9 @@ onUnmounted(() => {
           class="card flex items-center justify-between py-3 hover:border-ember/40"
         >
           <div>
-            <div class="text-sm font-medium">{{ inv.vendorName ?? t('triage.detail.invoiceFallback') }}</div>
+            <div class="text-sm font-medium">
+              {{ inv.docType === 'payslip' ? t('triage.detail.payslip.title') : (inv.vendorName ?? t('triage.detail.invoiceFallback')) }}
+            </div>
             <div class="text-xs text-smoke">
               {{ inv.invoiceDate ? d(new Date(inv.invoiceDate + 'T12:00:00'), 'short') : '' }}
             </div>

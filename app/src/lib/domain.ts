@@ -6,6 +6,12 @@ import { convertQty } from './units'
 import { addDays, bucketIndex, docDay, type RangeWindow } from './range'
 import {
   CATEGORY_GROUPS,
+  eachSpendLine,
+  foodSpend,
+  invoiceSign,
+  isFoodInvoice,
+  netFactor,
+  signedLineTotal,
   categoryGroup,
   type CategoryGroup,
   expandUsage,
@@ -14,7 +20,6 @@ import {
   ingredientKeys,
   isDish,
   nameSimilarity,
-  netPrice,
   normalizeName,
   pairSubcategory,
   plateCost,
@@ -23,6 +28,9 @@ import {
   subMultiplier,
   stockValue,
   SUBCATEGORIES,
+  type ReconciliationRow as SharedReconciliationRow,
+  type RealtimeSpend as SharedRealtimeSpend,
+  type ValuedNote as SharedValuedNote,
 } from '@teremu/shared'
 
 export { foldName, ingredientKeys, normalizeName, vendorKey }
@@ -30,470 +38,32 @@ export { foldName, ingredientKeys, normalizeName, vendorKey }
 /** Milliseconds in one day — shared constant for all time math below. */
 const DAY_MS = 86_400_000
 
-/**
- * A FOOD invoice: approved, not diverted to a tagged expense, and not a
- * delivery note (the matching factura carries the money — counting both
- * would double everything). Every pantry / food-cost / vendor-spend
- * aggregation filters on this.
- */
-export const isFoodInvoice = (inv: Invoice): boolean =>
-  inv.status === 'approved' && !inv.expenseTag && inv.docType !== 'delivery_note'
+// Purchase-spend primitives (isFoodInvoice, invoiceSign,
+// signedLineTotal, netFactor, foodSpend) and the food-vs-beverage walk
+// (lineCategory, eachSpendLine, beverageSpend, drinksRevenue,
+// beverageCost) live in @teremu/shared (shared/src/spend.ts), so the
+// API's assistant answers with the Pulse card's numbers. Re-exported for
+// the app's imports.
+export {
+  beverageCost,
+  beverageSpend,
+  drinksRevenue,
+  eachSpendLine,
+  foodSpend,
+  invoiceSign,
+  isFoodInvoice,
+  lineCategory,
+  netFactor,
+  signedLineTotal,
+} from '@teremu/shared'
 
-/** +1 for a purchase, −1 for a credit memo: its amounts are stored as
- * positive magnitudes and every spend sum applies the sign here
- * (docs/us-market-readiness.md A8). */
-export const invoiceSign = (inv: Pick<Invoice, 'docType'>): 1 | -1 => (inv.docType === 'credit_memo' ? -1 : 1)
-/** A document's total as money in or out of the restaurant (null total = 0). */
-export const signedTotal = (inv: Pick<Invoice, 'docType' | 'total'>): number => (inv.total ?? 0) * invoiceSign(inv)
-/** A line's total with its document's sign. */
-export const signedLineTotal = (inv: Pick<Invoice, 'docType'>, line: Pick<LineItem, 'total'>): number =>
-  line.total * invoiceSign(inv)
-
-// ── Delivery-note reconciliation (albarán ↔ factura) ────────────────
-
-export interface ReconciliationRow {
-  note: Invoice
-  match: Invoice | null
-  status: 'matched' | 'price_mismatch' | 'unmatched'
-  diffs: { name: string; notePrice: number; invoicePrice: number }[]
-  /** Unmatched only: the same-vendor factura that came closest, so Triage
-   * can offer it as a one-tap link. `gapPct` is how far the note's value
-   * sits from it (+ = the note is bigger), `overlap` the share of the
-   * note's lines that also appear on it. */
-  nearMiss?: { invoice: Invoice; gapPct: number; overlap: number }
-}
-
-// A factura may consolidate deliveries from this far back…
-const RECON_LOOKBACK_DAYS = 120
-// …but never a delivery made after it (a few days of slack for the date
-// a vendor prints vs the date the goods actually landed).
-const RECON_LOOKAHEAD_DAYS = 3
-// How far a value may sit from the factura that bills it, per unit of
-// evidence: a printed line is exact (2%, the same band priceDiffs uses),
-// a line valued at the pantry's last price is an estimate (15%), and a
-// few units of slack absorb rounding and a deposit line.
-const FIRM_BAND = 0.02
-const SOFT_BAND = 0.15
-const BAND_FLOOR = 5
-// With most of a note's lines on the factura, the goods are evidently
-// billed there: the value only has to stay plausible.
-const OVERLAP_STRONG = 0.5
-const OVERLAP_BAND = 0.25
-// A summary factura line repeats the albarán's printed amount: only
-// rounding may separate them.
-const LISTED_BAND = 0.02
-
-/** The vendor key notes and facturas pair on: vendorKey with accents
- * folded ("JORDÀ" and "JORDA" are one vendor, not "jord") and a trailing
- * founding year dropped ("Jaume Jordà 2018 SLU" is "Jaume Jordà"). Local
- * to reconciliation — stored contact keys and /vendors URLs stay on
- * vendorKey. */
-function reconVendorKey(name: string): string {
-  const tokens = vendorKey(foldName(name)).split(' ')
-  if (tokens.length > 2 && /^(19|20)\d\d$/.test(tokens[tokens.length - 1])) tokens.pop()
-  return tokens.join(' ')
-}
-
-/** Shared line items priced differently on note vs invoice (>2%). */
-function priceDiffs(note: Invoice, invoice: Invoice): ReconciliationRow['diffs'] {
-  const invPrices = new Map(
-    invoice.lineItems.filter((l) => l.unitPrice > 0).map((l) => [normalizeName(l.name), l.unitPrice]),
-  )
-  const diffs: ReconciliationRow['diffs'] = []
-  for (const line of note.lineItems) {
-    if (line.unitPrice <= 0) continue
-    const invPrice = invPrices.get(normalizeName(line.name))
-    if (invPrice == null) continue
-    if (Math.abs(invPrice - line.unitPrice) > Math.max(0.02, line.unitPrice * 0.02)) {
-      diffs.push({ name: line.name, notePrice: line.unitPrice, invoicePrice: invPrice })
-    }
-  }
-  return diffs
-}
-
-/** Share of the note's named lines that also appear on the invoice. */
-export function lineOverlap(note: Invoice, invoice: Invoice): number {
-  const names = new Set(invoice.lineItems.map((l) => normalizeName(l.name)).filter(Boolean))
-  const mine = note.lineItems.map((l) => normalizeName(l.name)).filter(Boolean)
-  if (!mine.length || !names.size) return 0
-  return mine.filter((n) => names.has(n)).length / mine.length
-}
-
-const noonMs = (date: string | null): number | null =>
-  date ? new Date(date + 'T12:00:00').getTime() : null
-
-/** A delivery note with its lines valued: printed prices as they are,
- * unpriced lines at the pantry's last price (unit-converted), the rest
- * left at 0 and counted. `firm` is the printed money, `soft` the
- * estimated money — the matcher trusts them differently. */
-export interface ValuedNote {
-  lineItems: LineItem[]
-  total: number
-  firm: number
-  soft: number
-  unvalued: number
-}
-
-export function valueNote(note: Invoice, ingredientsById: Map<string, Ingredient>): ValuedNote {
-  let firm = 0
-  let soft = 0
-  let unvalued = 0
-  const lineItems = note.lineItems.map((line) => {
-    if (line.total > 0) {
-      firm += line.total
-      return line
-    }
-    const ing = line.ingredientId ? ingredientsById.get(line.ingredientId) : undefined
-    if (ing?.lastUnitPrice != null) {
-      const qty = line.unit === ing.unit ? line.qty : convertQty(line.qty, line.unit, ing.unit)
-      if (qty != null) {
-        const total = +(qty * ing.lastUnitPrice).toFixed(2)
-        soft += total
-        return { ...line, total }
-      }
-    }
-    unvalued += 1
-    return line
-  })
-  const total = +(firm + soft).toFixed(2)
-  // A note with no priced lines at all still has a printed total.
-  return total > 0 || !note.total
-    ? { lineItems, total, firm, soft, unvalued }
-    : { lineItems, total: note.total, firm: 0, soft: note.total, unvalued }
-}
-
-/**
- * Pair each delivery note with the invoice that COVERS it. A factura
- * claims, oldest first, the same-vendor notes dated up to 120 days
- * before it (never after it: October's factura cannot cover November's
- * deliveries, however close the dates) whose value adds up to its own
- * food value within a band sized by how sure that value is — printed
- * lines are near-exact, lines valued at the pantry's last price are
- * estimates. Failing that, the notes whose lines mostly appear on the
- * factura are evidently billed there and are claimed on a loose band;
- * then the notes a summary factura lists line by line (a line of exactly
- * the albarán's printed amount); then a single note within band. Vendors
- * pair on reconVendorKey, so accents and a founding year in the name
- * do not split one supplier in two. A note nobody can value attaches to
- * the nearest factura the valued notes left unexplained. Facturas are
- * walked in date order and a claimed note is never offered to a later
- * one, so one factura cannot absorb a whole month of deliveries it did
- * not bill. Anything left is unmatched, with the closest factura kept
- * as a near miss for Triage, and stays visible until its factura (or a
- * manual resolution) arrives. The one exception to the evidence rule:
- * a vendor's only note in reach of its only unexplained factura pairs
- * with it anyway (a lone albarán and a lone factura from the same
- * vendor are the same purchase until someone says otherwise).
- *
- * A manual link (note.reconInvoiceId) overrides the matcher; notes
- * marked handled are excluded entirely, and so are notes diverted to an
- * expense — the expense ledger already carries that money, and only
- * food facturas are candidates. Price differences on shared line items
- * (>2%) surface as diffs — that's the billing-error catch.
- */
-export function reconcileDeliveryNotes(
-  invoices: Invoice[],
-  ingredientsById: Map<string, Ingredient> = new Map(),
-): ReconciliationRow[] {
-  const notes = invoices.filter(
-    (i) =>
-      i.docType === 'delivery_note' &&
-      !i.reconHandled &&
-      !i.expenseTag &&
-      (i.status === 'approved' || i.status === 'needs_review'),
-  )
-  // Only facturas pair with an albarán: a credit memo is money back, not a bill (A8).
-  const bills = invoices.filter((i) => isFoodInvoice(i) && i.docType !== 'credit_memo' && i.vendorName)
-
-  const valued = new Map(notes.map((n) => [n.id, valueNote(n, ingredientsById)]))
-  const value = (n: Invoice) => valued.get(n.id)!.total
-  const band = (set: Invoice[], target: number): number =>
-    Math.max(
-      BAND_FLOOR,
-      target * FIRM_BAND +
-        set.reduce((s, n) => s + valued.get(n.id)!.firm * FIRM_BAND + valued.get(n.id)!.soft * SOFT_BAND, 0),
-    )
-
-  const matchOf = new Map<string, Invoice>()
-  const pool = new Map<string, Invoice[]>() // vendor key → unclaimed notes
-  for (const note of notes) {
-    // Manual link wins over the heuristic.
-    const linked = note.reconInvoiceId ? invoices.find((i) => i.id === note.reconInvoiceId) : undefined
-    if (linked) {
-      matchOf.set(note.id, linked)
-      continue
-    }
-    if (!note.vendorName) continue
-    const key = reconVendorKey(note.vendorName)
-    pool.set(key, [...(pool.get(key) ?? []), note])
-  }
-
-  const byDate = (a: Invoice, b: Invoice) => (a.invoiceDate ?? '').localeCompare(b.invoiceDate ?? '')
-  const dateGap = (a: Invoice, billTime: number | null): number => {
-    const t = noonMs(a.invoiceDate)
-    return billTime == null || t == null ? 0 : Math.abs(t - billTime)
-  }
-  const coverable = (note: Invoice, bill: Invoice): boolean => {
-    const billTime = noonMs(bill.invoiceDate)
-    const noteTime = noonMs(note.invoiceDate)
-    if (billTime == null || noteTime == null) return true
-    const ahead = noteTime - billTime
-    return ahead <= RECON_LOOKAHEAD_DAYS * DAY_MS && -ahead <= RECON_LOOKBACK_DAYS * DAY_MS
-  }
-  const sum = (set: Invoice[]) => set.reduce((s, n) => s + value(n), 0)
-
-  const sortedBills = [...bills].sort(byDate)
-  for (const bill of sortedBills) {
-    const key = reconVendorKey(bill.vendorName!)
-    const unclaimed = pool.get(key)
-    if (!unclaimed?.length) continue
-    const billTime = noonMs(bill.invoiceDate)
-    const inWindow = unclaimed.filter((n) => coverable(n, bill))
-    if (!inWindow.length) continue
-
-    const target = Math.abs(foodSpend(bill))
-    const priced = inWindow.filter((n) => value(n) > 0).sort(byDate)
-    let claimed: Invoice[] = []
-
-    // 1. Consolidated billing: the oldest notes that add up to the factura.
-    for (const note of priced) {
-      if (sum(claimed) + value(note) <= target + band([...claimed, note], target)) claimed.push(note)
-    }
-    if (Math.abs(sum(claimed) - target) > band(claimed, target)) {
-      // 2. The goods themselves: notes whose lines mostly appear on the
-      //    factura are billed there, however far the estimates drifted —
-      //    as long as together they do not exceed what it bills.
-      const evident = priced.filter((n) => lineOverlap(n, bill) >= OVERLAP_STRONG)
-      const loose = Math.max(band(evident, target), target * OVERLAP_BAND)
-      if (evident.length && sum(evident) <= target + loose) claimed = evident
-      else {
-        // 3. A summary factura lists each albarán it bills as one line of
-        //    that albarán's amount: a note whose printed value is one of
-        //    those lines is billed there, one note per line, even when
-        //    the factura's other albaranes never reached Teremu.
-        const lines = bill.lineItems.map((l) => l.total).filter((t) => t > 0)
-        const listed = priced.filter((n) => {
-          const { firm, soft } = valued.get(n.id)!
-          const at = soft > 0 ? -1 : lines.findIndex((t) => Math.abs(t - firm) <= LISTED_BAND)
-          if (at >= 0) lines.splice(at, 1)
-          return at >= 0
-        })
-        // 4. A single note the factura bills on its own.
-        const single = priced
-          .filter((n) => Math.abs(value(n) - target) <= band([n], target))
-          .sort((a, b) => Math.abs(value(a) - target) - Math.abs(value(b) - target))[0]
-        claimed = listed.length ? listed : single ? [single] : []
-      }
-    }
-    // 5. Notes nobody could value: nothing to compare, so they attach to
-    //    a factura the valued notes do not already explain — nearest date
-    //    first, one per factura once something else explains part of it.
-    const covered = sum(claimed)
-    if (target - covered > band(claimed, target) || target === 0) {
-      const unvalued = inWindow
-        .filter((n) => value(n) <= 0)
-        .sort((a, b) => dateGap(a, billTime) - dateGap(b, billTime))
-      claimed.push(...(claimed.length ? unvalued.slice(0, 1) : unvalued))
-    }
-    for (const note of claimed) matchOf.set(note.id, bill)
-    pool.set(key, unclaimed.filter((n) => !matchOf.has(n.id)))
-  }
-
-  // 6. A vendor's lone leftover note and lone unexplained factura:
-  //    nothing else accounts for either, so they belong together even
-  //    when OCR read the money or the names apart — what a person
-  //    would assume. Still never a delivery made after the factura, and
-  //    only facturas the note can reach count as its alternatives.
-  const explained = new Set([...matchOf.values()].map((b) => b.id))
-  for (const [key, remaining] of pool) {
-    if (remaining.length !== 1) continue
-    const [note] = remaining
-    const lone = sortedBills.filter((b) => reconVendorKey(b.vendorName!) === key && !explained.has(b.id) && coverable(note, b))
-    if (lone.length === 1) matchOf.set(note.id, lone[0])
-  }
-
-  return notes.map((note) => {
-    const match = matchOf.get(note.id) ?? null
-    if (match) {
-      const diffs = priceDiffs(note, match)
-      return { note, match, status: diffs.length ? ('price_mismatch' as const) : ('matched' as const), diffs }
-    }
-    const row: ReconciliationRow = { note, match: null, status: 'unmatched', diffs: [] }
-    // The closest same-vendor factura in reach: most shared lines, then
-    // the smallest value gap — the one a person would link by hand.
-    const noteKey = note.vendorName ? reconVendorKey(note.vendorName) : ''
-    const near = sortedBills
-      .filter((b) => noteKey && reconVendorKey(b.vendorName!) === noteKey && coverable(note, b))
-      .map((invoice) => {
-        const target = Math.abs(foodSpend(invoice))
-        const gapPct = target > 0 ? ((value(note) - target) / target) * 100 : 0
-        return { invoice, gapPct, overlap: lineOverlap(note, invoice) }
-      })
-      .sort((a, b) => b.overlap - a.overlap || Math.abs(a.gapPct) - Math.abs(b.gapPct))[0]
-    if (near) row.nearMiss = near
-    return row
-  })
-}
-
-/** Invoices a note could plausibly link to by hand (same vendor first,
- * the matcher's near miss before all). */
-export function reconciliationCandidates(invoices: Invoice[], note: Invoice, nearMissId?: string): Invoice[] {
-  const noteKey = note.vendorName ? reconVendorKey(note.vendorName) : ''
-  return invoices
-    .filter((i) => isFoodInvoice(i) && i.docType !== 'credit_memo' && i.id !== note.id)
-    .sort((a, b) => {
-      if (a.id === nearMissId) return -1
-      if (b.id === nearMissId) return 1
-      const aSame = a.vendorName && reconVendorKey(a.vendorName) === noteKey ? 0 : 1
-      const bSame = b.vendorName && reconVendorKey(b.vendorName) === noteKey ? 0 : 1
-      if (aSame !== bSame) return aSame - bSame
-      return (b.invoiceDate ?? '').localeCompare(a.invoiceDate ?? '')
-    })
-    .slice(0, 20)
-}
-
-// ── Spend by delivery date (factura + albarán consolidation) ────────
-
-export interface RealtimeSpend {
-  /** WHEN: food spend by delivery date, for the time series only —
-   * invoices with their covered notes swapped in (the factura keeps a
-   * line-less remainder), plus the pending notes, all shaped as
-   * invoices. A covered factura has lost its lines here, which is why
-   * the breakdowns have their own set. */
-  seriesDocs: Invoice[]
-  /** WHAT: the documents with their full lines, for Categories and Top
-   * ingredients — every invoice as approved, plus the pending notes
-   * (goods received that no factura itemizes yet). A covered note is
-   * not here: its goods are the factura's lines — unless the factura
-   * was approved without lines, in which case its notes stand in for
-   * it. Dated as the documents are (a factura on its own date), so the
-   * breakdowns' range is by billing date for billed goods and
-   * by delivery date for pending ones. */
-  breakdownDocs: Invoice[]
-  /** Value received but not yet billed — what the charts count that
-   * the books do not yet. */
-  pendingTotal: number
-  pendingCount: number
-  /** Delivery date of the oldest note still awaiting its factura. */
-  oldestPending: string | null
-  /** Pending lines nobody could price (no line price, no pantry price). */
-  unvaluedLines: number
-}
-
-/**
- * Food spend as the dashboard needs it: WHEN money was spent (by the
- * day the goods landed) and WHAT it bought (the lines as approved).
- * Facturas alone are the accounting truth, but a vendor on consolidated
- * billing delivers for weeks on albaranes before the factura lands, and
- * the factura then dates a month of deliveries to one day — so a weekly
- * chart on factura dates shows nothing for three weeks and a spike in
- * the fourth. The time series therefore (1) add every approved delivery
- * note no factura covers yet (reconciliation says unmatched, not marked
- * handled) and (2) keep a covered note at its own date, taking its value
- * off the factura that covers it — the factura keeps only what its
- * notes do not explain (a delivery it billed without a note, a fee).
- * Nothing is counted twice; the total is billed spend plus the pending
- * notes. The breakdowns keep every factura's lines whole and add only
- * the pending notes, so re-dating never loses an ingredient or a
- * category; a factura approved without lines itemizes nothing, so its
- * notes stand in for it there, exactly as in the series. Vendor pages
- * stay on facturas: "what did they bill me" is a monthly question, not
- * a weekly one.
- *
- * Notes are returned as invoice-shaped docs (docType flipped, lines
- * valued by `valueNote`: printed price, else the matched ingredient's
- * current price, else received-but-unvalued) so every existing
- * aggregate — bucketSeries, vendorSpendSeries, spendTree — consumes
- * them unchanged.
- */
-export function realtimeSpend(
-  invoices: Invoice[],
-  ingredientsById: Map<string, Ingredient>,
-): RealtimeSpend {
-  const rows = reconcileDeliveryNotes(invoices, ingredientsById).filter((r) => r.note.status === 'approved')
-  // The reconciled notes carry their own goods in `noteDocs` below
-  // (at delivery date, valued). Skip them in the invoice loop so a
-  // covered or pending note is never counted twice.
-  const noteIds = new Set(rows.map((r) => r.note.id))
-
-  let pendingTotal = 0
-  let pendingCount = 0
-  let oldestPending: string | null = null
-  let unvaluedLines = 0
-  const covered = new Map<string, number>() // factura id → value its notes explain
-  const noteDocs: { doc: Invoice; matchId: string | null }[] = []
-  for (const { note, match } of rows) {
-    const { lineItems, total, unvalued } = valueNote(note, ingredientsById)
-    noteDocs.push({ doc: { ...note, docType: 'invoice', lineItems, total }, matchId: match?.id ?? null })
-    if (match) {
-      covered.set(match.id, (covered.get(match.id) ?? 0) + total)
-    } else {
-      pendingTotal += total
-      pendingCount += 1
-      unvaluedLines += unvalued
-      if (note.invoiceDate && (!oldestPending || note.invoiceDate < oldestPending)) oldestPending = note.invoiceDate
-    }
-  }
-
-  const seriesDocs: Invoice[] = []
-  const breakdownDocs: Invoice[] = []
-  // Notes that together say MORE than their factura (estimates drift
-  // up, the overlap rule tolerates it) are scaled down to it: the
-  // factura is the accounting truth, so the series total stays billed.
-  const scale = new Map<string, number>()
-  // Covered facturas with nothing to itemize: their notes carry the
-  // goods in the breakdowns too.
-  const lineless = new Set<string>()
-  for (const inv of invoices) {
-    if (noteIds.has(inv.id)) continue
-    const byNotes = covered.get(inv.id)
-    if (byNotes == null) {
-      seriesDocs.push(inv)
-      breakdownDocs.push(inv)
-      continue
-    }
-    if (inv.lineItems.length) breakdownDocs.push(inv)
-    else lineless.add(inv.id)
-    const billed = Math.abs(foodSpend(inv))
-    if (byNotes > billed) {
-      scale.set(inv.id, billed / byNotes)
-      continue
-    }
-    // The factura keeps only what its notes do not explain. Its lines go
-    // with the notes (which carry the same goods, now at delivery date).
-    const remainder = +(billed - byNotes).toFixed(2)
-    if (remainder > 0) {
-      // remainder is already net (foodSpend): no block to re-apply.
-      const rest = { ...inv, lineItems: [], total: remainder, subtotal: null, discount: null }
-      seriesDocs.push(rest)
-      if (lineless.has(inv.id)) breakdownDocs.push(rest)
-    }
-  }
-  for (const { doc, matchId } of noteDocs) {
-    const k = matchId ? scale.get(matchId) : undefined
-    const dated =
-      k == null
-        ? doc
-        : {
-            ...doc,
-            lineItems: doc.lineItems.map((l) => ({ ...l, total: +(l.total * k).toFixed(2) })),
-            total: +(doc.total! * k).toFixed(2),
-            // The block scales with it, so its net share (netFactor) holds.
-            ...(doc.subtotal != null ? { subtotal: +(doc.subtotal * k).toFixed(2) } : {}),
-            ...(doc.discount != null ? { discount: +(doc.discount * k).toFixed(2) } : {}),
-          }
-    seriesDocs.push(dated)
-    if (!matchId || lineless.has(matchId)) breakdownDocs.push(dated)
-  }
-  return {
-    seriesDocs,
-    breakdownDocs,
-    pendingTotal: +pendingTotal.toFixed(2),
-    pendingCount,
-    oldestPending,
-    unvaluedLines,
-  }
-}
+// Delivery-note reconciliation and spend by delivery date live in
+// @teremu/shared (shared/src/reconcile.ts), so the API's assistant reads
+// purchases as this dashboard does. Re-exported, typed to the app's Invoice.
+export { lineOverlap, realtimeSpend, reconcileDeliveryNotes, reconciliationCandidates, valueNote } from '@teremu/shared'
+export type ReconciliationRow = SharedReconciliationRow<Invoice>
+export type RealtimeSpend = SharedRealtimeSpend<Invoice>
+export type ValuedNote = SharedValuedNote<LineItem>
 
 /**
  * Plate costing lives in @teremu/shared (shared/src/cost.ts) so the API's
@@ -539,42 +109,6 @@ export interface SeriesPoint {
 // which (`countryProfile.weekStartsOn`); useRange() puts it in every
 // RangeWindow (@teremu/shared weekStartOf), so every weekly bucket in the
 // app starts on the same day.
-
-/**
- * What a food invoice spent on FOOD: the sum of its lines, which is what
- * ingredientSpend and the vendor pages add up too. The printed `total`
- * also carries tax, delivery and deposits (docs/us-market-readiness.md
- * A7) — dividing that by net revenue overstated food cost % in every
- * market. A document with no priced lines falls back to its total.
- *
- * NET, always (docs/client-feedback-2026-11-plan.md #7): a document with a
- * printed totals block contributes its lines scaled to the printed
- * subtotal — a document discount spread pro rata, gross-printed ticket
- * lines brought to net (netFactor) — so it equals `subtotal` when the
- * reviewer kept every line and stays proportional when they removed one.
- * Pre-#7 documents (no block) are the line sum, unchanged.
- */
-export function foodSpend(inv: Invoice): number {
-  const lines = inv.lineItems.reduce((s, l) => s + (l.total > 0 ? l.total : 0), 0)
-  if (lines > 0) return lines * netFactor(inv) * invoiceSign(inv)
-  if (inv.subtotal != null && inv.subtotal > 0) return inv.subtotal * invoiceSign(inv)
-  return signedTotal(inv)
-}
-
-/**
- * The share of a document's line amounts that is net of tax and
- * discount, from its printed totals block (unitless, so it holds in base
- * and in printed figures alike): subtotal ÷ (subtotal + discount) for net
- * lines, subtotal ÷ (total + discount) for lines printed gross. 1 when the
- * document carries no subtotal (pre-#7: the line sum, as before).
- */
-export function netFactor(inv: Pick<Invoice, 'subtotal' | 'discount' | 'total' | 'linePricesIncludeTax'>): number {
-  const subtotal = inv.subtotal
-  if (subtotal == null || !(subtotal > 0)) return 1
-  const discount = inv.discount && inv.discount > 0 ? inv.discount : 0
-  const lines = inv.linePricesIncludeTax ? (inv.total ?? 0) + discount : subtotal + discount
-  return lines > 0 ? Math.min(1, subtotal / lines) : 1
-}
 
 // Purchase tax in a period (the Pulse card) is summed ONCE, server-side,
 // by @teremu/shared sumTaxesPaid behind GET /taxes (#7).
@@ -1090,131 +624,8 @@ export function foodCostSeries(win: RangeWindow, invoices: Invoice[], revenue: R
   })
 }
 
-// ── Food vs beverage (docs/client-feedback-2026-11-plan.md #12) ─────
-
-/**
- * The category a purchase line counts under: the pantry ingredient's
- * CURRENT category when the line is linked (a correction re-buckets past
- * spend), else OCR's guess on the line, else `other`. The one rule the
- * spend drilldown and the Beverage % card share.
- */
-export function lineCategory(line: Pick<LineItem, 'ingredientId' | 'category'>, ingredientsById: Map<string, Ingredient>): Category {
-  const ing = line.ingredientId ? ingredientsById.get(line.ingredientId) : undefined
-  return ing?.category ?? line.category ?? 'other'
-}
-
-/**
- * The ONE walk over purchase lines the category breakdowns share (the
- * spend drilldown, the Beverage % card): every positive line of every
- * food invoice whose restaurant day falls in `win`, with its signed NET
- * amount (credit memos negative, netFactor applied — #7) and its category
- * (`lineCategory`). `onDoc` sees each counted document once.
- */
-export function eachSpendLine(
-  win: RangeWindow,
-  invoices: Invoice[],
-  ingredientsById: Map<string, Ingredient>,
-  onLine: (line: LineItem, amount: number, category: Category, inv: Invoice) => void,
-  onDoc?: (inv: Invoice) => void,
-): void {
-  for (const inv of invoices) {
-    if (!isFoodInvoice(inv)) continue
-    if (bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt)) < 0) continue
-    onDoc?.(inv)
-    const net = netFactor(inv)
-    for (const line of inv.lineItems) {
-      if (line.total <= 0) continue
-      onLine(line, signedLineTotal(inv, line) * net, lineCategory(line, ingredientsById), inv)
-    }
-  }
-}
-
-/**
- * NET spend on drinks (beverage + alcohol, `categoryGroup`) over `win`:
- * the same walk the spend drilldown sums (eachSpendLine), so the card
- * equals the drilldown's Beverage slice. Pass the breakdown set
- * (`realtimeSpend().breakdownDocs` — full lines); a lineless document
- * has no category and counts in no group. Each CATEGORY is clamped at
- * 0 before summing, exactly as the drilldown drops a non-positive slice:
- * a period whose credit memos outweigh its wine purchases shows no wine
- * spend, never a negative one, and the card still equals the slice.
- */
-export function beverageSpend(win: RangeWindow, invoices: Invoice[], ingredientsById: Map<string, Ingredient>): number {
-  const byCategory = new Map<Category, number>()
-  eachSpendLine(win, invoices, ingredientsById, (_line, amount, category) => {
-    if (categoryGroup(category) === 'beverage') byCategory.set(category, (byCategory.get(category) ?? 0) + amount)
-  })
-  return [...byCategory.values()].reduce((s, v) => s + Math.max(0, v), 0)
-}
-
-/**
- * Drinks sales over `win`, or null when no dish is tagged as a drink.
- * The tag is server-owned (`menuItems.beverage`, set from the POS drinks
- * categories — docs/pos.md §Categories); revenue lines name dishes
- * (`itemsSold[].menuItemId`). A POS entry carries each dish's real net
- * sales (`itemsNet`, the projector) and that is used; a manual or older
- * POS entry has units only, so each drink is ESTIMATED at its NET menu
- * price (the restaurant's tax setting, like every margin). A tagged menu
- * with no drinks sold in the range is 0, not null.
- */
-export function drinksRevenue(
-  win: RangeWindow,
-  revenue: RevenueEntry[],
-  menuItems: MenuItem[],
-  tax: TaxSetting = NO_TAX,
-): number | null {
-  const drinks = new Map(menuItems.filter((m) => m.beverage === true).map((m) => [m.id, m]))
-  if (drinks.size === 0) return null
-  let total = 0
-  for (const r of revenue) {
-    if (bucketIndex(win, r.date) < 0) continue
-    if (r.itemsNet) {
-      for (const [id, amount] of Object.entries(r.itemsNet)) if (drinks.has(id)) total += amount
-      continue
-    }
-    for (const s of r.itemsSold) {
-      const m = drinks.get(s.menuItemId)
-      if (m && s.qty > 0) total += s.qty * netPrice(m.price, tax)
-    }
-  }
-  return Math.max(0, total)
-}
-
-export interface BeverageCost {
-  /** Beverage spend ÷ the revenue below, as a percent; null without revenue. */
-  pct: number | null
-  /** `drinks`: dishes carry the POS drinks tag, so the ratio is over drinks
-   * sales; `total`: no tag yet, so it is over ALL revenue (the card says so). */
-  basis: 'drinks' | 'total'
-  spend: number
-  revenue: number
-}
-
-/**
- * The Pulse Beverage % card over the selected range: net drinks spend ÷
- * drinks revenue when the menu is drinks-tagged, else ÷ `totalRevenue`
- * (the range's revenue, which the page already has from seriesTotals).
- * Food cost % is untouched by this (decision 5: it still includes drinks).
- */
-export function beverageCost(
-  win: RangeWindow,
-  breakdownDocs: Invoice[],
-  revenue: RevenueEntry[],
-  totalRevenue: number,
-  ingredientsById: Map<string, Ingredient>,
-  menuItems: MenuItem[],
-  tax: TaxSetting = NO_TAX,
-): BeverageCost {
-  const spend = beverageSpend(win, breakdownDocs, ingredientsById)
-  const drinks = drinksRevenue(win, revenue, menuItems, tax)
-  const rev = drinks ?? totalRevenue
-  return {
-    pct: rev > 0 ? (spend / rev) * 100 : null,
-    basis: drinks == null ? 'total' : 'drinks',
-    spend,
-    revenue: rev,
-  }
-}
+// Food vs beverage (#12): lineCategory, eachSpendLine, beverageSpend,
+// drinksRevenue and beverageCost are in @teremu/shared (spend.ts).
 
 /** Top ingredients by total spend across approved invoices (Pareto),
  * within `win` when given. */

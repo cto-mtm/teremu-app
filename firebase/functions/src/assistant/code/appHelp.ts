@@ -55,11 +55,11 @@ const TOPICS: Topic[] = [
   },
   {
     topic: "Pulse",
-    does: "The daily dashboard: expenses vs revenue, food cost % (28–35 % band; it counts all purchases, drinks included), beverage % (drinks and alcohol bought ÷ drinks sales when the POS tags drinks, else ÷ total sales — the card says which), pantry value, vendor spend, the menu matrix (margin vs popularity), price watch, and alerts for vendor price hikes and margin drops.",
+    does: "The daily dashboard: expenses vs revenue, food cost % (28–35 % band; it counts all purchases, drinks included), beverage % (drinks and alcohol bought ÷ drinks sales when the POS tags drinks, else ÷ total sales — the card says which), labour % (staff costs ÷ sales), pantry value, vendor spend, the menu matrix (margin vs popularity), price watch, and alerts for vendor price hikes and margin drops.",
     actions: "Range tabs at the top — 4 weeks (by day), 12 weeks (by week), Quarter (this quarter, by week), Year (this year, by month) — set the period of every chart and of the expenses, revenue, food-cost and beverage cards; the choice is shared with the dish, ingredient and vendor pages and remembered on the device. Quarter and Year need Pro (the free plan keeps 90 days). Pantry value is today's stock and ignores the range; the tax card keeps its own quarter / year tabs for filing. Tabs: Overview, Categories (spend drill-down pie: Food / Beverage / Supplies and each expense tag first, then category, subcategory, ingredient — tap a slice), Vendors (search, weekly bars, contact). '+ Revenue' logs a day's sales (units sold per dish deplete the pantry). '+ Expense' logs a non-food bill with a tag (rent, hosting…). 'Import CSV' loads daily sales totals (date + amount; days already recorded are skipped). Tap an entry to edit or delete it (POS entries are read-only). Alerts link to the vendor, ingredient or dish. The charts date purchases by delivery, so an approved delivery note counts before its invoice arrives; the 'Received, not yet billed' card links to those notes.",
     where: "Pulse (the home screen)",
     open: `${S("pulse")}, ${S("pulse", '"tab":"categories"')}, ${S("pulse", '"tab":"providers"')}`,
-    aka: ["ventas", "ingresos", "panel", "dashboard", "alertas", "food cost", "coste de comida", "bebidas", "beverage", "coste de bebida", "csv", "importar ventas", "gastos", "expenses", "revenue", "sales", "matriz", "matrix"],
+    aka: ["ventas", "ingresos", "panel", "dashboard", "alertas", "food cost", "coste de comida", "bebidas", "beverage", "coste de bebida", "personal", "nominas", "labour", "labor", "csv", "importar ventas", "gastos", "expenses", "revenue", "sales", "matriz", "matrix"],
   },
   {
     topic: "Log revenue or an expense",
@@ -88,14 +88,14 @@ const TOPICS: Topic[] = [
   {
     topic: "Triage",
     does: "The review queue: every scanned or emailed document waits here next to its image until someone approves it. Approving is what updates prices, stock, vendors and spend.",
-    actions: "Tap a pending card. Fix vendor, date and lines (name, qty, unit, unit price; '+ Add line', ✕ removes). A line marked 'New' can be linked to an existing ingredient instead of creating one. Set the document type (invoice / delivery note / credit memo). 'Approve' saves it; 'Approve as expense' files a non-food bill under a tag; 'Dismiss' hides it (restorable below). Failed scans have 'Retry'. The reconciliation card pairs delivery notes with their invoice. A foreign-currency document asks for the exchange rate.",
+    actions: "Tap a pending card. Fix vendor, date and lines (name, qty, unit, unit price; '+ Add line', ✕ removes). A line marked 'New' can be linked to an existing ingredient instead of creating one. Set the document type (invoice / delivery note / credit memo / payslip — a payslip or the gestoría's payroll summary shows its figures instead of lines: month, employees, gross, net, employer cost; approving files one Staff expense, which feeds Labour % on Pulse). 'Approve' saves it; 'Approve as expense' files a non-food bill under a tag; 'Dismiss' hides it (restorable below). Failed scans have 'Retry'. The reconciliation card pairs delivery notes with their invoice. A foreign-currency document asks for the exchange rate.",
     where: "Triage",
     open: `${S("triage")} or openTriage`,
     aka: ["revisar", "aprobar", "cola", "pendientes", "review", "approve", "factura", "invoice", "linea", "line", "corregir", "fix"],
   },
   {
     topic: "Document types",
-    does: "Invoice (factura): purchases that set prices, stock and spend. Delivery note (albarán): a delivery, counted as spend on Pulse (at an estimated price) until its invoice arrives, never a price or stock update. Credit memo (abono): a refund that subtracts stock and spend without touching prices. Expense: a non-food bill filed under a tag.",
+    does: "Invoice (factura): purchases that set prices, stock and spend. Delivery note (albarán): a delivery, counted as spend on Pulse (at an estimated price) until its invoice arrives, never a price or stock update. Credit memo (abono): a refund that subtracts stock and spend without touching prices. Expense: a non-food bill filed under a tag. Payslip (nómina): payroll figures only, never per-employee data; filed as one Staff expense for the employer cost, counted in Labour % on Pulse.",
     actions: "Set the type in Triage before approving; Teremu guesses it from the document. A delivery note later matched to an invoice is reconciled from the Triage reconciliation card. A scan that looks like one already approved is flagged as a possible duplicate.",
     where: "Triage → document type",
     open: S("triage"),
@@ -207,7 +207,7 @@ const TOPICS: Topic[] = [
   },
   {
     topic: "Taxes",
-    does: "Teremu keeps no tax books, files nothing and gives no tax advice. It stores invoices as printed and has ONE tax setting: whether menu prices include tax (VAT / IVA / sales tax) and at what rate. When they do, dish margins are computed on the price net of that tax, so the margin is real.",
+    does: "Teremu keeps no tax books, files nothing and gives no tax advice. It stores invoices as printed and has ONE tax setting: whether menu prices include tax (VAT / IVA / sales tax) and at what rate. When they do, dish margins are computed on the price net of that tax, so the margin is real. The tax printed on approved purchase invoices is summed on Pulse's purchase-tax card (IVA soportado by rate, quarter / year), and you can ask me for it.",
     actions: "Settings → Menu-price tax (owner): 'tax included' with the rate, or 'excluded' (US style, tax added at the till); 'reset to country default' restores the country's rule (Spain: included at 10 %; US: excluded). Everything else about taxes — rates to charge, returns, deductions — is for the accountant.",
     where: "Settings → Menu-price tax",
     open: S("settings", '"card":"tax"'),

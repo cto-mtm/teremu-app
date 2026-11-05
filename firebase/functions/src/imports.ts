@@ -108,7 +108,14 @@ export async function createImport(
     deferred: 0,
     duplicates: duplicates.length,
     failed: 0,
-    duplicateFiles: duplicates.slice(0, MAX_IMPORT_FILES).map((d) => ({ name: d.name, invoiceId: d.invoiceId })),
+    // A repeat of a payslip keeps no file name (#16: payroll file names
+    // often carry a person's name). The pre-check answer below still
+    // names it — the client sent it and shows it once.
+    duplicateFiles: await (async () => {
+      const kept = duplicates.slice(0, MAX_IMPORT_FILES);
+      const slips = await payslipIds(rid, kept.flatMap((d) => (d.invoiceId ? [d.invoiceId] : [])));
+      return kept.map((d) => ({ name: d.invoiceId && slips.has(d.invoiceId) ? "" : d.name, invoiceId: d.invoiceId }));
+    })(),
     failedFiles: [],
   };
   await ref.set(doc);
@@ -169,10 +176,20 @@ export async function reserveUpload(rid: string, id: string): Promise<Reservatio
 
 /** An upload refused as a duplicate of a document outside its own batch. */
 export async function recordDuplicate(rid: string, id: string, name: string, invoiceId: string): Promise<void> {
+  const payslip = (await payslipIds(rid, [invoiceId])).has(invoiceId);
   await importsCol(rid).doc(id).update({
     duplicates: FieldValue.increment(1),
-    duplicateFiles: FieldValue.arrayUnion({ name, invoiceId }),
+    duplicateFiles: FieldValue.arrayUnion({ name: payslip ? "" : name, invoiceId }),
   });
+}
+
+/** Which of these invoices are payslips (#16) — their file names are not kept. */
+async function payslipIds(rid: string, ids: string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return new Set();
+  const col = getFirestore().collection(`restaurants/${rid}/invoices`);
+  const snaps = await getFirestore().getAll(...unique.map((i) => col.doc(i)), { fieldMask: ["docType"] });
+  return new Set(snaps.filter((d) => d.get("docType") === "payslip").map((d) => d.id));
 }
 
 /** PUT /imports/:id — files the client could not send (each counted once), and "all sent". */

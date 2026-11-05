@@ -10,3 +10,6 @@ export * from "./identity.js";
 export * from "./taxid.js";
 export * from "./purchaseTax.js";
 export * from "./range.js";
+export * from "./spend.js";
+export * from "./payslip.js";
+export * from "./reconcile.js";

@@ -13,7 +13,7 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 import { SAMPLE_RECEIPT } from '../constants'
 
 /** OCR runs in a Storage trigger; a cold functions emulator is slow. */
-const OCR_TIMEOUT = 60_000
+export const OCR_TIMEOUT = 60_000
 
 /**
  * Upload this project's sample receipt and land on Triage.

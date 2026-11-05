@@ -8,6 +8,7 @@ import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
 import { DEFAULT_CURRENCY, isRateTaxKind } from '../lib/schemas'
 import type { Invoice } from '../lib/types'
+import { payrollTitle } from '../lib/payroll'
 
 const props = defineProps<{ invoice: Invoice; canDismiss?: boolean }>()
 const emit = defineEmits<{ dismiss: [id: string] }>()
@@ -40,6 +41,8 @@ const stale = computed(
 // "Scan" — "Invoice" over "this doesn't look like an invoice" contradicts
 // itself. The title is a paired hero, so this mirrors the detail page.
 const title = computed(() => {
+  // A payslip (#16) has no vendor: "Nóminas · octubre de 2026".
+  if (props.invoice.docType === 'payslip') return payrollTitle(t, d, props.invoice.payslip?.period)
   if (props.invoice.vendorName) return props.invoice.vendorName
   if (props.invoice.status === 'processing') return t('triage.reading')
   if (props.invoice.status === 'failed') return t('triage.detail.scanFallback')
@@ -149,6 +152,17 @@ const clickable = computed(
           <span :class="stale ? 'text-coral-600' : ''">
             {{ stale ? t('triage.stuck') : t('triage.processingHint') }}
           </span>
+        </template>
+        <template v-else-if="invoice.status === 'needs_review' && invoice.docType === 'payslip'">
+          {{
+            t('triage.detail.payslip.summary', {
+              employees:
+                invoice.payslip?.employeeCount != null
+                  ? t('triage.detail.payslip.employeesN', { n: invoice.payslip.employeeCount }, invoice.payslip.employeeCount)
+                  : t('triage.detail.docType.payslip'),
+              total: formatMoney(invoice.total ?? 0, docCurrency),
+            })
+          }}
         </template>
         <template v-else-if="invoice.status === 'needs_review'">
           {{

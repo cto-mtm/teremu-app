@@ -1,5 +1,5 @@
 import { onRequest, type Request } from "firebase-functions/v2/https";
-import { DEFAULT_TIMEZONE, todayIn, type TaxSetting } from "@teremu/shared";
+import { DEFAULT_TIMEZONE, EMPLOYER_COST_MISSING, payslipAmount, payslipDate, todayIn, type TaxSetting } from "@teremu/shared";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions/v2";
 import { FieldPath, FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -92,11 +92,12 @@ import {
   updateRevenue,
   fileVendorTaxId,
   findVendorContact,
+  forgetPayslipText,
   taxIdToFile,
 } from "./pipeline.js";
 import { convertTotals, toBaseTotal } from "./fx/convert.js";
 import { hasTaxBlock } from "./taxes.js";
-import { sumTaxesPaid } from "@teremu/shared";
+import { serializeInvoice, taxesPaid } from "./invoiceView.js";
 import { packFor, profileOf, taxSettingFor } from "./countries/index.js";
 import { listingBackend } from "./listing/index.js";
 import { adoptedCurrency } from "./baseCurrency.js";
@@ -229,40 +230,8 @@ function permissionList(m: Member): string[] {
   return perms;
 }
 
-function serializeInvoice(id: string, doc: InvoiceDoc) {
-  if (!doc.fx) return { id, ...doc };
-  const { baseTotal, baseSubtotal, baseDiscount, lineItems, taxes, ...rest } = doc;
-  return {
-    id,
-    ...rest,
-    total: baseTotal ?? doc.total,
-    // The printed totals block in base too (#7): canonical slots are base
-    // whenever fx is present, the printed figures sit under `printed`.
-    ...(doc.subtotal != null ? { subtotal: baseSubtotal ?? doc.subtotal } : {}),
-    ...(doc.discount != null ? { discount: baseDiscount ?? doc.discount } : {}),
-    ...(taxes
-      ? {
-          taxes: taxes.map(({ baseAmount, baseBase, ...t }) => ({
-            ...t,
-            amount: baseAmount ?? t.amount,
-            base: baseBase ?? t.base,
-          })),
-        }
-      : {}),
-    lineItems: lineItems.map(({ baseUnitPrice, baseTotal: lineBase, ...l }) => ({
-      ...l,
-      unitPrice: baseUnitPrice ?? l.unitPrice,
-      total: lineBase ?? l.total,
-    })),
-    printed: {
-      total: doc.total,
-      lineItems: lineItems.map((l) => ({ unitPrice: l.unitPrice, total: l.total })),
-      ...(doc.subtotal != null ? { subtotal: doc.subtotal } : {}),
-      ...(doc.discount != null ? { discount: doc.discount } : {}),
-      ...(taxes ? { taxes: taxes.map(({ baseAmount: _a, baseBase: _b, ...t }) => t) } : {}),
-    },
-  };
-}
+// serializeInvoice (the wire shape, base-currency canonical slots) lives in
+// invoiceView.ts beside taxesPaid, which the assistant shares.
 const invoiceView = (d: FirebaseFirestore.DocumentSnapshot) =>
   serializeInvoice(d.id, d.data() as InvoiceDoc);
 
@@ -510,26 +479,13 @@ async function route(req: Request, res: Response): Promise<unknown> {
   // food and expense bills, credit memos subtracted, delivery notes out,
   // canonical (base) amounts. The range is capped by the plan's history
   // window; `cappedFrom` says where it was cut, so the card can say so.
+  // Read by invoiceView.ts `taxesPaid`, which the assistant's
+  // getTaxSummary calls too — one load, one sum, one number.
   if (m === "GET" && head === "taxes" && seg.length === 1) {
     if (!can(member, "finance")) return forbidden(res);
     const q = taxesQuerySchema.parse(req.query);
     if (q.from > q.to) return json(res, 400, { error: "from_after_to" });
-    const earliest = todayIn(planInfo.timezone, Date.now() - planInfo.limits.historyDays * DAY_MS);
-    const from = q.from < earliest ? earliest : q.from;
-    const cappedFrom = from !== q.from ? from : null;
-    if (from > q.to) return json(res, 200, { from: q.from, to: q.to, cappedFrom, amount: 0, byRate: [], documents: 0 });
-    // Index: invoices (status, invoiceDate) — firestore.indexes.json.
-    const snap = await col("invoices")
-      .where("status", "==", "approved")
-      .where("invoiceDate", ">=", from)
-      .where("invoiceDate", "<=", q.to)
-      .limit(5000)
-      .get();
-    const docs = snap.docs.map((d) => {
-      const v = serializeInvoice(d.id, d.data() as InvoiceDoc);
-      return { status: v.status, docType: v.docType, invoiceDate: v.invoiceDate, createdAt: v.createdAt, taxes: v.taxes };
-    });
-    return json(res, 200, { from: q.from, to: q.to, cappedFrom, ...sumTaxesPaid(docs, from, q.to, planInfo.timezone) });
+    return json(res, 200, await taxesPaid(rid, q, { timezone: planInfo.timezone, historyDays: planInfo.limits.historyDays }));
   }
 
   // ── invoices ──────────────────────────────────────────────────
@@ -726,6 +682,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const ocr = (await ref.get()).data() as InvoiceDoc | undefined;
         // A deferred batch document (#14) has not been read: nothing to approve yet.
         if (ocr?.status === "deferred") return json(res, 409, { error: "deferred" });
+        // A payslip (#16) is never a purchase: it approves through
+        // PUT /invoices/:id/expense, which files its Staff expense.
+        if ((body.docType ?? ocr?.docType) === "payslip") return json(res, 400, { error: "payslip_is_expense" });
         const updated = await approveInvoice(
           rid, id, body.vendorName, body.invoiceDate, body.lineItems, body.docType ?? "invoice",
           // Base comes from the restaurant doc (planInfo), never the body.
@@ -754,11 +713,22 @@ async function route(req: Request, res: Response): Promise<unknown> {
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
         if (inv.status === "deferred") return json(res, 409, { error: "deferred" });
+        // A payslip (#16): the reviewer's figures (else OCR's) decide the
+        // amount — the employer cost, else the gross with a warning kept on
+        // the record. No vendor: the sheet's parties are the restaurant and
+        // its people, and neither is a supplier. The type the reviewer sent
+        // wins: a payslip re-typed as a bill files as a bill, figures gone.
+        const docType = body.docType ?? (body.payslip ? "payslip" : inv.docType);
+        const payslip = docType === "payslip" ? (body.payslip ?? inv.payslip) : undefined;
+        if (docType === "payslip" && !(payslipAmount(payslip) > 0)) return json(res, 400, { error: "payslip_amount_missing" });
         // The reviewer's header edits win over the OCR draft.
-        const vendorName = body.vendorName !== undefined ? body.vendorName?.trim() || null : inv.vendorName;
-        const invoiceDate = body.invoiceDate !== undefined ? body.invoiceDate : inv.invoiceDate;
-        const printedTotal =
-          inv.total ?? +inv.lineItems.reduce((s, l) => s + l.total, 0).toFixed(2);
+        const vendorName = payslip ? null : body.vendorName !== undefined ? body.vendorName?.trim() || null : inv.vendorName;
+        // A payslip lands on its period's last day (never after today).
+        const sentDate = body.invoiceDate !== undefined ? body.invoiceDate : inv.invoiceDate;
+        const invoiceDate = payslip ? payslipDate(payslip.period, sentDate, todayIn(planInfo.timezone)) : sentDate;
+        const printedTotal = payslip
+          ? payslipAmount(payslip)
+          : (inv.total ?? +inv.lineItems.reduce((s, l) => s + l.total, 0).toFixed(2));
         // A bill always carries money, so the priced-lines test is the
         // total itself: foreign + a total ⇒ the reviewer's rate is required.
         const fx = resolveFx(
@@ -775,22 +745,48 @@ async function route(req: Request, res: Response): Promise<unknown> {
           note: null,
           createdAt: Date.now(),
           invoiceId: id,
+          // Labour % spreads a payslip over the month it covers.
+          ...(payslip?.period ? { period: payslip.period } : {}),
         };
         await col("expenses").add(expense);
-        // A bill's seller tax id files on its vendor like an invoice's.
-        await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName, planInfo.taxId), id);
+        // A bill's seller tax id files on its vendor like an invoice's
+        // (a payslip has no seller).
+        if (!payslip) await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName, planInfo.taxId), id);
+        // Re-typed as a payslip by hand: the same scrub OCR does (pipeline.ts).
+        const forget = payslip ? await forgetPayslipText(ref, inv) : {};
         await ref.update({
           status: "approved",
           vendorName,
           invoiceDate,
           expenseTag: tag.trim(),
+          ...forget,
+          ...(docType !== inv.docType ? { docType } : {}),
+          ...(!payslip && inv.payslip ? { payslip: FieldValue.delete() } : {}),
+          // A payslip keeps the reviewed figures, no lines, no tax block,
+          // and its total becomes the amount filed (the rerate path reads it).
+          ...(payslip
+            ? {
+                docType: "payslip",
+                payslip,
+                total: printedTotal,
+                lineItems: [],
+                vendorTaxId: null,
+                subtotal: FieldValue.delete(),
+                discount: FieldValue.delete(),
+                taxes: FieldValue.delete(),
+                linePricesIncludeTax: FieldValue.delete(),
+                taxAttribution: FieldValue.delete(),
+              }
+            : {}),
           currency: body.currency ?? planInfo.currency,
           // The bill keeps its printed tax block (#7) — the Pulse tax card
           // counts it through this invoice; a foreign one gets base twins.
           ...(fx
-            ? { fx, ...(hasTaxBlock(inv) ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
+            ? { fx, ...(hasTaxBlock(inv) && !payslip ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
             : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
-          warnings: [],
+          // Approval clears the review warnings — except that a payslip filed
+          // at its GROSS (no employer cost printed) says so for good.
+          warnings: payslip && !(payslip.employerCost != null && payslip.employerCost > 0) ? [EMPLOYER_COST_MISSING] : [],
           error: null,
           approvedAt: Date.now(),
         });
@@ -917,6 +913,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
           taxAttribution: FieldValue.delete(),
           baseSubtotal: FieldValue.delete(),
           baseDiscount: FieldValue.delete(),
+          // …and a payslip's figures (#16): the fresh read decides again.
+          payslip: FieldValue.delete(),
           ...(inv.pagesPending ? { pagesPending: false } : {}),
         });
         // An emailed document is re-read the way it was read: its text

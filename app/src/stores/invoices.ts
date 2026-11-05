@@ -6,6 +6,7 @@ import { replaceById } from '../lib/collections'
 import { fetchWindow } from '../lib/windowFetch'
 import { invoiceListSchema, invoiceSchema } from '../lib/schemas'
 import type { ApprovalMoney, Invoice, LineItem, DocType } from '../lib/types'
+import type { PayslipFigures } from '@teremu/shared'
 
 export const useInvoicesStore = defineStore('invoices', () => {
   const invoices = ref<Invoice[]>([])
@@ -228,16 +229,19 @@ export const useInvoicesStore = defineStore('invoices', () => {
 
   /** Divert a non-food bill into a tagged expense (archives the invoice).
    * Same money rule as approve: a foreign bill needs its rate. `header`
-   * carries the reviewer's vendor/date corrections. */
+   * carries the reviewer's vendor/date corrections. A payslip (#16) sends
+   * its reviewed figures: the server files the employer cost (else the
+   * gross) under `tag` — the localized Staff tag. */
   async function approveAsExpense(
     id: string,
     tag: string,
     money: ApprovalMoney = {},
-    header: { vendorName?: string | null; invoiceDate?: string | null } = {},
+    header: { vendorName?: string | null; invoiceDate?: string | null; docType?: DocType } = {},
+    payslip?: PayslipFigures,
   ): Promise<boolean> {
     const res = await apiFetch<Invoice>(
       `/invoices/${id}/expense`,
-      { method: 'PUT', body: JSON.stringify({ tag, ...header, ...money }) },
+      { method: 'PUT', body: JSON.stringify({ tag, ...header, ...money, ...(payslip ? { payslip } : {}) }) },
       invoiceSchema,
     )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)

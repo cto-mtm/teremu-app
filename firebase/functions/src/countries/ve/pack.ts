@@ -25,6 +25,7 @@ export const VE_PACK: CountryPack = {
     '- The customer\'s name ("RAZON SOCIAL") may be printed LARGER than the seller\'s: size does not decide. The seller is the party whose RIF and fiscal address appear in the header or the footer together with the "FACTURA" / "Nº DE CONTROL" number and series. Copy each RIF as printed ("J-12345678-9") into "vendorTaxId" and "buyerTaxId".',
     '- "IVA" (16 %) is VAT and "IGTF" (3 %) is the tax on paying in foreign currency: skip them as lines and report them in "taxes" (IVA kind "vat", IGTF kind "surcharge"). "BI" / "BASE IMPONIBLE" and "SUBTOTAL" are subtotals, never lines. Items marked "(E)" or "EXENTO" are tax-exempt products — keep them as lines.',
     '- A "REF" / "$" / "USD" amount next to the Bs. total, or a "TASA BCV" / "TASA" figure, is the printed exchange rate context: copy the rate into "printedFxRate".',
+    '- PAYROLL ("docType" "payslip"): a "RECIBO DE PAGO" / "Recibo de nómina" / "Recibo de salario" is one worker\'s; a "Resumen de nómina" / "Nómina general" covers everyone — use its TOTAL row. "Total asignaciones" is the gross, "Neto a pagar" / "Neto a cobrar" the net paid, and the employer cost is the gross plus the employer contributions ("aporte patronal": SSO / IVSS, RPE / paro forzoso, FAOV / BANAVIH, INCES). Worker deductions are inside the gross, never added. Never copy a name, cédula (V-… / E-…), RIF of a person or bank account.',
   ].join("\n"),
   nonProductLineNames: ["IVA", "IGTF"],
   notVendorNames: ["SENIAT"],

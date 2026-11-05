@@ -96,4 +96,11 @@ export const SCAN_SAMPLES = {
     chromium: path.join(SAMPLES, 'receipt-demo-taqueria-seafood.jpg'),
     mobile: path.join(SAMPLES, 'receipt-demo-taqueria-credit.jpg'),
   },
+  /** triage/payslip.spec.ts — fictional payroll sheets whose magenta corner
+   *  tab makes the offline OCR mock read them as payslips (ocr.ts
+   *  hasPayslipMark; rendered by scripts/demo-receipts/payslip.ts) */
+  payslip: {
+    chromium: path.join(SAMPLES, 'payslip-summary-a.jpg'),
+    mobile: path.join(SAMPLES, 'payslip-summary-b.jpg'),
+  },
 } satisfies Record<string, Record<string, string>>

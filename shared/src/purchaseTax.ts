@@ -1,4 +1,5 @@
 import { todayIn } from "./dates.js";
+import { isPurchaseDoc } from "./spend.js";
 import { isRateTaxKind, type DocType, type TaxKind } from "./vocab.js";
 
 /**
@@ -96,7 +97,9 @@ export interface TaxPaid {
  * APPROVED document dated in the period counts, food AND bills approved
  * as an expense (their invoice keeps its printed block — manual expenses
  * carry no tax and are never guessed); a credit memo subtracts its tax; a
- * delivery note is excluded (the matching factura carries the money). Only
+ * delivery note is excluded (the matching factura carries the money), and
+ * so is every other non-purchase type (`isPurchaseDoc` lists the purchase
+ * types — invoice, credit memo — rather than excluding a list). Only
  * VAT / sales-tax rows count. A document with no date is placed on the
  * restaurant's day it was created (`timezone`).
  */
@@ -105,7 +108,7 @@ export function sumTaxesPaid(docs: Iterable<TaxDocLike>, from: string, to: strin
   let amount = 0;
   let documents = 0;
   for (const doc of docs) {
-    if (doc.status !== "approved" || doc.docType === "delivery_note" || !doc.taxes?.length) continue;
+    if (doc.status !== "approved" || !isPurchaseDoc(doc) || !doc.taxes?.length) continue;
     const date = doc.invoiceDate ?? todayIn(timezone, doc.createdAt);
     if (date < from || date > to) continue;
     const sign = doc.docType === "credit_memo" ? -1 : 1;
