@@ -10,6 +10,7 @@ import { detectRegion } from '../lib/regions'
 import { currentLocale, setCurrency, setLocale, type SupportedLocale } from '../i18n'
 import { NO_TAX, type TaxSetting } from '@teremu/shared'
 import { setWeekStart } from '../lib/domain'
+import { discardAllShares } from '../lib/shareTarget'
 import type { Me, PermArea, PermLevel } from '../lib/types'
 
 const RANK: Record<PermLevel, number> = { none: 0, read: 1, edit: 2 }
@@ -234,6 +235,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (import.meta.env.DEV) console.warn('[auth] explicit signOut() called')
     // Before the await: the auth-state callback fires during it.
     _explicitSignOut = true
+    // Shared invoices waiting for the scanner belong to this account.
+    void discardAllShares()
     await fbSignOut()
   }
 

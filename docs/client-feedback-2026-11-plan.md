@@ -262,6 +262,8 @@ Extract the totals block the document prints, not a rate per line. Spanish factu
 
 ### 15. Share an invoice from WhatsApp
 
+**Status (2026-11-05):** web part built (manifest `share_target`, `sw.js` handler, Cache Storage inbox in `shareTarget.ts`; unit-tested), **untested on a device**. Native part unchanged.
+
 **Seen:** "share to Teremu" from WhatsApp and have it scanned.
 
 **Today:** fully designed and coded (`docs/share-target.md`, commit 1a86689): a local Capacitor plugin with Android intent filters and an iOS Share Extension template, the pull-based bridge `shareTarget.ts`, and a confirm card in `ScanPage.vue`. **Never compiled**: `app/android` and `app/ios` don't exist, `cap add` was never run (`docs/mobile-release-plan.md`, status "nothing built").

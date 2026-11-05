@@ -3,8 +3,9 @@ import { Capacitor } from '@capacitor/core'
 
 /**
  * Installable web app, kept deliberately small. Teremu is online-only:
- * the service worker (public/sw.js) caches nothing, so offline we only
- * TELL the user (`online`) rather than serve stale data. Install offers
+ * the service worker (public/sw.js) caches no app files (besides
+ * installability its one job is the share target, lib/shareTarget.ts),
+ * so offline we only TELL the user (`online`) rather than serve stale data. Install offers
  * come from the browser's `beforeinstallprompt` (Chrome/Edge/Android);
  * iOS Safari has no such event, so there we show the "Share → Add to
  * Home Screen" hint instead. All of it is a no-op inside the native

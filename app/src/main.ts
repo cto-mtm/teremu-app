@@ -70,7 +70,17 @@ window.addEventListener('vite:preloadError', (event) => {
 
 // Android hardware back button, no-op in the browser.
 registerNative(router)
-// Photos / PDFs shared into Teremu from other apps → the scanner. No-op in the browser.
-registerShareTarget(router)
+// Photos / PDFs shared into Teremu from other apps → the scanner (native inbox, or the PWA share target).
+registerShareTarget(router, {
+  // Signed out → yes (the guard parks the share on /login?redirect=/scan);
+  // a member without scan permission → no, or every boot would bounce.
+  canScan: async () => {
+    const auth = useAuthStore()
+    await auth.whenReady()
+    if (!auth.user) return true
+    await auth.whenProfile()
+    return auth.can('scan')
+  },
+})
 // Install offer + offline notice (src/lib/pwa.ts). Install bits no-op natively.
 registerPwa()
