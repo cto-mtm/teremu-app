@@ -112,6 +112,8 @@ export interface PlanInfo {
   /** Owner overrides of the pack's menu-price tax setting (A6); null = pack. */
   pricesIncludeTax: boolean | null;
   salesTaxRate: number | null;
+  /** The restaurant's own tax id (Settings / Stripe) — same read. */
+  taxId: string | null;
   /** Emailed invoices held by the meter this month (`emailQuota`, written
    * by email/ingest.ts on every refused scan) — same read. 0 otherwise. */
   emailQuotaWaiting: number;
@@ -147,6 +149,7 @@ export async function getPlanInfo(rid: string): Promise<PlanInfo> {
     placeLinked: Boolean(snap.get("listing.placeId")),
     pricesIncludeTax: typeof snap.get("pricesIncludeTax") === "boolean" ? (snap.get("pricesIncludeTax") as boolean) : null,
     salesTaxRate: typeof snap.get("salesTaxRate") === "number" ? (snap.get("salesTaxRate") as number) : null,
+    taxId: typeof snap.get("taxId") === "string" && snap.get("taxId") ? (snap.get("taxId") as string) : null,
     emailQuotaWaiting: emailQuota?.period === period ? (emailQuota.waiting ?? 0) : 0,
     subscriptionStatus: (snap.get("subscriptionStatus") as string | undefined) ?? null,
   };

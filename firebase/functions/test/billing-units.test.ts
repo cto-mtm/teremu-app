@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
-import { checkoutSessionParams, planFromSubscription } from "../src/billing.js";
+import { checkoutSessionParams, planFromSubscription, shouldAdoptTaxId, stripeTaxIdPlan, taxIdFromCheckout } from "../src/billing.js";
 
 /**
  * Pure: the Checkout Session body (docs/us-market-readiness.md A3). The
@@ -68,5 +68,79 @@ describe("planFromSubscription", () => {
 
   it("falls back to pro for a price outside the configured ladder", () => {
     expect(planFromSubscription(sub("active", "price_unknown"))).toBe("pro");
+  });
+});
+
+/**
+ * Pure: the restaurant has ONE tax id, shared with its Stripe customer
+ * (docs/client-feedback-2026-11-plan.md #4). What a Settings save deletes
+ * and creates on the customer, and what a completed Checkout prefills.
+ */
+describe("stripeTaxIdPlan", () => {
+  const vat = { type: "eu_vat", format: (n: string) => (n.startsWith("ES") ? n : `ES${n}`) };
+  const rows = [
+    { id: "txi_1", type: "eu_vat", value: "ESB12345674" },
+    { id: "txi_2", type: "eu_vat", value: "ESA11111111" },
+    { id: "txi_3", type: "es_cif", value: "B12345674" },
+    { id: "txi_4", type: "gb_vat", value: "GB123456789" },
+  ];
+
+  it("keeps every row that holds the id and removes only pack-type rows that do not", () => {
+    expect(stripeTaxIdPlan(rows, "B-12345674", vat)).toEqual({ remove: ["txi_2"], create: null });
+  });
+
+  it("creates the new id in Stripe's shape and removes the pack-type rows it replaces", () => {
+    expect(stripeTaxIdPlan(rows, "b-99999999", vat)).toEqual({
+      remove: ["txi_1", "txi_2"],
+      create: { type: "eu_vat", value: "ESB99999999" },
+    });
+    const ein = { type: "us_ein", format: (n: string) => `${n.slice(0, 2)}-${n.slice(2)}` };
+    expect(stripeTaxIdPlan([], "123456789", ein)).toEqual({ remove: [], create: { type: "us_ein", value: "12-3456789" } });
+  });
+
+  it("does not double a prefix already typed", () => {
+    expect(stripeTaxIdPlan([], "ESB99999999", vat).create).toEqual({ type: "eu_vat", value: "ESB99999999" });
+  });
+
+  it("a cleared id removes only the pack-type rows", () => {
+    expect(stripeTaxIdPlan(rows, null, vat)).toEqual({ remove: ["txi_1", "txi_2"], create: null });
+  });
+
+  it("touches nothing without a pack mapping", () => {
+    expect(stripeTaxIdPlan(rows, "B99999999", undefined)).toEqual({ remove: [], create: null });
+    expect(stripeTaxIdPlan(rows, null, undefined)).toEqual({ remove: [], create: null });
+  });
+});
+
+describe("shouldAdoptTaxId (customer.tax_id.created)", () => {
+  const owner = { id: "txi_owner", type: "eu_vat", value: "ESB12345674" };
+  const fresh = { id: "txi_new", type: "eu_vat", value: "ESA11111111" };
+
+  it("fills an empty restaurant id", () => {
+    expect(shouldAdoptTaxId(fresh, [fresh], null)).toBe(true);
+  });
+
+  it("keeps the owner's id while the customer still has it (re-subscribe collecting a second one)", () => {
+    expect(shouldAdoptTaxId(fresh, [owner, fresh], "B-12345674")).toBe(false);
+  });
+
+  it("takes the new id once the owner's is gone from the customer (portal edit)", () => {
+    expect(shouldAdoptTaxId(fresh, [fresh], "B12345674")).toBe(true);
+  });
+
+  it("ignores a stale event whose id was deleted again", () => {
+    expect(shouldAdoptTaxId(fresh, [owner], null)).toBe(false);
+  });
+});
+
+describe("taxIdFromCheckout", () => {
+  it("reads the first collected tax id", () => {
+    const session = { customer_details: { tax_ids: [{ type: "eu_vat", value: " ESB12345674 " }] } } as unknown as Stripe.Checkout.Session;
+    expect(taxIdFromCheckout(session)).toBe("ESB12345674");
+  });
+
+  it("is null when Checkout collected none", () => {
+    expect(taxIdFromCheckout({ customer_details: null } as unknown as Stripe.Checkout.Session)).toBeNull();
+    expect(taxIdFromCheckout({ customer_details: { tax_ids: [] } } as unknown as Stripe.Checkout.Session)).toBeNull();
   });
 });

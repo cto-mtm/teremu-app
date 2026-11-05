@@ -17,6 +17,7 @@ import {
   settingsCardSchema,
   setupListingSchema,
   subcategorySchema,
+  TAX_ID_MAX,
   timezoneSchema,
   unitSchema,
   type Perms,
@@ -104,6 +105,10 @@ export const invoiceDocSchema = z.object({
   // .catch so pre-docType documents read as regular invoices.
   docType: docTypeSchema.catch("invoice"),
   vendorName: z.string().nullable(),
+  // The seller's tax id (CIF / NIF / EIN / RIF) as OCR read it — never the
+  // restaurant's own (ocr.ts sanitize). Approval files it on the vendor's
+  // contact, first wins (pipeline.ts vendorTaxIdPatch). Absent = not read.
+  vendorTaxId: z.string().max(TAX_ID_MAX).nullable().optional(),
   invoiceDate: z.string().nullable(), // YYYY-MM-DD
   imagePath: z.string(),
   // Multi-page documents: EVERY page path in order (imagePath stays the
@@ -159,7 +164,9 @@ export const invoiceDocSchema = z.object({
   // Validation-stage warning codes: "total_mismatch", "line_math",
   // "currency_assumed" (OCR could not read a currency; base assumed),
   // "thousands_repaired" (a figure read 1000× too big, e.g. 3 kg as 3000,
-  // was divided back; the repaired lines are flagged).
+  // was divided back; the repaired lines are flagged), "vendor_unsure"
+  // (the vendor OCR read looked like the restaurant itself, by tax id or
+  // by name, so it was dropped or swapped — the reviewer confirms it).
   // Cleared on approval (the human reviewed the numbers).
   warnings: z.array(z.string()),
   // Set when the bill was approved AS AN EXPENSE (non-food): the invoice
@@ -458,6 +465,12 @@ export const restaurantDocSchema = z.object({
   // places run mixed rates. Absent/null = the pack's value.
   pricesIncludeTax: z.boolean().nullable().optional(),
   salesTaxRate: z.number().min(0).max(0.5).nullable().optional(),
+  // The restaurant's own tax id (CIF / NIF · EIN · RIF — the pack's label).
+  // Owner-only, set in Settings. The SAME id Stripe Checkout collects for
+  // billing: prefilled from the customer by the webhook, written back to it
+  // on change (billing.ts) — never two. The OCR prompt's BUYER line carries
+  // it, and sanitize() drops a vendor that prints it. Absent/null = unknown.
+  taxId: z.string().max(TAX_ID_MAX).nullable().optional(),
   // Who set country/timezone: the device guess, the owner in Settings, or
   // the confirmed Google listing. Only an owner choice is never overwritten.
   regionSource: z.enum(["device", "owner", "listing"]).optional(),
@@ -534,6 +547,8 @@ export const updateRestaurantSchema = z.object({
   // null clears the override back to the country pack's value.
   pricesIncludeTax: z.boolean().nullable().optional(),
   salesTaxRate: z.number().min(0).max(0.5).nullable().optional(),
+  // The restaurant's tax id; "" or null clears it.
+  taxId: z.string().trim().max(TAX_ID_MAX).nullable().optional(),
 });
 
 // ── Restaurant listing import (docs/restaurant-listing.md) ──────────
@@ -648,7 +663,23 @@ export const vendorContactSchema = z.object({
   name: z.string().min(1).max(80),
   email: z.string().email().max(120).nullable(),
   phone: z.string().max(30).nullable(), // E.164-ish, for WhatsApp links
+  // The vendor's tax id as the owner typed it. Absent = keep the stored one
+  // (and its conflict notes); a value or null replaces it and clears them.
+  taxId: z.string().trim().max(TAX_ID_MAX).nullable().optional(),
 });
+
+/** restaurants/{rid}/vendorContacts/{vendorKey} — what PUT above writes,
+ * plus what approval learns: the tax id the first approved invoice carried,
+ * and a note per later invoice that carried a different one (shown on the
+ * vendor page, never applied — docs/client-feedback-2026-11-plan.md #8). */
+export const vendorContactDocSchema = z.object({
+  name: z.string(),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  taxId: z.string().nullable().optional(),
+  taxIdConflicts: z.array(z.object({ taxId: z.string(), invoiceId: z.string() })).optional(),
+});
+export type VendorContactDoc = z.infer<typeof vendorContactDocSchema>;
 
 /** POST /orders — send the grocery list for one vendor by email. */
 export const orderSchema = z.object({

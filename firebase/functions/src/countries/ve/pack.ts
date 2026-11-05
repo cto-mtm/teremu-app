@@ -22,11 +22,23 @@ export const VE_PACK: CountryPack = {
     "VENEZUELAN DOCUMENTS:",
     '- Bolívar amounts are written "Bs.", "Bs", "Bs.S", "Bs.D" or "BsF" — report the currency as "VES". Numbers use "." for thousands and "," for decimals ("Bs. 9.312,50" = 9312.50).',
     '- "SENIAT" (the tax authority) is printed on every fiscal receipt, often in large type at the top or bottom next to "MAQUINA FISCAL" / "FACTURA" marks: it is NEVER the vendor. The vendor is the business whose name and RIF (J-…, V-…) head the document; the buyer\'s RIF appears next to "CLIENTE" / "RAZON SOCIAL".',
+    '- The customer\'s name ("RAZON SOCIAL") may be printed LARGER than the seller\'s: size does not decide. The seller is the party whose RIF and fiscal address appear in the header or the footer together with the "FACTURA" / "Nº DE CONTROL" number and series. Copy each RIF as printed ("J-12345678-9") into "vendorTaxId" and "buyerTaxId".',
     '- "IVA" (16 %) is VAT and "IGTF" (3 %) is the tax on paying in foreign currency: skip them as lines — the printed total already includes them. "BI" / "BASE IMPONIBLE" and "SUBTOTAL" are subtotals, never lines. Items marked "(E)" or "EXENTO" are tax-exempt products — keep them as lines.',
     '- A "REF" / "$" / "USD" amount next to the Bs. total, or a "TASA BCV" / "TASA" figure, is the printed exchange rate context: copy the rate into "printedFxRate".',
   ].join("\n"),
   nonProductLineNames: ["IVA", "IGTF"],
   notVendorNames: ["SENIAT"],
+  // Registro de Información Fiscal: a type letter (J company, V/E person,
+  // G government, P passport), 8 digits and a check digit — J-12345678-9.
+  // Older paper drops the check digit, so it is optional here.
+  taxIdLabel: "RIF",
+  taxIdPattern: "^[VEJPG]\\d{8,9}$",
+  taxIdExample: "J-12345678-9",
+  // Stripe's ve_rif shape: A-12345678-9 (type letter, 8 digits, check digit).
+  stripeTaxId: {
+    type: "ve_rif",
+    format: (n) => (/^[A-Z]\d{9}$/.test(n) ? `${n[0]}-${n.slice(1, 9)}-${n.slice(9)}` : n),
+  },
   // Matched case-insensitively (ocr.ts applyCurrencyAliases): one entry
   // per spelling, not per capitalisation.
   currencyAliases: {

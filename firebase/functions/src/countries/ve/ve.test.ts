@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { packFor } from "../index.js";
+import { taxIdLooksValid } from "@teremu/shared";
+import { packFor, profileOf } from "../index.js";
 import { toResult } from "../../ocr.js";
 
 /**
@@ -44,5 +45,27 @@ describe("Venezuela pack", () => {
 
   it("leaves other countries alone", () => {
     expect(toResult(reply({ vendor: "SENIAT" }), { pack: packFor("ES") }).vendor).toBe("SENIAT");
+  });
+});
+
+describe("Venezuela pack — tax ids (RIF)", () => {
+  const pack = packFor("VE");
+  const ok = (v: string) => taxIdLooksValid(v, pack.taxIdPattern);
+
+  it("labels them RIF and ships the check to the app", () => {
+    expect(pack.taxIdLabel).toBe("RIF");
+    expect(profileOf(pack).taxIdPattern).toBe(pack.taxIdPattern);
+    expect(ok(pack.taxIdExample!)).toBe(true);
+  });
+
+  it("accepts J-12345678-9 (and the older form without the check digit) and flags the rest", () => {
+    for (const v of ["J-12345678-9", "J123456789", "V-12345678", "G-20000001-0"]) expect(ok(v), v).toBe(true);
+    for (const v of ["X-12345678-9", "J-1234567", "12-3456789"]) expect(ok(v), v).toBe(false);
+  });
+
+  it("writes back to Stripe as ve_rif, and the hint says size does not decide", () => {
+    expect(pack.stripeTaxId?.type).toBe("ve_rif");
+    expect(pack.stripeTaxId?.format("J123456789")).toBe("J-12345678-9");
+    expect(pack.ocrHints).toContain("LARGER");
   });
 });

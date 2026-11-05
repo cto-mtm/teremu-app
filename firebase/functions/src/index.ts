@@ -66,7 +66,8 @@ const RECEIPT_BUCKET = receiptBucket();
  * production. Separate function so it gets the raw request body (needed
  * for signature verification) and no CORS/auth gate. Point your Stripe
  * webhook endpoint at this function's URL and subscribe to the
- * checkout.session.completed + customer.subscription.* events.
+ * checkout.session.completed + customer.subscription.* + customer.tax_id.created
+ * events (the last mirrors the billing tax id onto the restaurant).
  */
 export const stripeWebhook = onRequest(
   { region: REGION, secrets: [STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET] },

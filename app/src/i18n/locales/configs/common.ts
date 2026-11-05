@@ -104,6 +104,8 @@ const es = {
     sortRecent: 'Reciente',
     noResults: 'Nada coincide con tu búsqueda.',
   },
+  // Un identificador fiscal cuando el país no tiene paquete (si no: CIF/NIF, EIN, RIF).
+  taxIdGeneric: 'NIF',
   action: {
     save: 'Guardar',
     saving: 'Guardando…',
@@ -224,6 +226,8 @@ const en: typeof es = {
     sortRecent: 'Recent',
     noResults: 'Nothing matches your search.',
   },
+  // A business tax id where the country pack names none (it says CIF/NIF, EIN, RIF).
+  taxIdGeneric: 'Tax ID',
   action: {
     save: 'Save',
     saving: 'Saving…',

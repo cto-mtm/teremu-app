@@ -69,6 +69,8 @@ export const invoiceSchema = z.object({
   // .catch so pre-docType documents read as regular invoices.
   docType: docTypeSchema.catch('invoice'),
   vendorName: z.string().nullable(),
+  // The seller's tax id OCR read (never the restaurant's own). Absent = not read.
+  vendorTaxId: z.string().nullable().optional().catch(null),
   invoiceDate: z.string().nullable(), // YYYY-MM-DD
   imagePath: z.string(),
   // Multi-page scans: every page path in order (absent = one page at
@@ -106,7 +108,8 @@ export const invoiceSchema = z.object({
     .catch(undefined),
   lineItems: z.array(lineItemSchema),
   total: z.number().nullable(),
-  // Server validation codes ("total_mismatch", "line_math"). Optional so
+  // Server validation codes ("total_mismatch", "line_math", "vendor_unsure"
+  // — rendered as triage.detail.warn.<code>). Optional so
   // invoices created before this stage still validate.
   warnings: z.array(z.string()).optional(),
   // Set when the bill was approved as a non-food expense — the invoice
@@ -207,6 +210,15 @@ export const vendorContactSchema = z.object({
   name: z.string(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
+  // The vendor's tax id: typed in the contact card, or filed by the first
+  // approved invoice that printed one (first wins).
+  taxId: z.string().nullable().optional().catch(null),
+  // Later invoices that printed a DIFFERENT id: a note on the vendor page,
+  // never applied. Cleared when the owner saves a tax id.
+  taxIdConflicts: z
+    .array(z.object({ taxId: z.string(), invoiceId: z.string() }))
+    .optional()
+    .catch(undefined),
 })
 export const vendorContactListSchema = z.array(vendorContactSchema)
 
@@ -444,6 +456,12 @@ export const countryProfileSchema = z.object({
   dateOrder: z.enum(['DMY', 'MDY']).optional().catch('DMY'),
   dialCode: z.string().nullable().optional().catch(null),
   weekStartsOn: z.union([z.literal(0), z.literal(1)]).optional().catch(1),
+  // What the market calls a tax id ("CIF/NIF", "EIN", "RIF"), a regex over
+  // the normalized id for the "looks wrong" hint (taxIdLooksValid in
+  // @teremu/shared) and a well-formed example. null = generic label, no check.
+  taxIdLabel: z.string().nullable().optional().catch(null),
+  taxIdPattern: z.string().nullable().optional().catch(null),
+  taxIdExample: z.string().nullable().optional().catch(null),
 })
 
 /** GET /me — resolves (and on first sign-in bootstraps) membership for
@@ -480,6 +498,8 @@ export const meSchema = z.object({
   // Owner overrides of the pack's tax setting; null = the pack's value.
   pricesIncludeTax: z.boolean().nullable().optional().catch(null),
   salesTaxRate: z.number().nullable().optional().catch(null),
+  // The restaurant's tax id (owner-only; null for members). Same id as billing.
+  taxId: z.string().nullable().optional().catch(null),
   // The EFFECTIVE setting, resolved server-side (override, else pack): what
   // every margin uses. Absent on an older API → no adjustment.
   tax: z.object({ pricesIncludeTax: z.boolean(), rate: z.number() }).optional().catch(undefined),

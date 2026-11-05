@@ -41,6 +41,12 @@ const es = {
     placeholder: 'Mi restaurante',
     saved: 'Guardado',
   },
+  taxId: {
+    title: '{label} del restaurante',
+    desc: 'El mismo que usa la facturación de Teremu. Al leer facturas, lo usamos para no confundir tu restaurante (el cliente) con el proveedor.',
+    looksWrong: 'Este {label} no parece válido. Revísalo (se guarda igualmente).',
+    saved: 'Guardado',
+  },
   listing: {
     title: 'Tu restaurante',
     desc: 'Tu ficha pública de Google, tu web y lo que sabe tu asistente.',
@@ -188,6 +194,12 @@ const en: typeof es = {
     title: 'Location name',
     desc: 'Visible in the location switcher and to team members.',
     placeholder: 'My restaurant',
+    saved: 'Saved',
+  },
+  taxId: {
+    title: 'Restaurant {label}',
+    desc: "The same one Teremu's billing uses. When reading invoices we use it to tell your restaurant (the customer) from the vendor.",
+    looksWrong: "This {label} doesn't look right. Check it (it is saved anyway).",
     saved: 'Saved',
   },
   listing: {

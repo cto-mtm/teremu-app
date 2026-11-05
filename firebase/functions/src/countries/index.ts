@@ -61,5 +61,8 @@ export function profileOf(pack: CountryPack): CountryProfile {
     dateOrder: pack.dateOrder,
     dialCode: pack.dialCode ?? null,
     weekStartsOn: pack.weekStartsOn,
+    taxIdLabel: pack.taxIdLabel ?? null,
+    taxIdPattern: pack.taxIdPattern ?? null,
+    taxIdExample: pack.taxIdExample ?? null,
   };
 }

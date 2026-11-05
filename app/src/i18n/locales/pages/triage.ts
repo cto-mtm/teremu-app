@@ -93,6 +93,7 @@ const es = {
       unit_mismatch: 'Alguna línea está en una unidad que no se convierte a la del ingrediente (p. ej. cajas sin contenido conocido): no se aplicó ni al stock ni al precio. Indica el contenido de la caja o cambia la unidad.',
       pages_truncated: 'El PDF tiene más páginas de las que se leen (8). Revisa que no falten líneas.',
       thousands_repaired: 'En las líneas resaltadas un número salió 1000 veces mayor (p. ej. 3 kg leídos como 3000) y lo hemos corregido. Compruébalo con la imagen.',
+      vendor_unsure: 'El proveedor leído parecía tu propio restaurante (el cliente de la factura), así que no lo hemos dado por bueno. Comprueba el proveedor con la imagen.',
     },
     currency: 'Moneda del documento',
     fx: {
@@ -242,6 +243,7 @@ const en: typeof es = {
       unit_mismatch: "Some lines are in a unit that doesn't convert to the ingredient's (e.g. cases with no known contents): nothing was applied to stock or price. Enter the case contents or change the unit.",
       pages_truncated: "The PDF has more pages than are read (8). Check that no lines are missing.",
       thousands_repaired: "On the highlighted lines a number came out 1000× too big (e.g. 3 kg read as 3000) and was corrected. Check it against the image.",
+      vendor_unsure: "The vendor we read looked like your own restaurant (the invoice's customer), so we didn't keep it. Check the vendor against the image.",
     },
     currency: 'Document currency',
     fx: {

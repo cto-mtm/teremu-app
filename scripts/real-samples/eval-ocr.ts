@@ -84,6 +84,9 @@ const buyerAliases: string[] = [buyerName, ...(config?.buyer?.aliases ?? [])].fi
 const restaurant = { country: "ES", currency: "EUR", timezone: "Europe/Madrid", ...(config?.restaurant ?? {}) };
 const context = {
   restaurantName: buyerName,
+  // The buyer's own CIF (corpus.json `buyer.taxId`, hand-kept) — the BUYER
+  // line and the sanitize() backstop, as Settings feeds them in prod.
+  restaurantTaxId: (config?.buyer?.taxId as string | undefined) ?? null,
   baseCurrency: restaurant.currency,
   pack: packFor(restaurant.country),
   timezone: restaurant.timezone,
@@ -143,6 +146,8 @@ async function evalDoc(d: Manifest["docs"][number]): Promise<Row> {
     const ms = Date.now() - t0;
     const outcome = r.notDocument ? "not_a_document" : r.unreadable || r.lineItems.length === 0 ? "unreadable" : "ok";
     const { warnings } = validateArithmetic(r.lineItems, r.total);
+    // Extraction-stage warnings (vendor_unsure) as the pipeline merges them.
+    for (const w of r.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
     return {
       ...base,
       outcome,
@@ -200,6 +205,8 @@ const summary = {
   vendorCorrect: pct(count((r) => r.vendorOk, ok), ok.length),
   vendorMissing: count((r) => !r.vendor, ok),
   buyerReadAsVendor: count((r) => r.buyerAsVendor, ok),
+  // The backstop's question instead of the restaurant as its own vendor.
+  warnedVendorUnsure: count((r) => r.warnings.includes("vendor_unsure"), ok),
   dateCorrect: pct(count((r) => !!r.dateOk, withDate), withDate.length),
   // A null date lands on TODAY in the pipeline (invoiceDate fallback) —
   // on a historical month that silently books spend in the wrong period.

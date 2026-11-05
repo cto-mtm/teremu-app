@@ -268,10 +268,20 @@ export const useKitchenStore = defineStore('kitchen', () => {
     name: string,
     email: string,
     phone: string,
+    // undefined = leave the stored tax id (and its conflict notes) alone.
+    taxId?: string,
   ): Promise<boolean> {
     const res = await apiFetch<VendorContact>(
       `/vendor-contacts/${vendorKey}`,
-      { method: 'PUT', body: JSON.stringify({ name, email: email || null, phone: phone || null }) },
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          name,
+          email: email || null,
+          phone: phone || null,
+          ...(taxId !== undefined ? { taxId: taxId || null } : {}),
+        }),
+      },
       vendorContactSchema,
     )
     if (res.ok) {

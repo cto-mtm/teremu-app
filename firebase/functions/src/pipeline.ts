@@ -1,10 +1,10 @@
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions/v2";
-import { extractInvoice, extractInvoiceFromText, type ExtractionContext, type OcrResult } from "./ocr.js";
+import { extractInvoice, extractInvoiceFromText, VENDOR_UNSURE, type ExtractionContext, type OcrResult } from "./ocr.js";
 import { refundScan } from "./plan.js";
 import type { LlmBackend } from "./llm.js";
-import { expandUsage, todayIn, vendorKey } from "@teremu/shared";
+import { expandUsage, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
 import { convertQty } from "./units.js";
 import { convertInvoice, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
 import { packFor } from "./countries/index.js";
@@ -24,6 +24,8 @@ import {
   type MenuItemDoc,
   type LineItem,
   type DocType,
+  type VendorContactDoc,
+  vendorContactDocSchema,
 } from "./models.js";
 
 /** A request the pipeline refuses on business grounds (not a schema
@@ -190,7 +192,7 @@ export function validateArithmetic(
 
 type OcrPatch =
   | { status: "failed"; error: "not_a_document" | "unreadable" }
-  | (Pick<InvoiceDoc, "docType" | "vendorName" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> & {
+  | (Pick<InvoiceDoc, "docType" | "vendorName" | "vendorTaxId" | "invoiceDate" | "lineItems" | "total" | "warnings" | "printedFxRate"> & {
       status: "needs_review";
       error: null;
       currency?: Currency;
@@ -209,10 +211,13 @@ export function invoicePatchFromOcr(result: OcrResult, today: string = todayIn(n
   // currency (Triage highlights the header). A reply that simply did not
   // report one (older cassettes) is the base currency, no ceremony.
   if (result.currency === null) warnings.push("currency_assumed");
+  // Extraction-stage findings (ocr.ts: "vendor_unsure") ride along.
+  for (const w of result.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
   return {
     status: "needs_review",
     docType: result.docType,
     vendorName: result.vendor,
+    vendorTaxId: result.vendorTaxId ?? null,
     // A document with no readable date lands on the restaurant's today
     // (A4), not the server's — after 4 pm Pacific those differ.
     invoiceDate: result.date ?? today,
@@ -228,8 +233,8 @@ export function invoicePatchFromOcr(result: OcrResult, today: string = todayIn(n
 /**
  * What an extraction is allowed to know about the restaurant: its
  * ingredient catalog (so "TOMATE 25#" lands on "Roma Tomatoes" instead
- * of spawning a near-duplicate), its own name (so the buyer printed in
- * the "cliente / bill to" box is never mistaken for the vendor), its base
+ * of spawning a near-duplicate), its own name and tax id (so the buyer
+ * printed in the "cliente / bill to" box is never mistaken for the vendor), its base
  * currency (a prior) and its country pack — never more.
  */
 async function extractionContext(rid: string): Promise<ExtractionContext> {
@@ -259,6 +264,7 @@ async function extractionContext(rid: string): Promise<ExtractionContext> {
     knownIngredients: known,
     ...(Object.keys(aliasNames).length ? { aliasNames } : {}),
     restaurantName: (restaurantSnap.get("name") as string | undefined) ?? null,
+    restaurantTaxId: (restaurantSnap.get("taxId") as string | null | undefined) || null,
     baseCurrency: currencySchema.catch(DEFAULT_CURRENCY).parse(restaurantSnap.get("currency")),
     pack: packFor((restaurantSnap.get("country") as string | undefined) ?? null),
     timezone: (restaurantSnap.get("timezone") as string | undefined) ?? null,
@@ -422,6 +428,100 @@ export function resolveFx(money: ApprovalMoney, lineItems: LineItem[]): FxDecisi
   return { ...money.fx, pickedBy: money.uid };
 }
 
+/** Most conflict notes a contact keeps — enough to see the pattern. */
+const MAX_TAXID_CONFLICTS = 10;
+
+/**
+ * What an approved document's vendor tax id changes on the vendor's
+ * contact (docs/client-feedback-2026-11-plan.md #8), pure: the first id
+ * wins; a different one later is a note (`taxIdConflicts`, shown on the
+ * vendor page), never an overwrite; the same id, or a note already taken,
+ * changes nothing. null = no write.
+ */
+export function vendorTaxIdPatch(
+  contact: Pick<VendorContactDoc, "taxId" | "taxIdConflicts"> | undefined,
+  taxId: string | null | undefined,
+  invoiceId: string,
+): Partial<VendorContactDoc> | null {
+  if (!taxId) return null;
+  if (!contact?.taxId) return { taxId };
+  if (sameTaxId(contact.taxId, taxId)) return null;
+  const notes = contact.taxIdConflicts ?? [];
+  if (notes.some((c) => sameTaxId(c.taxId, taxId)) || notes.length >= MAX_TAXID_CONFLICTS) return null;
+  return { taxIdConflicts: [...notes, { taxId, invoiceId }] };
+}
+
+/**
+ * Pure: the vendor tax id an approval may file — the one OCR read, and
+ * only while it plausibly belongs to the approved vendor. Not when it is
+ * the restaurant's own id; not when OCR flagged the vendor (`vendor_unsure`
+ * — the id sat next to a party we rejected); not when the reviewer
+ * renamed the vendor away from what OCR read (the id is the other name's).
+ */
+export function taxIdToFile(
+  ocr: Pick<InvoiceDoc, "vendorName" | "vendorTaxId" | "warnings">,
+  approvedVendorName: string | null,
+  restaurantTaxId: string | null | undefined,
+): string | null {
+  const taxId = ocr.vendorTaxId;
+  if (!taxId || !approvedVendorName || !ocr.vendorName) return null;
+  if (restaurantTaxId && sameTaxId(taxId, restaurantTaxId)) return null;
+  if (ocr.warnings.includes(VENDOR_UNSURE)) return null;
+  if (vendorKey(ocr.vendorName) !== vendorKey(approvedVendorName)) return null;
+  return taxId;
+}
+
+/** Longest contact name the contacts route accepts (vendorContactSchema). */
+const CONTACT_NAME_MAX = 80;
+
+/**
+ * A vendor's contact document: under its vendor key, else under the pre-B1
+ * legacy key (normalizeName, legal suffix kept) it may still live under.
+ * `key` overrides the derived key (POST /orders sends it); `get` lets a
+ * transaction do the reads. Returns the existing snapshot, or the
+ * (missing) one at the vendor key.
+ */
+export async function findVendorContact(
+  rid: string,
+  vendorName: string,
+  opts: { key?: string; get?: (ref: FirebaseFirestore.DocumentReference) => Promise<FirebaseFirestore.DocumentSnapshot> } = {},
+): Promise<FirebaseFirestore.DocumentSnapshot> {
+  const get = opts.get ?? ((ref) => ref.get());
+  const contacts = restCol(rid, "vendorContacts");
+  const key = opts.key ?? vendorKey(vendorName);
+  const snap = await get(contacts.doc(key));
+  if (snap.exists) return snap;
+  const legacy = normalizeName(vendorName);
+  if (legacy && legacy !== key) {
+    const old = await get(contacts.doc(legacy));
+    if (old.exists) return old;
+  }
+  return snap;
+}
+
+/** File an approved document's vendor tax id on its contact
+ * (vendorTaxIdPatch), read and written in one transaction so two
+ * approvals for the same vendor cannot both "win" first. */
+export async function fileVendorTaxId(
+  rid: string,
+  vendorName: string | null,
+  taxId: string | null | undefined,
+  invoiceId: string,
+): Promise<void> {
+  if (!vendorName || !taxId || !vendorKey(vendorName)) return;
+  await getFirestore().runTransaction(async (tx) => {
+    const snap = await findVendorContact(rid, vendorName, { get: (ref) => tx.get(ref) });
+    const parsed = vendorContactDocSchema.partial().safeParse(snap.data() ?? {});
+    const patch = vendorTaxIdPatch(snap.exists && parsed.success ? parsed.data : undefined, taxId, invoiceId);
+    if (!patch) return;
+    tx.set(
+      snap.ref,
+      snap.exists ? patch : { name: vendorName.trim().slice(0, CONTACT_NAME_MAX), email: null, phone: null, ...patch },
+      { merge: true },
+    );
+  });
+}
+
 /**
  * Approve a reviewed invoice in one atomic batch:
  * - match/create the user's ingredients by normalized name
@@ -439,6 +539,9 @@ export async function approveInvoice(
   lineItems: LineItem[],
   docType: DocType = "invoice",
   money: ApprovalMoney,
+  // The vendor tax id to file on the contact (taxIdToFile decides; the
+  // caller has the OCR read in hand). null/absent = nothing to file.
+  vendorTaxId: string | null = null,
 ): Promise<InvoiceDoc> {
   const db = getFirestore();
   const now = Date.now();
@@ -625,6 +728,8 @@ export async function approveInvoice(
     error: null,
   });
   await batch.commit();
+  // First wins on the contact; a different id later is a note.
+  await fileVendorTaxId(rid, vendorName, vendorTaxId, invoiceId);
 
   const updated = await restCol(rid, "invoices").doc(invoiceId).get();
   return updated.data() as InvoiceDoc;

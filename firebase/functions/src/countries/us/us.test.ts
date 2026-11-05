@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { taxIdLooksValid } from "@teremu/shared";
 import { packFor, profileOf } from "../index.js";
 import { toResult } from "../../ocr.js";
 
@@ -52,5 +53,28 @@ describe("United States pack", () => {
 
   it("reads a USD invoice as USD without aliases", () => {
     expect(toResult(reply({}), { pack }).currency).toBe("USD");
+  });
+});
+
+describe("US pack — tax ids (EIN)", () => {
+  const pack = packFor("US");
+  const ok = (v: string) => taxIdLooksValid(v, pack.taxIdPattern);
+
+  it("labels them EIN and ships the check to the app", () => {
+    expect(pack.taxIdLabel).toBe("EIN");
+    expect(profileOf(pack).taxIdPattern).toBe(pack.taxIdPattern);
+    expect(ok(pack.taxIdExample!)).toBe(true);
+  });
+
+  it("accepts 12-3456789 written either way and flags the rest", () => {
+    expect(ok("12-3456789")).toBe(true);
+    expect(ok("123456789")).toBe(true);
+    for (const v of ["12-345678", "12-34567890", "B12345674"]) expect(ok(v), v).toBe(false);
+  });
+
+  it("writes back to Stripe as us_ein, and the hint says size does not decide", () => {
+    expect(pack.stripeTaxId?.type).toBe("us_ein");
+    expect(pack.stripeTaxId?.format("123456789")).toBe("12-3456789");
+    expect(pack.ocrHints).toContain("LARGER");
   });
 });

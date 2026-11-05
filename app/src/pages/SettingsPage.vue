@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import { useI18n } from 'vue-i18n'
 import { currencyOptionLabel, currencySymbol, type SupportedLocale } from '../i18n'
 import { legalUrl } from '../lib/legal'
-import { CURRENCIES, DEFAULT_CURRENCY, SETTINGS_CARDS, type Currency } from '@teremu/shared'
+import { CURRENCIES, DEFAULT_CURRENCY, SETTINGS_CARDS, taxIdLooksValid, type Currency } from '@teremu/shared'
 import { useRoute, useRouter } from 'vue-router'
 import { useApi } from '../composables/useApi'
 import { apiFetch } from '../lib/api'
@@ -20,6 +20,7 @@ import EmailCard from '../components/EmailCard.vue'
 import ListingCard from '../components/ListingCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { useQueryAction } from '../composables/useQueryAction'
+import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 
 // Settings. The health check proves the app → Cloud Function wiring end
 // to end (against the emulator in local dev). Custom per-page transition
@@ -245,6 +246,37 @@ async function saveLaborRate(): Promise<void> {
   laborBusy.value = false
 }
 
+// ── Restaurant tax id (owner only; docs/client-feedback-2026-11-plan.md #4) ──
+// CIF / NIF · EIN · RIF, labelled by the country pack. The same id Stripe
+// bills against (the API writes it back to the customer); the OCR uses it
+// to tell the restaurant from the vendor. The format check only hints.
+const taxIdInput = ref('')
+const taxIdBusy = ref(false)
+const taxIdSaved = ref(false)
+const taxIdLabel = useTaxIdLabel()
+const taxIdWrong = computed(() => !taxIdLooksValid(taxIdInput.value, auth.profile?.countryProfile?.taxIdPattern))
+onMounted(() => {
+  taxIdInput.value = auth.profile?.taxId ?? ''
+})
+async function saveTaxId(): Promise<void> {
+  const rid = auth.profile?.restaurantId
+  if (!rid) return
+  taxIdBusy.value = true
+  taxIdSaved.value = false
+  const res = await apiFetch(`/restaurants/${rid}`, {
+    method: 'PUT',
+    body: JSON.stringify({ taxId: taxIdInput.value.trim() || null }),
+  })
+  if (res.ok) {
+    await auth.reloadProfile()
+    taxIdInput.value = auth.profile?.taxId ?? ''
+    taxIdSaved.value = true
+  } else {
+    alert(t('common.action.saveFailed'))
+  }
+  taxIdBusy.value = false
+}
+
 // ── Location name (owner only) ──────────────────────────────────
 const locationNameInput = ref('')
 const locationNameBusy = ref(false)
@@ -412,6 +444,30 @@ async function cancelInvite(emailKey: string): Promise<void> {
           {{ locationNameBusy ? t('common.action.saving') : t('common.action.save') }}
         </BaseButton>
         <span v-if="locationNameSaved" class="chip-down">{{ t('settings.location.saved') }}</span>
+      </div>
+      <!-- The restaurant's tax id: a field on this card, not a card of its own -->
+      <div class="space-y-2 border-t border-gray-100 pt-3">
+        <div class="text-sm font-semibold">{{ t('settings.taxId.title', { label: taxIdLabel }) }}</div>
+        <p class="text-xs text-smoke">{{ t('settings.taxId.desc') }}</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            v-model="taxIdInput"
+            type="text"
+            maxlength="32"
+            autocomplete="off"
+            class="input w-56"
+            :aria-label="taxIdLabel"
+            :placeholder="auth.profile?.countryProfile?.taxIdExample ?? taxIdLabel"
+            @input="taxIdSaved = false"
+          />
+          <BaseButton variant="ghost" :disabled="taxIdBusy" @click="saveTaxId">
+            {{ taxIdBusy ? t('common.action.saving') : t('common.action.save') }}
+          </BaseButton>
+          <span v-if="taxIdSaved" class="chip-down">{{ t('settings.taxId.saved') }}</span>
+        </div>
+        <p v-if="taxIdInput.trim() && taxIdWrong" class="text-xs text-ember-700">
+          {{ t('settings.taxId.looksWrong', { label: taxIdLabel }) }}
+        </p>
       </div>
     </div>
 

@@ -104,6 +104,7 @@ process.env.LLM_CASSETTE_DIR = resolveCassetteDir(args.model);
 const { extractInvoice } = await import("../../firebase/functions/src/ocr.js");
 const { invoicePatchFromOcr } = await import("../../firebase/functions/src/pipeline.js");
 const { invoiceDocSchema } = await import("../../firebase/functions/src/models.js");
+const { packFor } = await import("../../firebase/functions/src/countries/index.js");
 
 const bucketName = args.bucket ?? `${args.project}.firebasestorage.app`;
 initializeApp({ projectId: args.project, storageBucket: bucketName });
@@ -171,6 +172,17 @@ async function main() {
   let docs: Doc[] = chronological(manifest.docs);
   if (args.limit) docs = docs.slice(0, Number(args.limit));
 
+  // The extraction context the pipeline builds for this restaurant
+  // (pipeline.ts extractionContext), minus the catalog: buyer name and tax
+  // id, base currency, country pack. Same call shape as demo-account/reset.ts.
+  const restDoc = (await db.doc(`restaurants/${rid}`).get()).data() ?? {};
+  const context = {
+    restaurantName: name,
+    restaurantTaxId: (restDoc.taxId as string | undefined) || null,
+    baseCurrency: (restDoc.currency as "EUR" | undefined) ?? "EUR",
+    pack: packFor((restDoc.country as string | undefined) ?? "ES"),
+    timezone: (restDoc.timezone as string | undefined) ?? null,
+  };
   const col = db.collection(`restaurants/${rid}/invoices`);
   const plans: { doc: Doc; pages: Page[]; data: Record<string, unknown>; id: string }[] = [];
   const skipped = { present: 0, unrecorded: 0 };
@@ -186,7 +198,7 @@ async function main() {
     }
     let patch: { status: string; error?: string | null };
     try {
-      patch = invoicePatchFromOcr(await extractInvoice(images, [], name));
+      patch = invoicePatchFromOcr(await extractInvoice(images, context));
     } catch (err) {
       // Recorded reply that the pipeline can't parse: prod stores it as a
       // processing failure (pipeline catch) — so does the seed. A cassette

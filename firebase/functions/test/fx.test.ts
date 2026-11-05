@@ -137,6 +137,10 @@ describe("countries — the default pack", () => {
       dateOrder: "DMY",
       dialCode: null,
       weekStartsOn: 1,
+      // No pack: the app's generic tax-id label, no format check.
+      taxIdLabel: null,
+      taxIdPattern: null,
+      taxIdExample: null,
     });
     // Nothing in the profile is a function or a provider — it is JSON.
     expect(JSON.parse(JSON.stringify(profile))).toEqual(profile);

@@ -17,7 +17,8 @@ skip everything below.
 docs/samples/real/                 (gitignored)
   *.pdf                            as delivered: "Vendor - number - date - hash.pdf"
   corpus.json                      buyer identity + per-vendor name aliases (hand-kept); optional
-                                   `restaurant: { country, currency, timezone }` (default ES / EUR / Europe/Madrid)
+                                   `restaurant: { country, currency, timezone }` (default ES / EUR / Europe/Madrid);
+                                   optional `buyer.taxId` (the buyer's CIF — the BUYER line and the vendor≠restaurant backstop)
   golden.json                      ground truth per document (from the accounting export)
   _derived/manifest.json           npm run real:prepare
   _derived/pages/<id>/pN.jpg       the bytes the app would upload (canonical — never re-rendered)
@@ -74,6 +75,8 @@ learned aliases and leaves archived ingredients out
 (docs/architecture.md §Ingredient identity), so a text-path recording only
 changes for a restaurant that has aliases or archived ingredients — none in
 the fixtures. Re-record if a fixture gains either.
+
+**Buyer read as vendor** (`test/real/vendor-buyer.test.ts`, docs/client-feedback-2026-11-plan.md #4): every recorded reply whose raw `vendor` is the buyer (any `corpus.json` buyer alias) is a case, found at run time — no client ids or names in the file. It runs the reply through `toResult` with the buyer context and asserts the restaurant never comes out as its own vendor and the reviewer gets `vendor_unsure`. Every set under `_derived/cassettes/` is checked (or only the one `--model` replays), so the older sets that produced the misassignment keep guarding the backstop after a re-recording. The eval report counts `warnedVendorUnsure` next to `buyerReadAsVendor`.
 
 **What the suite pins** (`firebase/functions/test/real/`, own vitest config,
 never in the deploy gate): terminal state for every document, idempotent

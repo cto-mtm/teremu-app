@@ -16,6 +16,10 @@ const es = {
     contactEmail: 'Correo de pedidos',
     contactPhone: 'WhatsApp (+52…)',
     contactSaved: 'Guardado ✓',
+    taxIdLooksWrong: 'este {label} no parece válido',
+    taxIdConflict: 'Otra factura de este proveedor trae el {label} {taxId}.',
+    taxIdConflictOpen: 'Ver factura',
+    taxIdShared: '{vendor} tiene el mismo {label}: puede ser el mismo proveedor.',
   },
 }
 
@@ -38,6 +42,10 @@ const en: typeof es = {
     contactEmail: 'Ordering email',
     contactPhone: 'WhatsApp (+52…)',
     contactSaved: 'Saved ✓',
+    taxIdLooksWrong: "this {label} doesn't look right",
+    taxIdConflict: 'Another invoice from this vendor shows {label} {taxId}.',
+    taxIdConflictOpen: 'Open invoice',
+    taxIdShared: '{vendor} has the same {label}: it may be the same vendor.',
   },
 }
 

@@ -28,6 +28,7 @@ export const US_PACK: CountryPack = {
     "US DOCUMENTS:",
     '- Dates are MM/DD/YYYY ("03/04/2026" is March 4). Numbers use "," to group thousands and "." for decimals ("1,250.00" = 1250).',
     '- The buyer appears next to "SOLD TO", "SHIP TO", "BILL TO" or "CUSTOMER"; the vendor is the distributor whose name heads the document (Sysco, US Foods, Restaurant Depot, Performance Foodservice, a produce house…).',
+    '- The customer\'s name may be printed LARGER than the vendor\'s (a big SHIP TO block): size does not decide. The vendor is the party whose address, phone and "Remit To" appear in the header or the footer together with the invoice number. An EIN / Federal Tax ID ("12-3456789") or a resale / sales tax permit number goes into "vendorTaxId" or "buyerTaxId" by whose block it is printed in.',
     '- "#" after a number is pounds ("25#" = 25 lb). "#10" after a slash or next to "CAN" is a CAN SIZE, not a weight: "6/#10 CAN" is one case of six #10 cans → unit "case", packQty 6, packUnit "each".',
     '- Pack sizes read COUNT/SIZE: "4/5 LB" is 4 bags of 5 lb (packQty 20, packUnit "lb"); "12/32 OZ" is 12 units of 32 oz (packQty 24, packUnit "lb"); "24/16 FLOZ" is 24 bottles of 16 fl oz (packQty 3, packUnit "gal").',
     '- "CS" / "CA" = case, "EA" = each, "DZ" = dozen, "LB" = lb, "OZ" = oz, "GAL" = gal, "BG"/"BAG" and "BX" = box, "CT"/"PK" = case.',
@@ -35,4 +36,10 @@ export const US_PACK: CountryPack = {
     '- "Sales Tax", "Fuel Surcharge", "Delivery Charge", "CRV", "Bottle Deposit" and "Pallet Fee" are not products: skip them as lines — the printed total already includes them.',
   ].join("\n"),
   nonProductLineNames: ["Sales Tax", "Tax", "Fuel Surcharge", "Delivery Charge", "Delivery Fee", "CRV", "Bottle Deposit", "Pallet Fee"],
+  // Federal Employer Identification Number: 12-3456789.
+  taxIdLabel: "EIN",
+  taxIdPattern: "^\\d{9}$",
+  taxIdExample: "12-3456789",
+  // Stripe's us_ein shape: 12-3456789.
+  stripeTaxId: { type: "us_ein", format: (n) => (n.length === 9 ? `${n.slice(0, 2)}-${n.slice(2)}` : n) },
 };

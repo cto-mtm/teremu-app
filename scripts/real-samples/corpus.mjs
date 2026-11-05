@@ -88,7 +88,9 @@ export const corpusPresent = () => existsSync(MANIFEST_PATH);
 export const loadManifest = () => readJson(MANIFEST_PATH);
 /** vendors is keyed by vendorKey(filename vendor): aliases = other names the
  * same business prints (trade vs legal name). Food vs expense comes from golden.
- * @returns {{ buyer: { name: string, aliases: string[] }, vendors: Record<string, { aliases?: string[] }> } | null} */
+ * buyer.taxId (optional) is the buyer's own CIF / NIF — the prompt's BUYER
+ * line and the vendor≠restaurant backstop, as Settings feeds them in prod.
+ * @returns {{ buyer: { name: string, aliases: string[], taxId?: string }, vendors: Record<string, { aliases?: string[] }>, restaurant?: { country?: string, currency?: string, timezone?: string } } | null} */
 export const loadConfig = () => readJson(CONFIG_PATH);
 /** @returns {{ docs: Record<string, { vendor?: string, vendorAliases?: string[], number?: string, date?: string, total?: number, docType?: string, kind?: string, verified?: boolean }> } | null} */
 export const loadGolden = () => readJson(GOLDEN_PATH);

@@ -10,9 +10,12 @@ import {
   foldName,
   normalizeName,
   pairSubcategory,
+  sameTaxId,
   SUBCATEGORIES,
   subcategorySchema,
+  taxIdFromModel,
   unitSchema,
+  vendorKey,
   type Currency,
   type DocType,
   type LineItem,
@@ -38,6 +41,9 @@ FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdo
   "docType": "one of: invoice (factura / bill / ticket / receipt — the vendor charging money), delivery_note (albarán / packing slip / nota de entrega / delivery note — goods handed over, to be billed later; an albarán VALORADO shows prices and is STILL a delivery note), credit_memo (abono / factura rectificativa / credit note / credit memo / return — the vendor crediting money back; report its quantities and amounts as POSITIVE numbers)",
   "confidence": 0.9,
   "vendor": "vendor or supplier business name, or null",
+  "vendorTaxId": "the SELLER's tax id exactly as printed (CIF / NIF / NIE / VAT number / EIN / RIF), or null",
+  "buyer": "the BUYER / customer business name the document is billed or delivered to, or null",
+  "buyerTaxId": "the BUYER's tax id exactly as printed, or null",
   "date": "invoice date written as YYYY-MM-DD whatever order the page prints it in, or null",
   "currency": "ISO 4217 code of the currency the LINE prices are printed in (USD, EUR, VES, MXN, GBP, CAD), or null if it cannot be determined",
   "printedFxRate": null,
@@ -49,9 +55,10 @@ FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdo
 
 Rules:
 - If "kind" is "other", set lineItems to [] and everything else to null — do NOT invent data.
+- "vendorTaxId" / "buyerTaxId": copy each party's tax id from that party's own block (letters, digits and dashes as printed); null when the document prints none for that party. Never copy one party's id into the other's field.
 - "confidence" is how sure you are about the classification AND the extraction overall (0 to 1).
 - "docType" follows what the document CALLS itself, not whether it shows prices: a vendor on monthly billing delivers on priced albaranes for weeks and sends one factura at month end, and that factura is the only one that charges. Copy the heading into "title"; still extract every line and price an albarán prints. A document with no invoice heading that labels its number as a delivery-note number (a field label, or the header of the number column) is a delivery note too, even with till totals (TOTAL / CASH / CHANGE) printed; a heading that names both a delivery note and an invoice is an invoice.
-- "vendor" is the SELLER who issued the document — never the buyer/customer it is billed or delivered to. Invoices usually show both parties: the buyer appears in a cliente / bill to / deliver to box. When a BUYER name is provided below, that business (or close variants of it) is the customer, NOT the vendor. If the only business name you can read is the buyer's, set "vendor" to null.
+- "vendor" is the SELLER who issued the document — never the buyer/customer it is billed or delivered to. Invoices usually show both parties: the buyer appears in a cliente / bill to / deliver to box. When a BUYER name is provided below, that business (or close variants of it) is the customer, NOT the vendor. If the only business name you can read is the buyer's, set "vendor" to null. Size and position of the type do not decide: the buyer is often printed larger than the seller. The seller is the party whose tax id and address appear in the header or footer together with the document number and series. When a BUYER tax id is provided below, the party printing that tax id is the buyer: report the OTHER party as "vendor".
 - Normalize product names (e.g. "TOM RMA 25#" -> "Roma Tomatoes").
 - "match": when a KNOWN INGREDIENTS list is provided below and a line is the same product (any spelling/abbreviation/language), copy that list entry EXACTLY into "match". Otherwise null. Never invent names not on the list.
 - For case/box/pack/can/bunch lines, extract the contents of ONE container when printed, as COUNT/SIZE: "CASE 24x400g" -> "packQty": 9.6, "packUnit": "kg"; "4/5 LB" (4 bags of 5 lb) -> "packQty": 20, "packUnit": "lb"; "12/32 OZ" -> "packQty": 24, "packUnit": "lb"; "6/#10 CAN" (six #10 cans) -> "unit": "case", "packQty": 6, "packUnit": "each". Use null when not printed.
@@ -70,6 +77,11 @@ Rules:
 
 export interface OcrResult {
   vendor: string | null;
+  /** The seller's tax id as printed; never the restaurant's own (sanitize). */
+  vendorTaxId?: string | null;
+  /** Extraction-stage warning codes ("vendor_unsure"), merged with the
+   * validation stage's by invoicePatchFromOcr. */
+  warnings?: string[];
   date: string | null;
   docType: DocType;
   lineItems: LineItem[];
@@ -94,6 +106,9 @@ export interface ExtractionContext {
    * renames the line to the ingredient it belongs to. */
   aliasNames?: Record<string, string>;
   restaurantName?: string | null;
+  /** The restaurant's own tax id (Settings / Stripe) — on the BUYER line,
+   * and the strongest signal that a "vendor" is really the restaurant. */
+  restaurantTaxId?: string | null;
   /** The restaurant's base currency — a hint line, never an override. */
   baseCurrency?: Currency;
   /** The restaurant's country pack: OCR hints, tax-line names, aliases. */
@@ -213,6 +228,12 @@ function buildSchemas(convention: NumberConvention) {
     docType: docTypeSchema.catch("invoice"),
     confidence: z.coerce.number().min(0).max(1).catch(0.5),
     vendor: z.string().min(1).nullable().catch(null),
+    // Required on the wire (so a constrained model always answers them),
+    // yet a reply recorded before these fields existed reads as "not
+    // printed": the preprocess turns a missing key into null.
+    vendorTaxId: z.preprocess(taxIdFromModel, z.string().nullable()).catch(null),
+    buyer: z.string().min(1).nullable().catch(null),
+    buyerTaxId: z.preprocess(taxIdFromModel, z.string().nullable()).catch(null),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().catch(null),
     // Three states on purpose (see OcrResult.currency): an off-vocabulary
     // code degrades to "not reported", never to "assumed".
@@ -284,22 +305,106 @@ export function docTypeFromTitle(title: string | null | undefined, model: DocTyp
   return model;
 }
 
+/** Warning: the vendor OCR read looked like the restaurant itself, so it
+ * was dropped (or swapped for the other party) — the reviewer confirms. */
+export const VENDOR_UNSURE = "vendor_unsure";
+
+/** Containment guards: the shorter name must have at least this many
+ * characters and cover this share of the longer one, and the longer must
+ * be ONE word — so "LABRASABCN" ⊇ "labrasa" counts, while "Bodegas
+ * Torres" ⊇ "bodega" or "Distribuciones El Marqués" ⊇ "elmar" do not. */
+const MIN_CONTAINED = 5;
+const MIN_CONTAINED_SHARE = 0.6;
+
+/**
+ * Does this name look like the restaurant's own? Token Jaccard ≥ 0.6 over
+ * the vendor keys (legal suffixes dropped: "La Brasa, S.L." ≡ "la
+ * brasa"), or a one-word name ("LABRASABCN SL", the legal name a
+ * factura prints) contains the other with its spaces taken out ("La
+ * Brasa", the trade name the owner typed) — see MIN_CONTAINED. A false positive costs one question
+ * in Triage (`vendor_unsure`); a false negative files the restaurant as its
+ * own supplier.
+ */
+export function looksLikeRestaurant(name: string | null | undefined, restaurantName: string | null | undefined): boolean {
+  if (!name || !restaurantName) return false;
+  const a = vendorKey(foldName(name));
+  const b = vendorKey(foldName(restaurantName));
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ta = new Set(a.split(" "));
+  const tb = new Set(b.split(" "));
+  const shared = [...ta].filter((x) => tb.has(x)).length;
+  if (shared / (ta.size + tb.size - shared) >= 0.6) return true;
+  const [ca, cb] = [a.replace(/ /g, ""), b.replace(/ /g, "")];
+  const [long, short, longKey] = ca.length >= cb.length ? [ca, cb, a] : [cb, ca, b];
+  return (
+    !longKey.includes(" ") &&
+    short.length >= MIN_CONTAINED &&
+    short.length >= long.length * MIN_CONTAINED_SHARE &&
+    long.includes(short)
+  );
+}
+
+/**
+ * Deterministic backstop for the prompt's buyer/seller rule — the model
+ * still hands back the restaurant as the vendor when the buyer is printed
+ * big (docs/client-feedback-2026-11-plan.md #4). In order:
+ *
+ * 1. The "vendor" tax id IS the restaurant's: the parties were swapped.
+ *    The vendor becomes the other party the model read (the "buyer"),
+ *    unless that one is the restaurant too; else null. `vendor_unsure`.
+ * 2. The vendor NAME looks like the restaurant's (looksLikeRestaurant):
+ *    same swap-or-null, `vendor_unsure`. Either way the tax id read next
+ *    to the restaurant's name is dropped; a swap carries the other
+ *    party's id only when it is not the restaurant's.
+ * 3. A name the country pack says is never a seller (a tax authority's
+ *    fiscal mark — countries/<cc>/ notVendorNames): null, silently, as
+ *    before; it was never the restaurant.
+ *
+ * An unknown vendor beats a wrong one; a question beats a silent default.
+ */
+export function resolveVendor(
+  parsed: Pick<OcrResponse, "vendor" | "vendorTaxId" | "buyer" | "buyerTaxId">,
+  restaurant: { name: string | null; taxId: string | null },
+  notVendorNames: string[] = [],
+): { vendor: string | null; vendorTaxId: string | null; warnings: string[] } {
+  const ownId = (id: string | null | undefined) => Boolean(restaurant.taxId && id && sameTaxId(id, restaurant.taxId));
+  const ownName = (n: string | null | undefined) => looksLikeRestaurant(n, restaurant.name);
+  const vendorTaxId = parsed.vendorTaxId ?? null;
+  const swapped = ownId(vendorTaxId) || ownName(parsed.vendor);
+  if (swapped) {
+    // The other party, unless it too is the restaurant: by name, by our
+    // tax id, or by carrying the same id as the side we just rejected (a
+    // legal name we cannot match, printed with the restaurant's CIF).
+    const echoesRejected = Boolean(vendorTaxId && parsed.buyerTaxId && sameTaxId(vendorTaxId, parsed.buyerTaxId));
+    const otherIsUs = ownName(parsed.buyer) || ownId(parsed.buyerTaxId) || echoesRejected;
+    const other = parsed.buyer && !otherIsUs ? parsed.buyer : null;
+    // Never the restaurant's CIF, never an id from a party we rejected.
+    const otherId = other && parsed.buyerTaxId && !ownId(parsed.buyerTaxId) ? parsed.buyerTaxId : null;
+    return {
+      vendor: other,
+      // The id read beside the restaurant's name is most likely the
+      // restaurant's own, so it never travels on: kept, the reviewer's
+      // vendor would inherit the restaurant's CIF at approval.
+      vendorTaxId: other ? otherId : null,
+      warnings: [VENDOR_UNSURE],
+    };
+  }
+  const notVendors = new Set(notVendorNames.map((n) => normalizeName(n)));
+  if (parsed.vendor && notVendors.has(normalizeName(parsed.vendor))) {
+    return { vendor: null, vendorTaxId, warnings: [] };
+  }
+  return { vendor: parsed.vendor, vendorTaxId, warnings: [] };
+}
+
 function sanitize(
   parsed: OcrResponse,
   knownIngredients: string[],
-  restaurantName: string | null,
+  restaurant: { name: string | null; taxId: string | null },
   notVendorNames: string[] = [],
   aliasNames: Record<string, string> = {},
 ): OcrResult {
-  // Deterministic backstop for the prompt's buyer/seller rule: when the
-  // model still hands back the restaurant's own name as the vendor
-  // (it's often the most prominent text on the page), drop it — an
-  // unknown vendor beats a wrong one. Exact normalized match only, so
-  // a supplier whose name merely CONTAINS the restaurant's survives.
-  // Same for a name the country pack says is never a seller (a tax
-  // authority's fiscal mark — see countries/<cc>/ notVendorNames).
-  const notVendors = new Set([restaurantName, ...notVendorNames].filter(Boolean).map((n) => normalizeName(n!)));
-  const vendor = parsed.vendor && notVendors.has(normalizeName(parsed.vendor)) ? null : parsed.vendor;
+  const { vendor, vendorTaxId, warnings } = resolveVendor(parsed, restaurant, notVendorNames);
   // AI catalog matching: when the model recognized an existing product,
   // adopt the canonical name so approval merges instead of duplicating
   // ("TOMATE ROMA 25#" lands on "Roma Tomatoes", not a new ingredient).
@@ -326,6 +431,8 @@ function sanitize(
     }));
   return {
     vendor,
+    vendorTaxId,
+    ...(warnings.length ? { warnings } : {}),
     date: parsed.date,
     docType: docTypeFromTitle(parsed.title, parsed.docType),
     lineItems: items,
@@ -358,7 +465,7 @@ export async function extractInvoice(
 ): Promise<OcrResult> {
   if (!llmEnabled(backend)) {
     logger.warn("LLM backend not configured — returning mock OCR extraction");
-    return mockExtraction(context.baseCurrency ?? DEFAULT_CURRENCY);
+    return mockExtraction(context);
   }
 
   let prompt = EXTRACTION_PROMPT;
@@ -405,6 +512,9 @@ function contextPrompt(context: ExtractionContext): string {
   }
   if (context.restaurantName) {
     prompt += `\n\nBUYER (the restaurant receiving these goods — never the vendor): ${JSON.stringify(context.restaurantName)}`;
+    if (context.restaurantTaxId) prompt += `, tax id ${JSON.stringify(context.restaurantTaxId)}`;
+  } else if (context.restaurantTaxId) {
+    prompt += `\n\nBUYER tax id (the restaurant receiving these goods — the party printing it is never the vendor): ${JSON.stringify(context.restaurantTaxId)}`;
   }
   // The restaurant's own currency is a prior, not an answer: most of its
   // documents are in it, but the page wins when it says otherwise.
@@ -432,7 +542,7 @@ export function toResult(raw: string, context: ExtractionContext): OcrResult {
   return sanitize(
     parsed,
     context.knownIngredients ?? [],
-    context.restaurantName ?? null,
+    { name: context.restaurantName ?? null, taxId: context.restaurantTaxId ?? null },
     context.pack?.notVendorNames,
     context.aliasNames,
   );
@@ -478,7 +588,7 @@ export async function extractInvoiceFromText(text: string, context: ExtractionCo
     if (!AMOUNT.test(clipped)) {
       return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0.9, printedFxRate: null, notDocument: true };
     }
-    return mockExtraction(context.baseCurrency ?? DEFAULT_CURRENCY, seededRandom(clipped));
+    return mockExtraction(context, seededRandom(clipped));
   }
   const raw = await chatCompletion(
     [{ role: "user", content: `${textPrompt()}${contextPrompt(context)}\n\nDOCUMENT TEXT:\n${clipped}` }],
@@ -497,7 +607,8 @@ export async function extractInvoiceFromText(text: string, context: ExtractionCo
 
 /** `random` defaults to Math.random (a fresh fake per scan); the text
  * path seeds it from the text, so the same document reads the same. */
-function mockExtraction(baseCurrency: Currency, random: () => number = Math.random): OcrResult {
+function mockExtraction(context: ExtractionContext, random: () => number = Math.random): OcrResult {
+  const baseCurrency = context.baseCurrency ?? DEFAULT_CURRENCY;
   const pool: [string, LineItem["unit"], number, LineItem["category"], LineItem["subcategory"]][] = [
     ["Roma Tomatoes", "lb", 2.15, "produce", "vegetables"],
     ["Chicken Breast", "lb", 3.4, "poultry", "chicken"],
@@ -518,8 +629,12 @@ function mockExtraction(baseCurrency: Currency, random: () => number = Math.rand
       return { name, unit, qty, unitPrice, total: +(qty * unitPrice).toFixed(2), category, subcategory };
     });
   const vendors = ["Valley Produce Co.", "Harbor Seafood", "Metro Foods", "Bella Dairy"];
+  const pick = Math.floor(random() * vendors.length);
   return {
-    vendor: vendors[Math.floor(random() * vendors.length)],
+    vendor: vendors[pick],
+    // Same id per mock vendor, shaped like the pack's example so the vendor
+    // page shows a plausible one offline; null for a pack without one.
+    vendorTaxId: mockTaxId(context.pack?.taxIdExample, pick),
     date: new Date().toISOString().slice(0, 10),
     docType: "invoice",
     lineItems,
@@ -542,4 +657,11 @@ function seededRandom(seed: string): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** The pack's example tax id with every digit shifted by `n` — a stable,
+ * well-formed-looking id per mock vendor (never a real one). */
+function mockTaxId(example: string | undefined, n: number): string | null {
+  if (!example) return null;
+  return example.replace(/\d/g, (d) => String((Number(d) + n + 1) % 10));
 }

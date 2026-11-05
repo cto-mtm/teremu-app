@@ -7,7 +7,8 @@ import Stripe from "stripe";
 // deep internal type (TS2742) when other modules import them.
 type SecretParam = ReturnType<typeof defineSecret>;
 import { resumeAfterPlanChange } from "./email/planChange.js";
-import type { SettingsCard } from "./models.js";
+import { normalizeTaxId, sameTaxId, type SettingsCard } from "./models.js";
+import type { CountryPack } from "./countries/types.js";
 import { planOf, type Plan } from "./plan.js";
 
 export const STRIPE_SECRET_KEY: SecretParam = defineSecret("STRIPE_SECRET_KEY");
@@ -169,6 +170,137 @@ export async function cancelSubscription(rid: string): Promise<void> {
   }
 }
 
+// ── The restaurant's tax id ↔ the Stripe customer's ─────────────────
+// One tax id per restaurant (docs/client-feedback-2026-11-plan.md #4):
+// Checkout's tax_id_collection gathers it for billing, Settings edits it
+// for the OCR. Stripe → app on the webhook: a completed Checkout fills an
+// empty field; `customer.tax_id.created` (Checkout, or an edit in the
+// customer portal — a portal "edit" is a delete + create) is adopted only
+// when the restaurant's id is empty or no longer on the customer. App →
+// Stripe when the owner saves it (syncStripeTaxId).
+
+/** A customer's tax id as Stripe lists it (the fields we use). */
+export interface StripeTaxIdRow {
+  id: string;
+  type: string;
+  value: string;
+}
+
+type StripeTaxIdMapping = NonNullable<CountryPack["stripeTaxId"]>;
+
+/**
+ * Pure: what to delete and create on the customer so it holds the
+ * restaurant's id. Every row that already holds it (prefix-insensitive)
+ * stays; only rows of the pack's own type that hold something else go —
+ * an id of another type (a second EU VAT number…) is the customer's
+ * business, not ours. A cleared id removes the pack-type rows. Without a
+ * pack mapping nothing is touched.
+ */
+export function stripeTaxIdPlan(
+  existing: StripeTaxIdRow[],
+  next: string | null,
+  mapping: StripeTaxIdMapping | undefined,
+): { remove: string[]; create: { type: string; value: string } | null } {
+  if (!mapping) return { remove: [], create: null };
+  const matches = (r: StripeTaxIdRow) => Boolean(next) && sameTaxId(r.value, next);
+  const remove = existing.filter((r) => r.type === mapping.type && !matches(r)).map((r) => r.id);
+  if (!next || existing.some(matches)) return { remove, create: null };
+  return { remove, create: { type: mapping.type, value: mapping.format(normalizeTaxId(next)) } };
+}
+
+/** Pure: the tax id a completed Checkout collected, if any. */
+export function taxIdFromCheckout(session: Pick<Stripe.Checkout.Session, "customer_details">): string | null {
+  const value = session.customer_details?.tax_ids?.find((t) => t.value)?.value;
+  return value ? value.trim() : null;
+}
+
+/**
+ * Pure: should a `customer.tax_id.created` event replace the restaurant's
+ * id? Decided on the customer's CURRENT ids (Stripe does not order
+ * events): a stale event — its id already deleted again — changes
+ * nothing; the owner's id is kept while it is still on the customer (a
+ * re-subscribe that collects a second id must not overwrite it); an empty
+ * field, or an id the customer no longer has (edited in the portal), takes
+ * the new one.
+ */
+export function shouldAdoptTaxId(
+  event: Pick<StripeTaxIdRow, "id" | "value">,
+  current: StripeTaxIdRow[],
+  restaurantTaxId: string | null | undefined,
+): boolean {
+  if (!event.value || !current.some((r) => r.id === event.id)) return false;
+  if (!restaurantTaxId) return true;
+  return !current.some((r) => sameTaxId(r.value, restaurantTaxId));
+}
+
+/** The customer's current tax ids. Under the emulator with
+ * TEREMU_TEST_MOCKS (the integration suite) it reads a fixture document
+ * instead (`_testStripe/{customer}` → `{ taxIds: [...] }`), so the webhook
+ * runs end to end without a Stripe call; never in a deployed function. */
+async function listCustomerTaxIds(customer: string): Promise<StripeTaxIdRow[]> {
+  if (process.env.TEREMU_TEST_MOCKS && process.env.FUNCTIONS_EMULATOR === "true") {
+    const snap = await getFirestore().collection("_testStripe").doc(customer).get();
+    return (snap.get("taxIds") as StripeTaxIdRow[] | undefined) ?? [];
+  }
+  const listed = await stripe().customers.listTaxIds(customer, { limit: 20 });
+  return listed.data.map((t) => ({ id: t.id, type: t.type, value: t.value }));
+}
+
+/**
+ * Write the restaurant's tax id to its Stripe customer (Settings save).
+ * Best effort: no billing, no customer, or a Stripe refusal (a value its
+ * own validation rejects) is logged and the Settings save still stands.
+ */
+export async function syncStripeTaxId(
+  rid: string,
+  taxId: string | null,
+  pack: Pick<CountryPack, "stripeTaxId">,
+): Promise<void> {
+  if (!billingConfigured()) return;
+  const customer = (await getFirestore().collection("restaurants").doc(rid).get()).get("stripeCustomerId") as
+    | string
+    | undefined;
+  if (!customer) return;
+  try {
+    const plan = stripeTaxIdPlan(await listCustomerTaxIds(customer), taxId, pack.stripeTaxId);
+    // Create first: a refused value leaves the old id in place.
+    if (plan.create) {
+      await stripe().customers.createTaxId(customer, {
+        type: plan.create.type as Stripe.CustomerCreateTaxIdParams.Type,
+        value: plan.create.value,
+      });
+    }
+    for (const id of plan.remove) await stripe().customers.deleteTaxId(customer, id);
+  } catch (err) {
+    logger.warn("Stripe tax id sync failed (Settings value kept)", { rid, err });
+  }
+}
+
+/** Checkout → app: fill the restaurant's tax id only while it is empty. */
+async function adoptCheckoutTaxId(rid: string, value: string): Promise<void> {
+  const ref = getFirestore().collection("restaurants").doc(rid);
+  await getFirestore().runTransaction(async (tx) => {
+    if ((await tx.get(ref)).get("taxId")) return;
+    tx.set(ref, { taxId: value }, { merge: true });
+  });
+}
+
+/** `customer.tax_id.created` → every restaurant billed to that customer. */
+async function onTaxIdCreated(row: Stripe.TaxId): Promise<void> {
+  const customer = typeof row.customer === "string" ? row.customer : row.customer?.id;
+  if (!customer || !row.value) return;
+  const owners = await getFirestore().collection("restaurants").where("stripeCustomerId", "==", customer).limit(5).get();
+  if (owners.empty) return;
+  const current = await listCustomerTaxIds(customer);
+  await Promise.all(
+    owners.docs.map(async (d) => {
+      if (shouldAdoptTaxId({ id: row.id, value: row.value }, current, d.get("taxId") as string | null | undefined)) {
+        await d.ref.set({ taxId: row.value }, { merge: true });
+      }
+    }),
+  );
+}
+
 // ── Webhook ─────────────────────────────────────────────────────────
 
 /** Subscription statuses that keep the tier that was bought:
@@ -272,8 +404,17 @@ export async function handleWebhook(rawBody: Buffer, signature: string): Promise
           .doc(session.client_reference_id)
           .set({ billingCountry: country.toUpperCase() }, { merge: true });
       }
+      // The tax id Checkout collected prefills the restaurant's (Settings,
+      // OCR) — never over one the owner already set.
+      const taxId = taxIdFromCheckout(session);
+      if (session.client_reference_id && taxId) await adoptCheckoutTaxId(session.client_reference_id, taxId);
       break;
     }
+    case "customer.tax_id.created":
+      // Only "created": "updated" fires for verification status, and a
+      // portal edit arrives as delete + create.
+      await onTaxIdCreated(event.data.object as Stripe.TaxId);
+      break;
     case "customer.subscription.updated":
     case "customer.subscription.deleted":
     case "customer.subscription.created":

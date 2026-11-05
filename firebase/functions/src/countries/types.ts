@@ -50,6 +50,22 @@ export interface CountryPack {
   dialCode?: string;
   /** First day of the week on charts: 0 = Sunday (US), 1 = Monday (B7). */
   weekStartsOn: 0 | 1;
+  /** What the market calls a business tax id ("CIF/NIF", "EIN", "RIF") — an
+   * acronym, the same in every UI language. Omit = the app's generic label. */
+  taxIdLabel?: string;
+  /** Light format check for a tax id: a regex source matched against the
+   * normalized id (`normalizeTaxId` in @teremu/shared — upper case, letters
+   * and digits only). Drives a "looks wrong" hint only, never a refusal. */
+  taxIdPattern?: string;
+  /** A well-formed example: the Settings placeholder, and the shape the
+   * offline OCR mock varies so local dev shows plausible vendor ids. */
+  taxIdExample?: string;
+  /** How the restaurant's tax id is written to its Stripe customer when the
+   * owner changes it in Settings (billing.ts) — the same id Checkout's
+   * tax_id_collection gathers, never a second one. `format` turns the
+   * normalized id (normalizeTaxId) into the shape Stripe documents for that
+   * type. Omit = not written back. Server-only: never on countryProfile. */
+  stripeTaxId?: { type: string; format: (normalized: string) => string };
 }
 
 export interface PulseCardSpec {
@@ -78,4 +94,7 @@ export interface CountryProfile {
   dateOrder: "DMY" | "MDY";
   dialCode: string | null;
   weekStartsOn: 0 | 1;
+  taxIdLabel: string | null;
+  taxIdPattern: string | null;
+  taxIdExample: string | null;
 }

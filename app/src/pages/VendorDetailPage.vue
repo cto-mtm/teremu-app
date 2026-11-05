@@ -6,6 +6,8 @@ import { ref } from 'vue'
 import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
+import { sameTaxId, taxIdLooksValid } from '@teremu/shared'
+import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 import {
   vendorExpensesFor,
   vendorInvoicesFor,
@@ -34,14 +36,33 @@ const auth = useAuthStore()
 const contact = computed(() => kitchen.vendorContacts.find((c) => c.vendorKey === key.value))
 const contactEmail = ref('')
 const contactPhone = ref('')
+const contactTaxId = ref('')
 const contactSaved = ref(false)
 watch(
   contact,
   (c) => {
     contactEmail.value = c?.email ?? ''
     contactPhone.value = c?.phone ?? ''
+    contactTaxId.value = c?.taxId ?? ''
   },
   { immediate: true },
+)
+
+// ── Tax id (CIF / NIF · EIN · RIF — the country pack's label) ───
+// Typed in the contact card, or filed by the first approved invoice that
+// printed one. A later invoice with a different id is a note, never an
+// overwrite; the format check is a hint only (docs/client-feedback-2026-11-plan.md #8).
+const profile = computed(() => auth.profile?.countryProfile)
+const taxIdLabel = useTaxIdLabel()
+const taxId = computed(() => contact.value?.taxId ?? null)
+const taxIdWrong = computed(() => !taxIdLooksValid(taxId.value, profile.value?.taxIdPattern))
+const taxIdConflicts = computed(() => contact.value?.taxIdConflicts ?? [])
+// Two vendor names, one tax id: probably one business under two spellings.
+// Only a hint — merging vendors needs a vendor alias table (not built).
+const sameTaxIdAs = computed(() =>
+  taxId.value
+    ? kitchen.vendorContacts.filter((c) => c.vendorKey !== key.value && sameTaxId(c.taxId, taxId.value)).map((c) => c.name)
+    : [],
 )
 
 async function saveContact(): Promise<void> {
@@ -51,6 +72,8 @@ async function saveContact(): Promise<void> {
     summary.value.name,
     contactEmail.value.trim(),
     contactPhone.value.trim(),
+    // Sent only when edited, so saving an email keeps the conflict notes.
+    contactTaxId.value.trim() !== (contact.value?.taxId ?? '') ? contactTaxId.value.trim() : undefined,
   )
   if (ok) {
     contactSaved.value = true
@@ -81,9 +104,24 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
         >
           {{ summary.name }}
         </h1>
+        <div v-if="taxId" class="text-xs text-smoke">
+          {{ taxIdLabel }} {{ taxId }}
+          <span v-if="taxIdWrong" class="text-ember-700">· {{ t('vendors.detail.taxIdLooksWrong', { label: taxIdLabel }) }}</span>
+        </div>
         <div class="text-xs text-smoke">
           {{ t('vendors.receipts', { n: summary.invoiceCount }, summary.invoiceCount) }} · {{ n(summary.totalSpend, 'currency') }}
         </div>
+      </div>
+    </div>
+
+    <!-- Tax id notes: a later invoice printed a different id; another vendor shares this one -->
+    <div v-if="taxIdConflicts.length || sameTaxIdAs.length" class="card space-y-1 text-xs">
+      <div v-for="c in taxIdConflicts" :key="c.invoiceId + c.taxId" class="text-ember-700">
+        {{ t('vendors.detail.taxIdConflict', { label: taxIdLabel, taxId: c.taxId }) }}
+        <RouterLink :to="`/triage/${c.invoiceId}`" class="underline">{{ t('vendors.detail.taxIdConflictOpen') }}</RouterLink>
+      </div>
+      <div v-for="name in sameTaxIdAs" :key="name" class="text-smoke">
+        {{ t('vendors.detail.taxIdShared', { label: taxIdLabel, vendor: name }) }}
       </div>
     </div>
 
@@ -98,6 +136,13 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
       <div class="flex flex-wrap gap-2">
         <input v-model="contactEmail" type="email" class="input min-w-40 flex-1" :placeholder="t('vendors.detail.contactEmail')" />
         <input v-model="contactPhone" class="input min-w-32 flex-1" :placeholder="t('vendors.detail.contactPhone')" />
+        <input
+          v-model="contactTaxId"
+          class="input min-w-32 flex-1"
+          maxlength="32"
+          :aria-label="taxIdLabel"
+          :placeholder="profile?.taxIdExample ? `${taxIdLabel} (${profile.taxIdExample})` : taxIdLabel"
+        />
         <BaseButton variant="ghost" @click="saveContact">
           {{ contactSaved ? t('vendors.detail.contactSaved') : t('common.action.save') }}
         </BaseButton>

@@ -7,3 +7,4 @@ export * from "./cost.js";
 export * from "./stock.js";
 export * from "./similarity.js";
 export * from "./identity.js";
+export * from "./taxid.js";
