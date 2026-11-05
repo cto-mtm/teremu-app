@@ -22,6 +22,7 @@ import { getPlanInfo } from "./plan.js";
 import { oauthFailureUrl as emailOauthFailureUrl, oauthReturnUrl as emailOauthReturnUrl } from "./email/oauth.js";
 import { syncDueInboxes } from "./email/sync.js";
 import { EMAIL_SECRETS } from "./email/index.js";
+import { releaseDeferred } from "./imports.js";
 
 initializeApp();
 
@@ -138,6 +139,20 @@ export const emailSync = onSchedule(
   { schedule: "every 60 minutes", timeZone: "UTC", region: REGION, timeoutSeconds: 540, memory: "1GiB", secrets: [NVIDIA_API_KEY, ...EMAIL_SECRETS] },
   async () => {
     logger.info("Email sync", await syncDueInboxes());
+  },
+);
+
+/**
+ * Batch import release (docs/client-feedback-2026-11-plan.md #14,
+ * imports.ts). Hourly, like emailSync: batch documents the scan meter had
+ * no room for wait as "deferred" and are read here, oldest first, as soon
+ * as the meter allows — the first tick of next month, or the first after
+ * an upgrade. Binds the LLM key (it runs the extraction).
+ */
+export const importRelease = onSchedule(
+  { schedule: "every 60 minutes", timeZone: "UTC", region: REGION, timeoutSeconds: 540, memory: "512MiB", secrets: [NVIDIA_API_KEY] },
+  async () => {
+    await releaseDeferred();
   },
 );
 

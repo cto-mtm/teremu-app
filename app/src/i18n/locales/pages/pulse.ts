@@ -9,7 +9,12 @@ const es = {
     title: 'Gasto por categoría',
     hint: 'Toca una porción para profundizar',
     all: 'Todo',
-    food: 'Materia prima',
+    // First level of purchases (categoryGroup, #12).
+    group: {
+      food: 'Comida',
+      beverage: 'Bebidas',
+      supplies: 'Limpieza y otros',
+    },
     uncategorized: 'Sin clasificar',
     rest: 'Otros ({n})',
     empty: 'Aprueba facturas y registra gastos para ver el desglose.',
@@ -62,6 +67,13 @@ const es = {
   logRevenue: 'Ingresos',
   scanCta: 'Escanear',
   foodCostIn: 'Costo de comida · {period}',
+  // Beverage % card (#12): bebidas + alcohol (neto) ÷ ventas. The basis
+  // line says which ventas: the POS drinks tag, or all revenue.
+  beverageCostIn: 'Bebidas · {period}',
+  beverageBasis: {
+    drinks: 'sobre ventas de bebidas',
+    total: 'sobre ventas totales',
+  },
   pantryValue: 'Valor en despensa',
   foodCostTitle: 'Costo de comida %',
   foodCostBand: 'banda objetivo 28–35 %',
@@ -168,7 +180,11 @@ const en: typeof es = {
     title: 'Spend by category',
     hint: 'Tap a slice to drill in',
     all: 'Everything',
-    food: 'Raw materials',
+    group: {
+      food: 'Food',
+      beverage: 'Beverage',
+      supplies: 'Cleaning & other',
+    },
     uncategorized: 'Unclassified',
     rest: 'Others ({n})',
     empty: 'Approve invoices and log expenses to see the breakdown.',
@@ -219,6 +235,11 @@ const en: typeof es = {
   logRevenue: 'Revenue',
   scanCta: 'Scan',
   foodCostIn: 'Food cost · {period}',
+  beverageCostIn: 'Beverage · {period}',
+  beverageBasis: {
+    drinks: 'of drinks sales',
+    total: 'of total sales',
+  },
   pantryValue: 'Pantry value',
   foodCostTitle: 'Food cost %',
   foodCostBand: 'target band 28–35%',

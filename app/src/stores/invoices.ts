@@ -97,19 +97,59 @@ export const useInvoicesStore = defineStore('invoices', () => {
    * in `processing` state immediately. OCR happens server-side in the
    * background — the scanner never blocks between shots.
    */
-  async function capture(photo: Blob | HTMLCanvasElement): Promise<boolean> {
+  async function capture(photo: Blob | HTMLCanvasElement, headers: Record<string, string> = {}): Promise<boolean> {
+    return (await uploadDocument([photo], headers)).ok
+  }
+
+  /**
+   * ONE document — a photo, or a PDF's rendered pages — as ONE invoice:
+   * the scanner's upload path, shared by the batch import (#14). A single
+   * page is one POST; several open a capture of their own (X-More-Pages →
+   * /pages → /complete), never the scanner's open multi-page session, so
+   * several can be in flight at once. `headers` carries the file's
+   * fingerprint (X-File-Hash) and, for a batch, X-Import-Id / X-File-Name.
+   * Never throws.
+   */
+  async function uploadDocument(
+    pages: (Blob | HTMLCanvasElement)[],
+    headers: Record<string, string> = {},
+  ): Promise<{ ok: true; invoice: Invoice } | { ok: false; error: string }> {
+    const fail = (message: string) => {
+      error.value = message
+      return { ok: false as const, error: message }
+    }
     try {
-      const jpeg = await compressReceipt(photo)
-      const res = await apiUpload<Invoice>('/invoices', jpeg, invoiceSchema)
-      if (res.ok) invoices.value = [res.data, ...invoices.value]
-      else error.value = res.error
-      return res.ok
+      if (pages.length === 0) return fail('no pages')
+      const first = await apiUpload<Invoice>(
+        '/invoices',
+        await compressReceipt(pages[0]),
+        invoiceSchema,
+        pages.length > 1 ? { ...headers, 'X-More-Pages': '1' } : headers,
+      )
+      if (!first.ok) return fail(first.error)
+      invoices.value = [first.data, ...invoices.value]
+      if (pages.length === 1) return { ok: true, invoice: first.data }
+      const id = first.data.id
+      let failed: string | null = null
+      for (const page of pages.slice(1)) {
+        const res = await apiUpload<{ id: string; pages: number }>(`/invoices/${id}/pages`, await compressReceipt(page))
+        if (!res.ok) {
+          failed = res.error
+          break
+        }
+      }
+      // Close the capture even after a mid-way failure — a partial invoice
+      // in Triage beats pages stranded on the server.
+      const done = await apiFetch<Invoice>(`/invoices/${id}/complete`, { method: 'PUT' }, invoiceSchema)
+      if (done.ok) invoices.value = replaceById(invoices.value, id, done.data)
+      if (failed) return fail(failed)
+      if (!done.ok) return fail(done.error)
+      return { ok: true, invoice: done.data }
     } catch (err) {
       // compressReceipt can reject (encode failure, corrupt file) — a
       // throw here must NEVER escape, or the scanner's upload counter
       // hangs and the operator gets no feedback.
-      error.value = err instanceof Error ? err.message : 'capture failed'
-      return false
+      return fail(err instanceof Error ? err.message : 'capture failed')
     }
   }
 
@@ -318,6 +358,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
     refreshOne,
     reset,
     capture,
+    uploadDocument,
     multipageId,
     multipageCount,
     capturePage,

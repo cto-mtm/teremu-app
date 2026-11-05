@@ -147,6 +147,20 @@ describe("aggregateDay", () => {
     expect(agg.itemsSold.get("dishA")).toBe(2);
   });
 
+  it("carries each mapped dish's net money, itemized returns subtracted (drinks revenue, #12)", () => {
+    const agg = aggregateDay(
+      [
+        order("1", [line("A", 2, 1000), line("B", 1, 300)], { returns: [line("A", 1, 400)], refundedMinor: 50 }),
+        order("2", [line("A", 1, 500)]),
+      ],
+      resolve,
+    );
+    // An amount-only refund names no dish; unmapped lines have no dish.
+    expect(agg.itemsNetMinor).toEqual(new Map([["dishA", 1100]]));
+    const allBack = aggregateDay([order("1", [line("A", 1, 500)], { returns: [line("A", 1, 500)] })], resolve);
+    expect(allBack.itemsNetMinor.size).toBe(0);
+  });
+
   it("sums fractional quantities without float noise", () => {
     const agg = aggregateDay([order("1", [line("A", 0.1, 10), line("A", 0.2, 20)])], resolve);
     expect(agg.itemsSold.get("dishA")).toBe(0.3);

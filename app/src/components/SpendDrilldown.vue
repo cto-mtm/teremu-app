@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
-import { spendTree, type SpendNode } from '../lib/domain'
+import { isGroupNode, spendTree, type SpendNode } from '../lib/domain'
 import { useRange } from '../composables/useRange'
 import type { Invoice } from '../lib/types'
 import { CHART_COLORS, CHART_REST_COLOR } from '../lib/palette'
@@ -12,8 +12,9 @@ import PieChart, { type PieSlice } from './PieChart.vue'
 
 /**
  * Dashboard → Categories tab: hierarchical spend pie with breadcrumbs.
- * Drill path: everything → raw materials (or an expense tag) → category
- * → subcategory → ingredient. Leaves deep-link into Pantry / Vendors.
+ * Drill path: everything → Food / Beverage / Supplies (categoryGroup,
+ * #12) or an expense tag → category → subcategory → ingredient. Leaves
+ * deep-link into Pantry / Vendors.
  */
 const { t, n } = useI18n()
 const router = useRouter()
@@ -49,11 +50,10 @@ const current = computed(() => trail.value[trail.value.length - 1])
 
 function nodeLabel(node: SpendNode): string {
   if (node.label) return node.label
+  if (isGroupNode(node)) return t('pulse.drill.group.' + node.group)
   switch (node.kind) {
     case 'root':
       return t('pulse.drill.all')
-    case 'food':
-      return t('pulse.drill.food')
     case 'category':
       return t('common.category.' + node.key)
     case 'subcategory':

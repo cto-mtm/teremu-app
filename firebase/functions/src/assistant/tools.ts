@@ -548,7 +548,7 @@ export const tools: ToolRow[] = [
     description: "Open an app screen — optionally a sheet, tab or Settings card on it. getAppHelp's `open` gives the exact call.",
     permission: "app:read",
     input: z.object({
-      screen: z.enum(["pulse", "scan", "triage", "menu", "pantry", "vendors", "settings", "pricing", "setup"]),
+      screen: z.enum(["pulse", "scan", "import", "triage", "menu", "pantry", "vendors", "settings", "pricing", "setup"]),
       sheet: z.enum(["grocery", "plan", "add-ingredient", "revenue", "expense", "menu-scan", "new-dish", "new-prep"]).optional(),
       tab: z.enum(["categories", "providers", "preps"]).optional(),
       card: settingsCardSchema.optional(),

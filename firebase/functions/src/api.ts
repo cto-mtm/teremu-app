@@ -2,7 +2,6 @@ import { onRequest, type Request } from "firebase-functions/v2/https";
 import { DEFAULT_TIMEZONE, todayIn, type TaxSetting } from "@teremu/shared";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions/v2";
-import { createHash } from "node:crypto";
 import { FieldPath, FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { Response } from "express";
@@ -27,6 +26,9 @@ import {
   DEFAULT_LOCALE,
   DEFAULT_RESTAURANT_NAME,
   discardSchema,
+  createImportSchema,
+  fileHashSchema,
+  updateImportSchema,
   draftRecipesSchema,
   expenseSchema,
   inviteSchema,
@@ -139,6 +141,8 @@ import { resumeAfterPlanChange } from "./email/planChange.js";
 import { nextSyncAt, rememberApprovedSender, syncDue, syncInbox, waitingItems, WAITING_ITEMS } from "./email/sync.js";
 import { recordOutcome } from "./email/stats.js";
 import { thumbFor } from "./thumbs.js";
+import { contentHash, findDuplicate } from "./dedupe.js";
+import * as batches from "./imports.js";
 
 // LLM provider key (see llm.ts — the secret keeps its historical name
 // but holds whichever provider's key). In the emulator, put it in
@@ -172,6 +176,19 @@ function parseCursor(raw: unknown, kind: "ms" | "day"): { value: number | string
   if (!CURSOR_ID.test(id)) return null;
   if (kind === "ms") return /^\d{1,16}$/.test(value) ? { value: Number(value), id } : null;
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? { value, id } : null;
+}
+/** A batch file's name from its `X-File-Name` header (URI-encoded: headers
+ * are Latin-1, names are not). Path and control characters are dropped;
+ * shown in the import list only. */
+function headerFileName(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  let name = raw;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    // Not encoded after all: keep it as sent.
+  }
+  return name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200);
 }
 const windowDays = (req: Request, fallback: number): number => {
   const n = Number(req.query.days);
@@ -533,34 +550,70 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const buffer = req.rawBody;
       if (!buffer || buffer.length === 0) return json(res, 400, { error: "empty image body" });
       if (buffer.length > 10 * 1024 * 1024) return json(res, 413, { error: "image too large (10 MB max)" });
+      // A batch import's upload (#14, imports.ts): the batch must exist
+      // in THIS restaurant and still be open.
+      const importId = typeof req.headers["x-import-id"] === "string" ? req.headers["x-import-id"] : "";
+      if (importId && !CURSOR_ID.test(importId)) return json(res, 400, { error: "bad_import_id" });
+      const batch = importId ? await batches.loadImport(rid, importId) : null;
+      if (importId && !batch) return json(res, 404, { error: "import_not_found" });
+      if (batch && batch.status !== "open") return json(res, 409, { error: "import_finished" });
+      const fileName = importId ? headerFileName(req.headers["x-file-name"]) : undefined;
+      // The original file's fingerprint (dedupe.ts): the photo or PDF the
+      // client picked, hashed before it was compressed or rendered.
+      const rawFileHash = String(req.headers["x-file-hash"] ?? "");
+      const fileHash = fileHashSchema.safeParse(rawFileHash).success ? rawFileHash : null;
       // Idempotency: the same bytes uploaded twice (double-tap, retry
-      // after a timed-out response) must not create a second invoice —
-      // or burn a second scan, so this runs BEFORE the quota. Exact
-      // hash match only: two camera shots of the same paper are
-      // different bytes and legitimately two scans.
-      const imageHash = createHash("sha256").update(buffer).digest("hex");
-      const dup = await col("invoices")
-        .where("imageHashes", "array-contains", imageHash)
-        .limit(1)
-        .get();
-      if (!dup.empty) return json(res, 409, { error: "duplicate_image", id: dup.docs[0].id });
-      // Monthly scan quota (the freemium value metric) — atomic.
-      const quota = await consumeScan(rid);
-      if (!quota.ok) return paywall("scan_limit");
+      // after a timed-out response, a file that already came by email)
+      // must not create a second invoice — or burn a second scan, so this
+      // runs BEFORE the quota. Exact hash match only: two camera shots of
+      // the same paper are different bytes and legitimately two scans.
+      const imageHash = contentHash(buffer);
+      const hashes = fileHash && fileHash !== imageHash ? [imageHash, fileHash] : [imageHash];
+      const dupId = await findDuplicate(rid, hashes);
+      if (dupId) {
+        if (batch) {
+          // The same file into its own batch (a retry after a lost
+          // response): that document IS the answer — idempotent, not a duplicate.
+          const twin = await col("invoices").doc(dupId).get();
+          if (twin.get("batchId") === importId) return json(res, 200, invoiceView(twin));
+          await batches.recordDuplicate(rid, importId, fileName ?? "", dupId);
+        }
+        return json(res, 409, { error: "duplicate_image", id: dupId });
+      }
+      // Monthly scan quota (the freemium value metric) — atomic. A batch
+      // upload takes its slot in the same transaction (imports.ts
+      // reserveUpload): read now, or "deferred" when the meter is full —
+      // never past the files the batch declared, nor past the deferred
+      // queue's cap.
+      let deferred = false;
+      if (batch) {
+        const slot = await batches.reserveUpload(rid, importId);
+        if (slot === "not_found") return json(res, 404, { error: "import_not_found" });
+        if (slot === "finished") return json(res, 409, { error: "import_finished" });
+        if (slot === "full") return json(res, 409, { error: "import_full" });
+        if (slot === "deferred_cap") return paywall("import_deferred_cap");
+        deferred = slot === "deferred";
+      } else {
+        const quota = await consumeScan(rid);
+        if (!quota.ok) return paywall("scan_limit");
+      }
       // Multi-page capture: the client will follow up with
       // POST /invoices/:id/pages and PUT /invoices/:id/complete. The
-      // pagesPending field tells the Storage trigger to stand down.
+      // pagesPending field tells the Storage trigger to stand down. A
+      // deferred single page carries it too, true until its file is saved
+      // (the release reads only pagesPending == false), so it isn't read now.
       const morePages = req.headers["x-more-pages"] === "1";
       const ref = col("invoices").doc();
       const imagePath = `receipts/${rid}/${ref.id}.jpg`;
       const doc: InvoiceDoc = {
-        status: "processing",
+        status: deferred ? "deferred" : "processing",
         docType: "invoice",
         vendorName: null,
         invoiceDate: null,
         imagePath,
-        ...(morePages ? { imagePaths: [imagePath], pagesPending: true } : {}),
-        imageHashes: [imageHash],
+        ...(morePages ? { imagePaths: [imagePath], pagesPending: true } : deferred ? { pagesPending: true } : {}),
+        imageHashes: hashes,
+        ...(batch ? { batchId: importId, fileName: fileName ?? "" } : {}),
         lineItems: [],
         total: null,
         warnings: [],
@@ -575,6 +628,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
       await getStorage().bucket().file(imagePath).save(buffer, {
         contentType: "image/jpeg",
       });
+      // The file is in: a deferred single page is now ready for the release.
+      if (deferred && !morePages) {
+        await ref.update({ pagesPending: false });
+        doc.pagesPending = false;
+      }
       // Respond immediately — the Storage trigger (onReceiptUploaded)
       // picks the file up and runs OCR in the background, so the
       // scanner never blocks between shots.
@@ -636,7 +694,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         }
         // Idempotency within the capture: the same page double-added
         // (double-tap, retry) must not appear twice in the document.
-        const pageHash = createHash("sha256").update(buffer).digest("hex");
+        const pageHash = contentHash(buffer);
         const hashes = inv.imageHashes ?? [];
         if (hashes.includes(pageHash)) return json(res, 409, { error: "duplicate_page" });
         // One level deeper than page 1 on purpose — the Storage trigger's
@@ -656,7 +714,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const inv = snap.data() as InvoiceDoc;
         if (!inv.pagesPending) return json(res, 400, { error: "invoice has no pending pages" });
         await ref.update({ pagesPending: false });
-        await processInvoiceImage(rid, id, inv.imagePaths ?? [inv.imagePath]);
+        // A deferred batch document (#14) is complete but not read yet:
+        // the hourly release reads it once the meter allows.
+        if (inv.status !== "deferred") await processInvoiceImage(rid, id, inv.imagePaths ?? [inv.imagePath]);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "PUT" && action === "approve") {
@@ -664,6 +724,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const body = approveInvoiceSchema.parse(req.body);
         // What OCR read decides whether its vendor tax id may be filed.
         const ocr = (await ref.get()).data() as InvoiceDoc | undefined;
+        // A deferred batch document (#14) has not been read: nothing to approve yet.
+        if (ocr?.status === "deferred") return json(res, 409, { error: "deferred" });
         const updated = await approveInvoice(
           rid, id, body.vendorName, body.invoiceDate, body.lineItems, body.docType ?? "invoice",
           // Base comes from the restaurant doc (planInfo), never the body.
@@ -691,6 +753,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const snap = await ref.get();
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
+        if (inv.status === "deferred") return json(res, 409, { error: "deferred" });
         // The reviewer's header edits win over the OCR draft.
         const vendorName = body.vendorName !== undefined ? body.vendorName?.trim() || null : inv.vendorName;
         const invoiceDate = body.invoiceDate !== undefined ? body.invoiceDate : inv.invoiceDate;
@@ -786,7 +849,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const snap = await ref.get();
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
-        if (discarded) {
+        if (discarded && inv.status === "deferred") {
+          // A batch document still waiting for the meter (#14): out of the
+          // queue, never read, nothing spent.
+          await batches.discardDeferred(rid, id);
+        } else if (!discarded && inv.status === "discarded" && inv.wasDeferred) {
+          // …and back into the queue, if it has room.
+          if ((await batches.restoreDeferred(rid, id)) === "deferred_cap") return paywall("import_deferred_cap");
+        } else if (discarded) {
           // Only a scan that has come to rest. "processing" is excluded
           // because the background OCR would write its own status right
           // over the dismissal; "approved" already moved stock and money.
@@ -816,6 +886,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const snap = await ref.get();
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
+        // A deferred batch document has not spent its scan yet: only the
+        // release (imports.ts) reads it, through the meter. A multi-page one
+        // whose capture was abandoned mid-upload is unstuck — with the pages
+        // it has — and left for the release, not read here.
+        if (inv.status === "deferred") {
+          if (inv.pagesPending) await ref.update({ pagesPending: false });
+          return json(res, 200, invoiceView(await ref.get()));
+        }
         // An emailed document that was never stored (fetch_failed, or an
         // unreadable file) has nothing to re-read: no extraction call.
         const pages = (inv.imagePaths?.length ? inv.imagePaths : [inv.imagePath]).filter(Boolean);
@@ -860,6 +938,43 @@ async function route(req: Request, res: Response): Promise<unknown> {
         if (!textPath) return json(res, 404, { error: "no text for this invoice" });
         const [buffer] = await getStorage().bucket().file(textPath).download();
         return json(res, 200, { text: buffer.toString("utf8") });
+      }
+    }
+  }
+
+  // ── batch import (#14, imports.ts) ────────────────────────────
+  // The pre-check and the batch's progress. The documents themselves go
+  // up through POST /invoices (X-Import-Id), the scanner's own path.
+  if (head === "imports") {
+    if (m === "POST" && seg.length === 1) {
+      if (!can(member, "scan")) return forbidden(res);
+      const { files } = createImportSchema.parse(req.body);
+      return json(res, 201, await batches.createImport(rid, member.uid, files, planInfo));
+    }
+    if (m === "GET" && seg.length === 1) {
+      if (!can(member, "scan") && !can(member, "triage")) return forbidden(res);
+      return json(res, 200, await batches.listImports(rid));
+    }
+    if (id && seg.length === 2) {
+      if (!CURSOR_ID.test(id)) return json(res, 404, { error: "import_not_found" });
+      if (m === "GET") {
+        if (!can(member, "scan") && !can(member, "triage")) return forbidden(res);
+        const batch = await batches.loadImport(rid, id);
+        if (!batch) return json(res, 404, { error: "import_not_found" });
+        // ?ids=a,b,c — only the rows the client still sees reading (the poll).
+        const ids =
+          typeof req.query.ids === "string"
+            ? [...new Set(req.query.ids.split(",").filter((x) => CURSOR_ID.test(x)))].slice(0, 30)
+            : undefined;
+        return json(res, 200, await batches.importView(rid, id, batch, ids));
+      }
+      if (m === "PUT") {
+        if (!can(member, "scan")) return forbidden(res);
+        const body = updateImportSchema.parse(req.body);
+        const batch = await batches.loadImport(rid, id);
+        if (!batch) return json(res, 404, { error: "import_not_found" });
+        await batches.updateImport(rid, id, body);
+        return json(res, 200, await batches.importView(rid, id, (await batches.loadImport(rid, id))!));
       }
     }
   }
@@ -1661,6 +1776,10 @@ async function route(req: Request, res: Response): Promise<unknown> {
       await db.collection("restaurants").doc(rid).set({ plan }, { merge: true });
       // Same reaction as the Stripe webhook (billing.ts applySubscription).
       await resumeAfterPlanChange(rid, planInfo.plan, plan);
+      // The batch import's deferred queue (#14) starts reading now. Only
+      // here: the Stripe webhook binds no LLM key, so in production the
+      // hourly importRelease reads it (the import page says "within the hour").
+      await batches.releaseAfterPlanChange(rid, planInfo.plan, plan);
       return json(res, 200, { ok: true, plan });
     }
   }

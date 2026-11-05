@@ -6,6 +6,7 @@ import { currencySchema, DEFAULT_CURRENCY, type Currency, type ExtractionPath, t
 import { processInvoiceImage, processInvoiceText } from "../pipeline.js";
 import { consumeScan, monthKey, planOf, releaseScan, upgradeFrom } from "../plan.js";
 import { storeThumb } from "../thumbs.js";
+import { contentHash, findDuplicate } from "../dedupe.js";
 import { bodyText } from "./body.js";
 import { inspectPdf, normalizeImage, rasterizePdf, UnreadableDocumentError } from "./pdf.js";
 import { clearQuotaPause } from "./planChange.js";
@@ -42,7 +43,8 @@ const DEFERRED_MAX_AGE_MS = 31 * 86_400_000;
 export const MAX_FETCH_ATTEMPTS = 3;
 
 type Prepared =
-  | { kind: "document"; extraction: ExtractionPath; pages: Buffer[]; text: string | null; truncated: boolean }
+  // `hash`: the attachment's fingerprint (dedupe.ts) — null for a body.
+  | { kind: "document"; extraction: ExtractionPath; pages: Buffer[]; text: string | null; truncated: boolean; hash: string | null }
   | { kind: "unreadable" }
   | { kind: "fetch_failed" }
   | { kind: "empty" };
@@ -131,6 +133,16 @@ export async function ingestAccepted(
         prepared = { kind: "fetch_failed" };
         result.failed += 1;
       }
+      // The same file is already in the restaurant — scanned, batch
+      // imported or emailed before (dedupe.ts, one fingerprint for every
+      // path): no document, no scan, no OCR.
+      if (prepared.kind === "document" && prepared.hash) {
+        const dupOf = await findDuplicate(rid, [prepared.hash]);
+        if (dupOf) {
+          logger.info("email part already in the restaurant", { rid, connId, messageId: ing.messageId, part, invoiceId: dupOf });
+          prepared = { kind: "empty" };
+        }
+      }
       if (prepared.kind === "document") {
         const quota = await consumeScan(rid);
         if (!quota.ok) {
@@ -173,11 +185,12 @@ export async function ingestAccepted(
 async function prepare(ing: IngestDoc, part: string, access: MailAccess, adapter: MailAdapter): Promise<Prepared> {
   if (part === "body") {
     const text = bodyText(await adapter.getMessageBody(access, ing.messageId));
-    return text ? { kind: "document", extraction: "body", pages: [], text, truncated: false } : { kind: "empty" };
+    return text ? { kind: "document", extraction: "body", pages: [], text, truncated: false, hash: null } : { kind: "empty" };
   }
   const att = (ing.attachments ?? []).find((a) => a.attachmentId === part);
   if (!att) return { kind: "empty" };
   const bytes = await adapter.getAttachment(access, ing.messageId, part);
+  const hash = contentHash(bytes);
   try {
     if (att.mimeType === "application/pdf" || /\.pdf$/i.test(att.filename)) {
       const pdf = await inspectPdf(bytes);
@@ -188,9 +201,10 @@ async function prepare(ing: IngestDoc, part: string, access: MailAccess, adapter
         pages: await rasterizePdf(bytes),
         text: pdf.text ? pdf.text.join("\n\n") : null,
         truncated: pdf.truncated,
+        hash,
       };
     }
-    return { kind: "document", extraction: "vision", pages: [await normalizeImage(bytes)], text: null, truncated: false };
+    return { kind: "document", extraction: "vision", pages: [await normalizeImage(bytes)], text: null, truncated: false, hash };
   } catch (err) {
     if (err instanceof UnreadableDocumentError) return { kind: "unreadable" };
     throw err;
@@ -252,6 +266,9 @@ async function createInvoice(
     // The field's presence alone tells the Storage trigger to stand down.
     pagesPending: false,
     warnings: prepared.truncated ? ["pages_truncated"] : [],
+    // The attachment's fingerprint: the same file in a later batch import
+    // (or another email) is caught before OCR (dedupe.ts).
+    ...(prepared.hash ? { imageHashes: [prepared.hash] } : {}),
     extraction: prepared.extraction,
     email: { ...email, ...(textPath ? { textPath } : {}) },
     scanPeriod: monthKey(timeZone),

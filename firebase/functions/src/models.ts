@@ -160,7 +160,19 @@ export const invoiceDocSchema = z.object({
   // POST /invoices rejects bytes any invoice in this restaurant already
   // holds (double-tap / client retry), and /pages rejects re-adding a
   // page this capture already has. Absent on pre-hash documents.
+  // Also holds the ORIGINAL file's SHA-256 (dedupe.ts): the picked file
+  // the client hashed before rendering it (X-File-Hash), or an email
+  // attachment's bytes — so one document arriving by email and again in
+  // a batch import is caught before any OCR spend.
   imageHashes: z.array(z.string()).optional(),
+  // ── Batch import (docs/client-feedback-2026-11-plan.md #14) ────────
+  // The import batch (restaurants/{rid}/imports/{batchId}) this document
+  // came in, and the file's name in it. Absent = not imported.
+  batchId: z.string().optional(),
+  fileName: z.string().optional(),
+  // A deferred batch document the owner dismissed before it was read:
+  // restoring it puts it back in the queue, not in Triage.
+  wasDeferred: z.boolean().optional(),
   // ── Email ingestion (docs/email-ingestion.md) ─────────────────────
   // Absent source = a scan; absent extraction = read from page images.
   source: invoiceSourceSchema.optional(),
@@ -270,6 +282,13 @@ export const ingredientDocSchema = z.object({
   lastUnitPrice: z.number().nullable(),
   prevUnitPrice: z.number().nullable(),
   lastPriceAt: z.number().nullable(),
+  // The DOCUMENT date (YYYY-MM-DD) of the invoice that set lastUnitPrice.
+  // Approval only moves the price forward from a document at least this
+  // recent, so a backlog (a batch import, an old invoice approved late)
+  // never overwrites a newer price. Absent (a price typed by hand, or set
+  // before this field) = no date: the next approval rolls it, as before
+  // (pipeline.ts priceMovesForward).
+  lastPriceDate: z.string().nullable().optional(),
   lastVendorName: z.string().nullable(),
   theoreticalQty: z.number(),
   lastCountQty: z.number().nullable(),
@@ -787,6 +806,56 @@ export const reconcileSchema = z.object({
 export const discardSchema = z.object({
   discarded: z.boolean().default(true),
 });
+
+// ── Batch import (docs/client-feedback-2026-11-plan.md #14) ─────────
+/** Most files one import batch may declare (a year of a busy kitchen). */
+export const MAX_IMPORT_FILES = 1000;
+const importFileName = z.string().trim().min(1).max(200);
+/** A file's SHA-256, lower-case hex (dedupe.ts contentHash). */
+export const fileHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** POST /imports — the up-front pre-check: what the batch holds. */
+export const createImportSchema = z.object({
+  files: z
+    .array(z.object({ name: importFileName, hash: fileHashSchema.optional() }).strict())
+    .min(1)
+    .max(MAX_IMPORT_FILES),
+}).strict();
+
+/** PUT /imports/:id — files the client could not send, and "all sent". */
+export const updateImportSchema = z.object({
+  failed: z
+    .array(z.object({ name: importFileName, reason: z.enum(["unreadable", "upload"]) }).strict())
+    .max(MAX_IMPORT_FILES)
+    .optional(),
+  finished: z.boolean().optional(),
+}).strict();
+
+/** restaurants/{rid}/imports/{id} — one batch and its counters. */
+export const importDocSchema = z.object({
+  createdAt: z.number(),
+  createdBy: z.string(),
+  /** "open" while the client is sending; "finished" once it said so. */
+  status: z.enum(["open", "finished"]),
+  /** Files declared at the pre-check. */
+  files: z.number().int().min(0),
+  /** Documents the batch may create (files − the pre-check's duplicates):
+   * uploads past it are refused (409 import_full). */
+  needed: z.number().int().min(0),
+  /** Created and read now (spent a scan). */
+  imported: z.number().int().min(0),
+  /** Created and stored for later (the meter had no room): status "deferred".
+   * Goes down as the release reads them or the owner dismisses them. */
+  deferred: z.number().int().min(0),
+  /** Never created: the same file is already in the restaurant. */
+  duplicates: z.number().int().min(0),
+  /** Files the client could not send (unique name + reason). */
+  failed: z.number().int().min(0),
+  /** Names for the list after a reload (documents carry their own). */
+  duplicateFiles: z.array(z.object({ name: z.string(), invoiceId: z.string().nullable() })),
+  failedFiles: z.array(z.object({ name: z.string(), reason: z.string() })),
+});
+export type ImportDoc = z.infer<typeof importDocSchema>;
 
 /** POST /menu/draft-recipes — batch AI recipe drafts for the menu-scan
  * wizard. Quota-free (menu setup is onboarding, not a metered scan). */

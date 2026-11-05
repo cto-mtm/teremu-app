@@ -36,6 +36,8 @@ const router = createRouter({
     { path: '/setup', redirect: (to) => ({ path: '/setup/restaurant', query: to.query }) },
     { path: '/login', name: 'login', component: page(() => import('../pages/LoginPage.vue')) },
     { path: '/scan', name: 'scan', component: page(() => import('../pages/ScanPage.vue')) },
+    // "Import your documents" (#14): a batch through the scanner's upload.
+    { path: '/import', name: 'import', component: page(() => import('../pages/ImportPage.vue')) },
     { path: '/triage', name: 'triage', component: page(() => import('../pages/TriagePage.vue')) },
     { path: '/triage/:id', name: 'triage-detail', component: page(() => import('../pages/TriageDetailPage.vue')) },
     { path: '/menu', name: 'menu', component: page(() => import('../pages/MenuPage.vue')) },
@@ -77,6 +79,7 @@ import type { PermArea, PermLevel } from '../lib/types'
 export const REQUIRED: Record<string, [PermArea, PermLevel] | null> = {
   pulse: ['finance', 'read'],
   scan: ['scan', 'read'],
+  import: ['scan', 'read'],
   triage: ['triage', 'read'],
   'triage-detail': ['triage', 'read'],
   menu: ['menu', 'read'],

@@ -159,7 +159,7 @@ export async function getPlanInfo(rid: string): Promise<PlanInfo> {
  * on the same restaurant doc; the SDK's default 5 attempts can run out
  * when several uploads land at once (the emulator's lock timeouts make
  * that routine in tests), and a scan should never fail just for that. */
-const CONSUME_SCAN_ATTEMPTS = 12;
+export const CONSUME_SCAN_ATTEMPTS = 12;
 
 /**
  * Atomically consume one scan from the monthly quota. Transactional so

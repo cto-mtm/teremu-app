@@ -27,6 +27,10 @@ export interface DayAggregate {
   /** Mapped dishes only. Returns are NOT subtracted: a refunded plate was
    * already cooked, so the pantry stays depleted. */
   itemsSold: Map<string, number>;
+  /** Net money per mapped dish — sale lines minus itemized returns that
+   * resolve to it (an amount-only refund names no dish). Pulse's drinks
+   * revenue sums it over drinks-tagged dishes (client-feedback #12). */
+  itemsNetMinor: Map<string, number>;
   /** Net of sale lines that reached no dish (unmapped, ignored, stale link,
    * custom amount) — kept in the day total so it ties out with the POS. */
   unattributedMinor: number;
@@ -46,6 +50,7 @@ export function aggregateDay(orders: PosOrder[], resolve: (catalogExternalId: st
     orders: orders.length,
     netMinor: 0,
     itemsSold: new Map(),
+    itemsNetMinor: new Map(),
     unattributedMinor: 0,
     unattributedLines: 0,
     refundedMinor: 0,
@@ -53,8 +58,10 @@ export function aggregateDay(orders: PosOrder[], resolve: (catalogExternalId: st
   const sale = (line: PosOrderLine): void => {
     agg.netMinor += line.netMinor;
     const dish = resolve(line.catalogExternalId);
-    if (dish) agg.itemsSold.set(dish, (agg.itemsSold.get(dish) ?? 0) + line.qty);
-    else {
+    if (dish) {
+      agg.itemsSold.set(dish, (agg.itemsSold.get(dish) ?? 0) + line.qty);
+      agg.itemsNetMinor.set(dish, (agg.itemsNetMinor.get(dish) ?? 0) + line.netMinor);
+    } else {
       agg.unattributedMinor += line.netMinor;
       agg.unattributedLines += 1;
     }
@@ -64,6 +71,8 @@ export function aggregateDay(orders: PosOrder[], resolve: (catalogExternalId: st
     for (const r of order.returns) {
       agg.netMinor -= r.netMinor;
       agg.refundedMinor += r.netMinor;
+      const dish = resolve(r.catalogExternalId);
+      if (dish) agg.itemsNetMinor.set(dish, (agg.itemsNetMinor.get(dish) ?? 0) - r.netMinor);
     }
     agg.netMinor -= order.refundedMinor;
     agg.refundedMinor += order.refundedMinor;
@@ -73,6 +82,7 @@ export function aggregateDay(orders: PosOrder[], resolve: (catalogExternalId: st
     if (q > 0) agg.itemsSold.set(dish, q);
     else agg.itemsSold.delete(dish);
   }
+  for (const [dish, net] of agg.itemsNetMinor) if (net === 0) agg.itemsNetMinor.delete(dish);
   return agg;
 }
 
@@ -175,6 +185,8 @@ export async function projectDay(rid: string, provider: PosProvider, date: strin
         date,
         amount: toMajor(agg.netMinor, ctx.currency),
         itemsSold,
+        // Net sales per mapped dish, base-currency major units (#12).
+        itemsNet: Object.fromEntries([...agg.itemsNetMinor].map(([id, net]) => [id, toMajor(net, ctx.currency)])),
         createdAt: (entrySnap.get("createdAt") as number | undefined) ?? now,
         source: "pos",
         provider,

@@ -6,6 +6,7 @@ import { useInvoicesStore } from '../stores/invoices'
 import { useAuthStore } from '../stores/auth'
 import { PDF_MAX_PAGES, isPdf, renderPdfPages, type RenderedPdf } from '../lib/pdf'
 import { pendingShare, releaseShared } from '../lib/shareTarget'
+import { fileHash } from '../lib/batchImport'
 import logoWhite from '../assets/logo-white.svg'
 import UpgradeNotice from '../components/UpgradeNotice.vue'
 
@@ -169,11 +170,19 @@ function showError(message: string): void {
   errorTimer = setTimeout(() => (uploadError.value = null), 4000)
 }
 
-async function send(source: Blob | HTMLCanvasElement): Promise<void> {
+async function send(source: Blob | HTMLCanvasElement, headers: Record<string, string> = {}): Promise<void> {
   // In multi-page mode only a NEW invoice bumps the invoice counter —
   // additional pages count in the page badge instead.
   const newInvoice = !multiPage.value || !store.multipageId
-  await track(newInvoice, () => (multiPage.value ? store.capturePage(source) : store.capture(source)))
+  await track(newInvoice, () => (multiPage.value ? store.capturePage(source) : store.capture(source, headers)))
+}
+
+/** A picked file's fingerprint (lib/batchImport.ts fileHash) as the upload
+ * header: the server then knows it if the same file comes again — by
+ * email, or in a batch import (firebase/functions/src/dedupe.ts). */
+async function fileHeaders(file: Blob): Promise<Record<string, string>> {
+  const hash = await fileHash(file)
+  return hash ? { 'X-File-Hash': hash } : {}
 }
 
 /**
@@ -237,22 +246,15 @@ async function sendPdf(file: File): Promise<void> {
   if (total > pages.length) showError(t('scan.pdfTruncated', { n: PDF_MAX_PAGES, total }))
   setThumbFromCanvas(pages[0])
 
-  if (multiPage.value || pages.length === 1) {
+  if (multiPage.value) {
     // Sequential so page order holds inside the open invoice.
     for (const page of pages) await send(page)
     return
   }
-  await track(true, async () => {
-    let uploaded = 0
-    for (const page of pages) {
-      if (!(await store.capturePage(page))) break
-      uploaded += 1
-    }
-    // Close the session even after a mid-way failure — a partial invoice
-    // in Triage beats pages stranded on the server.
-    const closed = await store.finishMultipage()
-    return uploaded === pages.length && closed
-  })
+  // The PDF is one document of its own (the same upload the batch import
+  // uses), carrying the PDF file's fingerprint.
+  const headers = await fileHeaders(file)
+  await track(true, async () => (await store.uploadDocument(pages, headers)).ok)
 }
 
 function snap(): void {
@@ -299,7 +301,7 @@ async function ingest(picked: File[]): Promise<void> {
       (async () => {
         for (const f of images) await send(f)
       })()
-    : Promise.all(images.map(send))
+    : Promise.all(images.map(async (f) => send(f, await fileHeaders(f))))
   pdfs.forEach(enqueuePdf)
   await Promise.all([sent, pdfQueue])
 }
@@ -516,7 +518,7 @@ function discardShared(): void {
 
     <!-- Source buttons: bottom row, within thumb reach and with room to
          hit them — the top chrome only keeps the close button. -->
-    <div class="flex items-start justify-center gap-6 bg-black px-8 pt-4">
+    <div class="flex items-start justify-center gap-1 bg-black px-3 pt-4 sm:gap-6 sm:px-8">
       <button
         class="flex w-20 flex-col items-center gap-1.5 text-[11px] font-semibold"
         :class="multiPage ? 'text-white' : 'text-white/75'"
@@ -562,6 +564,21 @@ function discardShared(): void {
           </svg>
         </span>
         {{ t('scan.toolPdf') }}
+      </button>
+      <!-- A pile of documents at once (#14): the guided import, not the camera -->
+      <button
+        class="flex w-20 flex-col items-center gap-1.5 text-[11px] font-semibold text-white/75"
+        data-testid="scan-import"
+        :aria-label="t('import.open')"
+        @click="router.push('/import')"
+      >
+        <span class="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 text-white">
+          <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <path d="M12 10v6M9 13l3 3 3-3" />
+          </svg>
+        </span>
+        {{ t('import.tool') }}
       </button>
     </div>
 

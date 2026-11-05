@@ -61,7 +61,7 @@ e2e/
     ├── pantry/              # manual ingredient creation, physical count, archive → restore,
     │                        #   possible duplicates → merge
     ├── pulse/               # revenue entry → pantry depletion
-    ├── scan/                # the golden path: scan → triage → approve
+    ├── scan/                # the golden path: scan → triage → approve; batch import (drop → pre-check → summary → Triage batch filter)
     ├── triage/              # dismiss → restore → approve as expense; albarán ↔ factura reconciliation;
     │                        #   link a line to an existing ingredient ("Nuevo" → picker → alias);
     │                        #   first-approval main-currency prompt (fresh location);

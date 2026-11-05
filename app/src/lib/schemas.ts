@@ -150,6 +150,9 @@ export const invoiceSchema = z.object({
   // Reconciliation resolution (delivery notes): manual link + handled.
   reconInvoiceId: z.string().nullable().optional(),
   reconHandled: z.boolean().optional(),
+  // Batch import (#14): the batch this document came in, and its file name.
+  batchId: z.string().optional().catch(undefined),
+  fileName: z.string().optional().catch(undefined),
   error: z.string().nullable(),
   createdAt: z.number(), // ms epoch — plain JSON over the API
   approvedAt: z.number().nullable(),
@@ -226,6 +229,9 @@ export const revenueEntrySchema = z.object({
   /** Net sales that reached no dish, so the day still ties out with the POS. */
   unattributed: z.object({ amount: z.number(), count: z.number() }).optional(),
   refunded: z.number().optional(),
+  /** POS entries: net sales per mapped dish (menuItemId → base amount), for
+   * Pulse's drinks revenue (#12). Absent on manual and older POS entries. */
+  itemsNet: z.record(z.string(), z.number()).optional().catch(undefined),
 })
 
 export const expenseSchema = z.object({
@@ -704,6 +710,64 @@ export const membersResponseSchema = z.object({
     z.object({ emailKey: z.string(), email: z.string(), perms: permsSchema }),
   ),
 })
+
+// ── Batch import (#14, firebase/functions/src/imports.ts) ───────────
+/** POST /imports — the up-front pre-check. */
+export const importPrecheckSchema = z.object({
+  id: z.string(),
+  files: z.number(),
+  duplicates: z.array(z.object({ index: z.number(), name: z.string(), invoiceId: z.string().nullable() })),
+  needed: z.number(),
+  remaining: z.number(),
+  limit: z.number(),
+  fits: z.number(),
+  later: z.number(),
+  // Months the deferred queue takes to read; files that don't fit at all.
+  months: z.number().catch(0),
+  over: z.number().catch(0),
+  plan: z.enum(['free', 'pro', 'max']).catch('free'),
+  upgradeTo: z.enum(['pro', 'max']).nullable().catch(null),
+})
+
+/** GET / PUT /imports/:id — the batch, its documents and the summary. */
+export const importViewSchema = z.object({
+  id: z.string(),
+  createdAt: z.number(),
+  status: z.enum(['open', 'finished']).catch('finished'),
+  files: z.number(),
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      pages: z.number(),
+      status: invoiceStatusSchema,
+      error: z.string().nullable(),
+      warnings: z.array(z.string()),
+      vendorName: z.string().nullable(),
+      total: z.number().nullable(),
+      createdAt: z.number(),
+    }),
+  ),
+  duplicateFiles: z.array(z.object({ name: z.string(), invoiceId: z.string().nullable() })),
+  failedFiles: z.array(z.object({ name: z.string(), reason: z.string() })),
+  // The batch's counters; the row-derived counts are null on an ?ids= poll.
+  summary: z.object({
+    files: z.number(),
+    imported: z.number().catch(0),
+    deferred: z.number(),
+    duplicates: z.number(),
+    failed: z.number(),
+    reading: z.number().nullable(),
+    ready: z.number().nullable(),
+    review: z.number().nullable(),
+    approved: z.number().nullable(),
+  }),
+})
+
+/** GET /imports — the location's recent batches. */
+export const importListSchema = z.array(
+  z.object({ id: z.string(), createdAt: z.number(), status: z.enum(['open', 'finished']).catch('finished'), files: z.number() }),
+)
 
 // List shapes for collection endpoints.
 export const invoiceListSchema = z.array(invoiceSchema)

@@ -16,7 +16,7 @@ const inboxStatus = new Map<string, Promise<EmailStatus | null>>()
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, watch } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
@@ -32,6 +32,9 @@ import { useEmailConnect } from '../composables/useEmailConnect'
 import { useEmailWaiting } from '../composables/useEmailWaiting'
 import { apiFetch } from '../lib/api'
 import { upgradeFrom } from '../lib/plans'
+import { approvableAsIs } from '../lib/batchImport'
+import CurrencyConfirmSheet from '../components/CurrencyConfirmSheet.vue'
+import { DEFAULT_CURRENCY } from '../lib/schemas'
 
 const { t, n, d } = useI18n()
 const store = useInvoicesStore()
@@ -105,6 +108,63 @@ const nearMissGap = (row: ReconciliationRow): string =>
   n(Math.abs(row.nearMiss?.gapPct ?? 0) / 100, 'percent')
 function candidatesFor(note: Invoice): Invoice[] {
   return candidatesByNote.value.get(note.id) ?? []
+}
+
+// ── Batch import filter (#14) ───────────────────────────────────────
+// ?batch=<id> narrows the queue to one import's documents (the import's
+// summary links here); the chip turns it on for the latest batch and off.
+const route = useRoute()
+const batch = computed(() => (typeof route.query.batch === 'string' && route.query.batch) || null)
+const latestBatch = computed(() => {
+  let latest: Invoice | null = null
+  for (const inv of store.pending) if (inv.batchId && (!latest || inv.createdAt > latest.createdAt)) latest = inv
+  return latest?.batchId ?? null
+})
+const shownBatch = computed(() => batch.value ?? latestBatch.value)
+const batchCount = computed(() => store.pending.filter((i) => i.batchId === shownBatch.value).length)
+const shown = computed(() => (batch.value ? store.pending.filter((i) => i.batchId === batch.value) : store.pending))
+function toggleBatch(): void {
+  const rest = { ...route.query }
+  delete rest.batch
+  void router.replace({ query: batch.value ? rest : { ...rest, batch: shownBatch.value } })
+}
+
+// Approve-all: the batch's documents with nothing for a person to look at
+// (lib/batchImport.ts approvableAsIs), approved as read through the same
+// route as one by one. The rest stay in the queue.
+const approvable = computed(() =>
+  batch.value ? shown.value.filter((i) => approvableAsIs(i, auth.profile?.currency ?? DEFAULT_CURRENCY)) : [],
+)
+const approving = ref<{ done: number; total: number } | null>(null)
+const approveFailed = ref(0)
+// The first approval locks the base currency: the same one-time prompt as
+// Triage detail (CurrencyConfirmSheet) comes first while it is only inferred.
+const currencyOpen = ref(false)
+const needsCurrencyPrompt = computed(() => {
+  const p = auth.profile
+  return Boolean(p && !p.currencyLocked && p.currencyChosen === false)
+})
+function onApproveAll(): void {
+  if (!approvable.value.length || approving.value) return
+  if (needsCurrencyPrompt.value) currencyOpen.value = true
+  else void approveAll()
+}
+async function approveAll(): Promise<void> {
+  // Oldest document first, one at a time: each approval rolls prices in
+  // document order, so the newest price is the one that stays.
+  const docs = [...approvable.value].sort((a, b) => (a.invoiceDate ?? '').localeCompare(b.invoiceDate ?? '') || a.createdAt - b.createdAt)
+  if (!docs.length || approving.value) return
+  if (!confirm(t('import.triage.approveAllConfirm', { n: docs.length }))) return
+  approving.value = { done: 0, total: docs.length }
+  approveFailed.value = 0
+  for (const inv of docs) {
+    const ok = await store.approve(inv.id, inv.vendorName, inv.invoiceDate, inv.lineItems, inv.docType, inv.currency ? { currency: inv.currency } : {})
+    if (!ok) approveFailed.value += 1
+    approving.value.done += 1
+  }
+  approving.value = null
+  // The first approval just locked the base currency — let /me say so.
+  if (!auth.profile?.currencyLocked) void auth.reloadProfile()
 }
 
 /** Drop a scan that will never be an invoice out of the inbox. */
@@ -206,6 +266,35 @@ onUnmounted(() => {
       </Transition>
     </Teleport>
 
+    <!-- Batch import (#14): filter the queue to one import, approve what has no warnings -->
+    <div v-if="shownBatch && (batch || batchCount > 0)" class="flex flex-wrap items-center gap-2">
+      <button
+        class="rounded-full px-3 py-1 text-xs font-semibold"
+        :class="batch ? 'bg-ember text-white' : 'bg-gray-100 text-ink hover:bg-gray-200'"
+        :aria-pressed="Boolean(batch)"
+        :aria-label="batch ? t('import.triage.chipClear') : undefined"
+        data-testid="triage-batch-chip"
+        @click="toggleBatch"
+      >
+        {{ t('import.triage.chip', { n: batchCount }) }}<span v-if="batch" aria-hidden="true"> ✕</span>
+      </button>
+      <BaseButton
+        v-if="batch && canEdit && approvable.length"
+        variant="herb"
+        :disabled="approving !== null"
+        data-testid="triage-approve-all"
+        @click="onApproveAll"
+      >
+        {{ approving ? t('import.triage.approving', approving) : t('import.triage.approveAll', { n: approvable.length }, approvable.length) }}
+      </BaseButton>
+      <p v-if="approveFailed" class="w-full text-xs text-coral-600" role="alert">
+        {{ t('import.triage.approveFailed', { n: approveFailed }, approveFailed) }}
+      </p>
+    </div>
+
+    <!-- First approval of a location: confirm the base currency (then approve-all goes on; a change stops it) -->
+    <CurrencyConfirmSheet v-model="currencyOpen" @proceed="approveAll" />
+
     <!-- Locked: invoices the plan's limit holds in the inbox, not in the queue yet -->
     <div v-if="ghosts.length" class="space-y-2">
       <WaitingInvoiceRow
@@ -240,10 +329,14 @@ onUnmounted(() => {
       </template>
     </div>
 
+    <div v-else-if="batch && shown.length === 0" class="card py-6 text-center text-sm text-smoke">
+      {{ t('import.triage.empty') }}
+    </div>
+
     <!-- Recipe 4: rows animate in/out (approve removes them) with FLIP moves -->
     <TransitionGroup v-else name="list" tag="div" class="relative space-y-2">
       <InvoiceCard
-        v-for="inv in store.pending"
+        v-for="inv in shown"
         :key="inv.id"
         :invoice="inv"
         :can-dismiss="canEdit"

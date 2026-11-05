@@ -70,8 +70,12 @@ export const timezoneSchema = z.string().min(1).max(64).regex(/^[A-Za-z0-9_+\-/]
 // "discarded" is the operator dismissing a scan from Triage (a photo of
 // a hand, a duplicate). The document and its image are kept — it just
 // leaves the inbox — so a mistaken dismissal is recoverable.
+// "deferred" is a batch-imported document the month's scan meter had no
+// room for (docs/client-feedback-2026-11-plan.md #14): stored but not
+// read and not in Triage; the hourly release reads it once the meter
+// allows (next month, or right after an upgrade).
 export const invoiceStatusSchema = z.enum([
-  "processing", "needs_review", "approved", "failed", "discarded",
+  "processing", "needs_review", "approved", "failed", "discarded", "deferred",
 ]);
 export type InvoiceStatus = z.infer<typeof invoiceStatusSchema>;
 
@@ -116,6 +120,38 @@ export const subcategorySchema = z.enum(ALL_SUBCATEGORIES);
 /** Whether `sub` belongs under `category` (the only valid pairings). */
 export const isSubcategoryOf = (category: Category, sub: string): sub is Subcategory =>
   (SUBCATEGORIES[category] as readonly string[]).includes(sub);
+
+/**
+ * The owner's two buckets plus the non-edible rest
+ * (docs/client-feedback-2026-11-plan.md #12): a DERIVED grouping over
+ * `CATEGORIES`, never stored — an ingredient keeps its category and its
+ * group follows it, so recategorising re-buckets past spend.
+ *   food      — produce, meat, poultry, seafood, dairy, bakery, dry
+ *   beverage  — beverage + alcohol (the Beverage % card, the drilldown)
+ *   supplies  — cleaning, and `other`: the OCR catch-all for what is not
+ *               a recognisable food (packaging, gas, fees, smallwares), so
+ *               it does not dilute the Food slice. A real food filed as
+ *               `other` is a miscategorised line, fixed on the ingredient.
+ * Food cost % does NOT use this split: it still counts every group
+ * (decision 5; the pinned demo numbers depend on it).
+ */
+export const CATEGORY_GROUPS = ["food", "beverage", "supplies"] as const;
+export type CategoryGroup = (typeof CATEGORY_GROUPS)[number];
+const GROUP_OF: Record<Category, CategoryGroup> = {
+  produce: "food",
+  meat: "food",
+  poultry: "food",
+  seafood: "food",
+  dairy: "food",
+  bakery: "food",
+  dry: "food",
+  beverage: "beverage",
+  alcohol: "beverage",
+  cleaning: "supplies",
+  other: "supplies",
+};
+/** Which bucket a category's spend falls in (unknown → supplies, like `other`). */
+export const categoryGroup = (category: Category): CategoryGroup => GROUP_OF[category] ?? "supplies";
 
 /** The category a subcategory belongs to (subcategory values are globally unique). */
 export const categoryOf = (sub: Subcategory): Category =>

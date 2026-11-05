@@ -611,6 +611,13 @@ async function cancelInvite(emailKey: string): Promise<void> {
       <EmailCard :key="auth.profile?.restaurantId" />
     </div>
 
+    <!-- Batch import (#14): a year of paper at once, through the scanner's upload -->
+    <div v-if="auth.can('scan')" id="card-import" class="card space-y-3" :class="cardClass('import')">
+      <div class="text-sm font-semibold">{{ t('import.settingsTitle') }}</div>
+      <p class="text-xs text-smoke">{{ t('import.settingsDesc') }}</p>
+      <RouterLink to="/import" class="btn-ghost inline-block" data-testid="settings-import">{{ t('import.settingsButton') }}</RouterLink>
+    </div>
+
     <!-- Team & granular permissions (owner only) -->
     <div v-if="isOwner" id="card-team" class="card space-y-4" :class="cardClass('team')">
       <div>

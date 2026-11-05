@@ -55,11 +55,11 @@ const TOPICS: Topic[] = [
   },
   {
     topic: "Pulse",
-    does: "The daily dashboard: expenses vs revenue, food cost % (28–35 % band), pantry value, vendor spend, the menu matrix (margin vs popularity), price watch, and alerts for vendor price hikes and margin drops.",
-    actions: "Range tabs at the top — 4 weeks (by day), 12 weeks (by week), Quarter (this quarter, by week), Year (this year, by month) — set the period of every chart and of the expenses, revenue and food-cost cards; the choice is shared with the dish, ingredient and vendor pages and remembered on the device. Quarter and Year need Pro (the free plan keeps 90 days). Pantry value is today's stock and ignores the range; the tax card keeps its own quarter / year tabs for filing. Tabs: Overview, Categories (spend drill-down pie: tap a slice), Vendors (search, weekly bars, contact). '+ Revenue' logs a day's sales (units sold per dish deplete the pantry). '+ Expense' logs a non-food bill with a tag (rent, hosting…). 'Import CSV' loads daily sales totals (date + amount; days already recorded are skipped). Tap an entry to edit or delete it (POS entries are read-only). Alerts link to the vendor, ingredient or dish. The charts date purchases by delivery, so an approved delivery note counts before its invoice arrives; the 'Received, not yet billed' card links to those notes.",
+    does: "The daily dashboard: expenses vs revenue, food cost % (28–35 % band; it counts all purchases, drinks included), beverage % (drinks and alcohol bought ÷ drinks sales when the POS tags drinks, else ÷ total sales — the card says which), pantry value, vendor spend, the menu matrix (margin vs popularity), price watch, and alerts for vendor price hikes and margin drops.",
+    actions: "Range tabs at the top — 4 weeks (by day), 12 weeks (by week), Quarter (this quarter, by week), Year (this year, by month) — set the period of every chart and of the expenses, revenue, food-cost and beverage cards; the choice is shared with the dish, ingredient and vendor pages and remembered on the device. Quarter and Year need Pro (the free plan keeps 90 days). Pantry value is today's stock and ignores the range; the tax card keeps its own quarter / year tabs for filing. Tabs: Overview, Categories (spend drill-down pie: Food / Beverage / Supplies and each expense tag first, then category, subcategory, ingredient — tap a slice), Vendors (search, weekly bars, contact). '+ Revenue' logs a day's sales (units sold per dish deplete the pantry). '+ Expense' logs a non-food bill with a tag (rent, hosting…). 'Import CSV' loads daily sales totals (date + amount; days already recorded are skipped). Tap an entry to edit or delete it (POS entries are read-only). Alerts link to the vendor, ingredient or dish. The charts date purchases by delivery, so an approved delivery note counts before its invoice arrives; the 'Received, not yet billed' card links to those notes.",
     where: "Pulse (the home screen)",
     open: `${S("pulse")}, ${S("pulse", '"tab":"categories"')}, ${S("pulse", '"tab":"providers"')}`,
-    aka: ["ventas", "ingresos", "panel", "dashboard", "alertas", "food cost", "coste de comida", "csv", "importar ventas", "gastos", "expenses", "revenue", "sales", "matriz", "matrix"],
+    aka: ["ventas", "ingresos", "panel", "dashboard", "alertas", "food cost", "coste de comida", "bebidas", "beverage", "coste de bebida", "csv", "importar ventas", "gastos", "expenses", "revenue", "sales", "matriz", "matrix"],
   },
   {
     topic: "Log revenue or an expense",
@@ -76,6 +76,14 @@ const TOPICS: Topic[] = [
     where: "Scan (sidebar) or the big Scan / Upload buttons on the phone launcher",
     open: S("scan"),
     aka: ["escanear", "foto", "subir", "camara", "camera", "pdf", "albaran", "ticket", "receipt", "multipagina", "multi-page", "compartir", "share", "upload"],
+  },
+  {
+    topic: "Import documents",
+    does: "A pile of old documents at once: photos, PDFs, a folder or a ZIP. One scan each; files already in Teremu (scanned, imported or emailed) are skipped for free.",
+    actions: "Import → 'Choose documents' → drop files or pick files / a folder → 'Check and import' says how many scans it will use of those left this month. If they don't all fit: import what fits now and keep the rest for the next month(s) (read automatically, leaving 20 % of each month for normal scans), or upgrade. The list shows each file's status; the summary's 'Review in Triage' filters Triage to the batch, where 'Approve N without warnings' approves the clean ones (oldest first).",
+    where: "Scan → Import, or Settings",
+    open: S("import"),
+    aka: ["importar", "importacion", "lote", "batch", "bulk", "zip", "carpeta", "folder", "migrar", "historico", "backlog"],
   },
   {
     topic: "Triage",

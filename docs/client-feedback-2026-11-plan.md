@@ -220,6 +220,8 @@ Extract the totals block the document prints, not a rate per line. Spanish factu
 
 ### 12. Raw materials: food vs beverage
 
+**Status (2026-11-05):** implemented, not committed — `categoryGroup` / `CATEGORY_GROUPS` in `shared/src/vocab.ts` (`other` → supplies: it is the catch-all for what is not a recognisable food); `beverageSpend` / `drinksRevenue` / `beverageCost` and the grouped `spendTree` in `app/src/lib/domain.ts`; the Beverage card beside food cost on Pulse (follows the range; says "of drinks sales" or "of total sales"). Drinks revenue is the POS's net per dish (`itemsNet`, written by `pos/project.ts`) when present, else an estimate at qty × net menu price. Spend lines are walked once (`eachSpendLine`); a category whose credit memos outweigh its purchases clamps to 0 in both the card and the drilldown. Drilldown supplies label: "Limpieza y otros" / "Cleaning & other". Beverage spend comes from the breakdown set, so it equals the drilldown's Beverage slice. Food cost % unchanged; demo-profile tests pass unpinned.
+
 **Seen:** they think in two buckets, food and drinks, each with its own cost %.
 
 **Today:** categories are `produce, meat, poultry, seafood, dairy, bakery, dry, beverage, alcohol, cleaning, other`; there is no food / beverage grouping; "food" in `domain.ts:33` means "not an expense or a delivery note", and food cost % includes beverage and alcohol.
@@ -247,6 +249,8 @@ Extract the totals block the document prints, not a rate per line. Spanish factu
 **Read first:** `docs/pos.md`, `docs/multi-currency.md`. **Files:** `pos/providers/square/{catalog,types}.ts`, `pos/catalog.ts`, the matcher, `PosLinksPage.vue`, `MenuScanWizard.vue`, `models.ts`, i18n.
 
 ### 14. Batch upload / document dump
+
+**Status (2026-11-05):** built, uncommitted. `ImportPage.vue` (`/import`, from Settings and the scanner's tool row; ZIP via a dependency-free reader, `lib/zip.ts`, on the platform's `DecompressionStream`), batches in `restaurants/{rid}/imports` (`imports.ts`), uploads through `uploadDocument` (the scanner's path, `X-Import-Id`), one fingerprint for scans, imports and email (`dedupe.ts`, `imageHashes` holds the original file's SHA-256), the meter's overflow stored as invoice status `deferred` and read by the hourly `importRelease`, Triage's batch chip + approve-all. Tests: `test/imports.test.ts` (incl. 150 files from `docs/samples/dummy`), `lib/zip.test.ts`, `lib/batchImport.test.ts`, `e2e/tests/scan/import.spec.ts` (not run yet). Review fixes (same day): approve-all runs one by one, oldest first, behind the first-approval currency prompt; approval only rolls an ingredient's price forward from a document at least as recent as the price's own (`lastPriceDate`, `pipeline.ts priceMovesForward`); batch uploads take a slot atomically with the meter (no more documents than declared); the deferred queue (`importDeferredCount`) is capped at one month of scans, released fairly across restaurants up to 80 % of each month, dismissable in Triage; an emulator plan upgrade releases right away (the Stripe webhook binds no LLM key, so production waits for the hourly tick).
 
 **Seen:** a switching restaurant wants to bring a year of documents at once and needs a guided process, even a plain dump.
 

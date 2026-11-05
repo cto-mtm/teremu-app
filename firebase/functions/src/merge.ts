@@ -156,6 +156,7 @@ export async function mergeIngredients(rid: string, loserId: string, survivorId:
             lastUnitPrice: perSurvivorUnit(lo.lastUnitPrice),
             prevUnitPrice: perSurvivorUnit(lo.prevUnitPrice),
             lastPriceAt: lo.lastPriceAt,
+            lastPriceDate: lo.lastPriceDate ?? null,
             lastVendorName: lo.lastVendorName,
           }
         : {}),

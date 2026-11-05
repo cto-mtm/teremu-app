@@ -89,6 +89,15 @@ function. The Triage card's thumbnail is the same: `GET
 answers `Cache-Control: private, max-age=3600`, and is shown as a `blob:`
 URL (covered by `img-src blob:`).
 
+The batch import (`/imports`, docs/client-feedback-2026-11-plan.md #14)
+uploads through the same `POST /invoices`; its `X-Import-Id` must name a
+batch of the caller's active restaurant (404 otherwise). `X-File-Hash`
+(the picked file's SHA-256, `dedupe.ts`) is client-asserted: it is only
+ever matched against the same restaurant's own documents, so a false value
+can only hide or flag that restaurant's own duplicates, never reach
+another's. `X-File-Name` is display-only (control characters stripped,
+200 chars).
+
 ## Third-party credentials (POS and Gmail)
 
 - **Sealed at rest:** refresh tokens are encrypted with AES-256-GCM
@@ -145,7 +154,12 @@ limits.
 ## Abuse limits
 
 - Per-plan document meter (`consumeScan`) and daily caps on AI calls
-  (`helpers/dailyCap.ts`); the assistant meters its own (`aiUsage`).
+  (`helpers/dailyCap.ts`; batch imports spend the same meter: at most
+  1000 files declared per batch and never more documents than declared
+  (`reserveUpload`, one transaction with the meter); what the meter can't
+  hold waits as "deferred" — stored, not read — in a per-restaurant queue
+  capped at one month of the plan's scans, released at most up to 80 % of
+  each month's meter (`imports.ts`)); the assistant meters its own (`aiUsage`).
 - Mail: per-user and per-recipient daily caps (`consumeMailQuota`,
   `mail.ts`); all mail goes through `sendMail()` to the shared mailer,
   authenticated with a Google ID token.

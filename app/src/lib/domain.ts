@@ -5,12 +5,16 @@ import type { Category, ExpenseEntry, Ingredient, Invoice, MenuItem, RecipeLine,
 import { convertQty } from './units'
 import { addDays, bucketIndex, docDay, type RangeWindow } from './range'
 import {
+  CATEGORY_GROUPS,
+  categoryGroup,
+  type CategoryGroup,
   expandUsage,
   foldName,
   IngredientIndex,
   ingredientKeys,
   isDish,
   nameSimilarity,
+  netPrice,
   normalizeName,
   pairSubcategory,
   plateCost,
@@ -1086,6 +1090,132 @@ export function foodCostSeries(win: RangeWindow, invoices: Invoice[], revenue: R
   })
 }
 
+// ── Food vs beverage (docs/client-feedback-2026-11-plan.md #12) ─────
+
+/**
+ * The category a purchase line counts under: the pantry ingredient's
+ * CURRENT category when the line is linked (a correction re-buckets past
+ * spend), else OCR's guess on the line, else `other`. The one rule the
+ * spend drilldown and the Beverage % card share.
+ */
+export function lineCategory(line: Pick<LineItem, 'ingredientId' | 'category'>, ingredientsById: Map<string, Ingredient>): Category {
+  const ing = line.ingredientId ? ingredientsById.get(line.ingredientId) : undefined
+  return ing?.category ?? line.category ?? 'other'
+}
+
+/**
+ * The ONE walk over purchase lines the category breakdowns share (the
+ * spend drilldown, the Beverage % card): every positive line of every
+ * food invoice whose restaurant day falls in `win`, with its signed NET
+ * amount (credit memos negative, netFactor applied — #7) and its category
+ * (`lineCategory`). `onDoc` sees each counted document once.
+ */
+export function eachSpendLine(
+  win: RangeWindow,
+  invoices: Invoice[],
+  ingredientsById: Map<string, Ingredient>,
+  onLine: (line: LineItem, amount: number, category: Category, inv: Invoice) => void,
+  onDoc?: (inv: Invoice) => void,
+): void {
+  for (const inv of invoices) {
+    if (!isFoodInvoice(inv)) continue
+    if (bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt)) < 0) continue
+    onDoc?.(inv)
+    const net = netFactor(inv)
+    for (const line of inv.lineItems) {
+      if (line.total <= 0) continue
+      onLine(line, signedLineTotal(inv, line) * net, lineCategory(line, ingredientsById), inv)
+    }
+  }
+}
+
+/**
+ * NET spend on drinks (beverage + alcohol, `categoryGroup`) over `win`:
+ * the same walk the spend drilldown sums (eachSpendLine), so the card
+ * equals the drilldown's Beverage slice. Pass the breakdown set
+ * (`realtimeSpend().breakdownDocs` — full lines); a lineless document
+ * has no category and counts in no group. Each CATEGORY is clamped at
+ * 0 before summing, exactly as the drilldown drops a non-positive slice:
+ * a period whose credit memos outweigh its wine purchases shows no wine
+ * spend, never a negative one, and the card still equals the slice.
+ */
+export function beverageSpend(win: RangeWindow, invoices: Invoice[], ingredientsById: Map<string, Ingredient>): number {
+  const byCategory = new Map<Category, number>()
+  eachSpendLine(win, invoices, ingredientsById, (_line, amount, category) => {
+    if (categoryGroup(category) === 'beverage') byCategory.set(category, (byCategory.get(category) ?? 0) + amount)
+  })
+  return [...byCategory.values()].reduce((s, v) => s + Math.max(0, v), 0)
+}
+
+/**
+ * Drinks sales over `win`, or null when no dish is tagged as a drink.
+ * The tag is server-owned (`menuItems.beverage`, set from the POS drinks
+ * categories — docs/pos.md §Categories); revenue lines name dishes
+ * (`itemsSold[].menuItemId`). A POS entry carries each dish's real net
+ * sales (`itemsNet`, the projector) and that is used; a manual or older
+ * POS entry has units only, so each drink is ESTIMATED at its NET menu
+ * price (the restaurant's tax setting, like every margin). A tagged menu
+ * with no drinks sold in the range is 0, not null.
+ */
+export function drinksRevenue(
+  win: RangeWindow,
+  revenue: RevenueEntry[],
+  menuItems: MenuItem[],
+  tax: TaxSetting = NO_TAX,
+): number | null {
+  const drinks = new Map(menuItems.filter((m) => m.beverage === true).map((m) => [m.id, m]))
+  if (drinks.size === 0) return null
+  let total = 0
+  for (const r of revenue) {
+    if (bucketIndex(win, r.date) < 0) continue
+    if (r.itemsNet) {
+      for (const [id, amount] of Object.entries(r.itemsNet)) if (drinks.has(id)) total += amount
+      continue
+    }
+    for (const s of r.itemsSold) {
+      const m = drinks.get(s.menuItemId)
+      if (m && s.qty > 0) total += s.qty * netPrice(m.price, tax)
+    }
+  }
+  return Math.max(0, total)
+}
+
+export interface BeverageCost {
+  /** Beverage spend ÷ the revenue below, as a percent; null without revenue. */
+  pct: number | null
+  /** `drinks`: dishes carry the POS drinks tag, so the ratio is over drinks
+   * sales; `total`: no tag yet, so it is over ALL revenue (the card says so). */
+  basis: 'drinks' | 'total'
+  spend: number
+  revenue: number
+}
+
+/**
+ * The Pulse Beverage % card over the selected range: net drinks spend ÷
+ * drinks revenue when the menu is drinks-tagged, else ÷ `totalRevenue`
+ * (the range's revenue, which the page already has from seriesTotals).
+ * Food cost % is untouched by this (decision 5: it still includes drinks).
+ */
+export function beverageCost(
+  win: RangeWindow,
+  breakdownDocs: Invoice[],
+  revenue: RevenueEntry[],
+  totalRevenue: number,
+  ingredientsById: Map<string, Ingredient>,
+  menuItems: MenuItem[],
+  tax: TaxSetting = NO_TAX,
+): BeverageCost {
+  const spend = beverageSpend(win, breakdownDocs, ingredientsById)
+  const drinks = drinksRevenue(win, revenue, menuItems, tax)
+  const rev = drinks ?? totalRevenue
+  return {
+    pct: rev > 0 ? (spend / rev) * 100 : null,
+    basis: drinks == null ? 'total' : 'drinks',
+    spend,
+    revenue: rev,
+  }
+}
+
 /** Top ingredients by total spend across approved invoices (Pareto),
  * within `win` when given. */
 export function ingredientSpend(
@@ -1206,7 +1336,7 @@ export function costBreakdown(
 
 export type SpendNodeKind =
   | 'root'
-  | 'food' // all approved food invoices ("raw materials")
+  | 'group' // food / beverage / supplies (categoryGroup, #12) — key '__<group>'
   | 'tag' // one expense tag (staff, rent, marketing…)
   | 'category' // food category (meat, produce…)
   | 'subcategory' // second taxonomy level (beef, fruit…)
@@ -1226,6 +1356,14 @@ export interface SpendNode {
   ingredientId?: string | null
 }
 
+/** A Food / Beverage / Supplies node: `group` is always set on it. */
+export interface SpendGroupNode extends SpendNode {
+  kind: 'group'
+  group: CategoryGroup
+}
+
+export const isGroupNode = (n: SpendNode): n is SpendGroupNode => n.kind === 'group'
+
 const node = (
   key: string,
   kind: SpendNodeKind,
@@ -1242,8 +1380,12 @@ const byTotalDesc = (nodes: SpendNode[]): SpendNode[] =>
  * time from collections the dashboard already holds — zero extra reads
  * or writes, and never stale:
  *
- *   root ─ food ─ category ─ subcategory ─ ingredient
- *        └ tag ─ vendor
+ *   root ─ group ─ category ─ subcategory ─ ingredient
+ *        ├ tag ─ vendor
+ *        └ uncategorized (lineless documents' amounts)
+ *
+ * The first level is the owner's buckets (#12): Food, Beverage and
+ * Supplies (`categoryGroup`) for purchases, beside each expense tag.
  *
  * Classification joins each line to its pantry ingredient when resolved:
  * the chef's CURRENT category wins over OCR's frozen guess, so a
@@ -1265,17 +1407,14 @@ export function spendTree(
   let foodTotal = 0
   let linesTotal = 0
 
-  for (const inv of invoices) {
-    if (!isFoodInvoice(inv)) continue
-    if (!inWindow(docDay(win, inv.invoiceDate, inv.createdAt))) continue
-    // Net, the same figure the food-cost chart counts (foodSpend, #7): a
-    // printed gross total would surface its tax as an "uncategorized" slice.
-    foodTotal += foodSpend(inv)
-    const net = netFactor(inv)
-    for (const line of inv.lineItems) {
-      if (line.total <= 0) continue
+  // Net, the same figure the food-cost chart counts (foodSpend, #7): a
+  // printed gross total would surface its tax as an "uncategorized" slice.
+  eachSpendLine(
+    win,
+    invoices,
+    ingredientsById,
+    (line, amount, cat) => {
       const ing = line.ingredientId ? ingredientsById.get(line.ingredientId) : undefined
-      const cat = ing?.category ?? line.category ?? 'other'
       const sub = pairSubcategory(cat, ing?.subcategory ?? line.subcategory) ?? ''
       const ingKey = line.ingredientId ?? foldName(line.name)
 
@@ -1288,11 +1427,14 @@ export function spendTree(
         total: 0,
         ingredientId: line.ingredientId ?? null,
       }
-      acc.total += signedLineTotal(inv, line) * net
+      acc.total += amount
       ings.set(ingKey, acc)
-      linesTotal += signedLineTotal(inv, line) * net
-    }
-  }
+      linesTotal += amount
+    },
+    (inv) => {
+      foodTotal += foodSpend(inv)
+    },
+  )
 
   const ingredientNodes = (ings: Map<string, IngAcc>): SpendNode[] =>
     byTotalDesc(
@@ -1324,22 +1466,20 @@ export function spendTree(
   })
 
   // Both sums are net (foodSpend, #7), so they agree for every document
-  // with lines; a lineless document's amount surfaces honestly as one slice,
-  // ranked with the rest. The food total is Σ children BY CONSTRUCTION
-  // so slice shares always sum to 100%.
-  if (foodTotal - linesTotal > 0.5) {
-    categoryNodes.push(node('__uncat', 'uncategorized', null, foodTotal - linesTotal))
-  }
-  const foodChildren = byTotalDesc(categoryNodes)
-  // '__food' (not a normalizable string) so no user expense tag — e.g.
-  // one literally named "Food" — can collide with it among root children.
-  const food = node(
-    '__food',
-    'food',
-    null,
-    foodChildren.reduce((s, c) => s + c.total, 0),
-    foodChildren,
-  )
+  // with lines; a lineless document's amount (no lines, so no category
+  // and no group) surfaces honestly as one root slice, ranked with the
+  // rest. Each group's total is Σ children BY CONSTRUCTION so slice
+  // shares always sum to 100%.
+  const leftover = foodTotal - linesTotal > 0.5 ? foodTotal - linesTotal : 0
+  // Keys '__food' / '__beverage' / '__supplies' (not normalizable
+  // strings) so no user expense tag — e.g. one literally named "Food" —
+  // can collide with them among root children.
+  // A non-positive category (credit memos > purchases) is dropped by
+  // byTotalDesc, so a group never goes negative (beverageSpend agrees).
+  const groupNodes = CATEGORY_GROUPS.map((group): SpendGroupNode => {
+    const kids = byTotalDesc(categoryNodes.filter((c) => categoryGroup(c.key as Category) === group))
+    return { ...node(`__${group}`, 'group', null, kids.reduce((s, c) => s + c.total, 0), kids), kind: 'group', group }
+  })
 
   const tags = new Map<string, { label: string; total: number; vendors: Map<string, { label: string | null; total: number }> }>()
   for (const e of expenses) {
@@ -1368,7 +1508,11 @@ export function spendTree(
     ),
   )
 
-  const children = byTotalDesc([food, ...tagNodes])
+  const children = byTotalDesc([
+    ...groupNodes,
+    ...tagNodes,
+    ...(leftover > 0 ? [node('__uncat', 'uncategorized', null, leftover)] : []),
+  ])
   return node('root', 'root', null, children.reduce((s, c) => s + c.total, 0), children)
 }
 

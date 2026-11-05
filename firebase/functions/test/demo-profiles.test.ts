@@ -18,6 +18,7 @@ import { DEMO_PROFILE_NAMES, seedDemoProfile, type DemoManifest, type DemoProfil
 // The app's derivations and strings — what Pulse, Menu and Pantry render.
 import {
   actualMarginPct,
+  beverageCost,
   bucketSeries,
   foodCostSeries,
   groceryList,
@@ -109,6 +110,9 @@ function pulse(data: Loaded) {
     { spend: 0, revenue: 0 },
   );
   const fcCard = food.revenue > 0 ? (food.spend / food.revenue) * 100 : null;
+  // The Beverage % card beside it (#12) — not pinned; it must not move
+  // food cost (decision 5) and can never exceed it on the same revenue.
+  const bevCard = beverageCost(cardWin, data.invoices, data.revenue, food.revenue, ingredientMap, data.menuItems);
   // `foodCost.weeks` / `weekPct` are the profiles' MONDAY-start weeks —
   // the convention the data was designed in, kept as the guard on the
   // generated data. The app draws Mon–Sun weeks only for a Monday-start
@@ -155,7 +159,7 @@ function pulse(data: Loaded) {
     return { price: m.price, plateCost: +cost.toFixed(2), marginPct: Math.round((margin ?? 0) * 10) / 10, target: m.targetMarginPct };
   };
 
-  return { fcCard, fcThisWeek, priceAlerts, marginAlerts, triageCount, dish, ingredientMap, menuMap };
+  return { fcCard, bevCard, fcThisWeek, priceAlerts, marginAlerts, triageCount, dish, ingredientMap, menuMap };
 }
 
 /** The manifest must be what the app derives — every number, every string. */
@@ -167,6 +171,11 @@ function expectManifestMatchesApp(m: DemoManifest, data: Loaded) {
   expect(m.foodCost.card.range).toBe(DEFAULT_RANGE);
   expect(p.fcCard).not.toBeNull();
   expect(Math.round((p.fcCard ?? 0) * 10) / 10).toBe(m.foodCost.card.pct);
+  // No dish is POS-tagged in a demo profile: over total revenue, a share of food cost.
+  expect(p.bevCard.basis).toBe("total");
+  expect(p.bevCard.pct).not.toBeNull();
+  expect(p.bevCard.pct ?? 0).toBeGreaterThanOrEqual(0);
+  expect(p.bevCard.pct ?? 0).toBeLessThanOrEqual((p.fcCard ?? 0) + 1e-9);
   expect(p.dish(m.heroDish.id)).toEqual({
     price: m.heroDish.price,
     plateCost: m.heroDish.plateCost,

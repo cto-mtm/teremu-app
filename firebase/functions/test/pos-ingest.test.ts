@@ -27,6 +27,7 @@ type Entry = {
   date: string;
   amount: number;
   itemsSold: { menuItemId: string; qty: number }[];
+  itemsNet?: Record<string, number>;
   source?: string;
   unattributed?: { amount: number; count: number };
   refunded?: number;
@@ -112,6 +113,21 @@ describe("order lifecycle", () => {
     expect((await syncNow(owner)).status).toBe(200);
     expect((await entryOn(owner, date))?.itemsSold[0]?.qty).toBe(3);
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.1, 6);
+  });
+
+  it("the entry carries each mapped dish's net sales, returns subtracted (drinks revenue, #12)", async () => {
+    const { owner, dish } = await setup();
+    const date = isoDaysAgo(6);
+    // 3 croquetas at 25,50 gross (IVA 10 % inside: 23,18 net), 1 returned (7,73 net).
+    const returned = saleLine("r", "mock-var-croquetas", 1, 850);
+    await setMockOrders([...fixture(), orderOn("mock-order-net", date, { returns: [returned] })]);
+    expect((await syncNow(owner)).status).toBe(200);
+    const e = await entryOn(owner, date);
+    expect(e?.itemsSold).toEqual([{ menuItemId: dish.id, qty: 3 }]);
+    expect(e?.itemsNet).toEqual({ [dish.id]: +((2550 - 232 - (850 - 77)) / 100).toFixed(2) });
+    // Unmapped sales are in no dish's net.
+    const [first] = await entries(owner);
+    expect(Object.keys(first.itemsNet ?? {})).toEqual([dish.id]);
   });
 
   it("a late change that moves an order to another business day rebuilds both days", async () => {

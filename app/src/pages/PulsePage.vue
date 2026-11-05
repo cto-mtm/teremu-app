@@ -11,6 +11,7 @@ import { todayFor } from '../lib/dates'
 import { useQueryAction } from '../composables/useQueryAction'
 import {
   actualMarginPct,
+  beverageCost,
   bucketSeries,
   foodCostSeries,
   ingredientSpend,
@@ -135,6 +136,26 @@ const fcRange = computed(() => {
   const food = seriesTotals(bucketSeries(win.value, realtime.value.seriesDocs, kitchen.revenue))
   return food.revenue > 0 ? (food.expenses / food.revenue) * 100 : null
 })
+// ── Beverage % (#12): beside food cost, which keeps its definition
+// (decision 5 — it still includes drinks). The two numerators are dated
+// differently ON PURPOSE: food cost sums `seriesDocs` (goods by DELIVERY
+// date, a covered factura's lines swapped for its albaranes), while
+// beverage needs categorised lines, so it sums `breakdownDocs` (billed
+// goods by FACTURA date, pending albaranes by delivery) — the same set as
+// the Categories tab, whose Beverage slice it equals. Over a range they
+// differ only by deliveries billed across its edge. Revenue is drinks
+// sales when the POS tagged drink dishes, else the range's total.
+const bevCost = computed(() =>
+  beverageCost(
+    win.value,
+    realtime.value.breakdownDocs,
+    kitchen.revenue,
+    totals.value.revenue,
+    kitchen.ingredientMap,
+    kitchen.menuItems,
+    auth.tax,
+  ),
+)
 const FC = { w: 300, h: 150, pad: 8 }
 const fcMax = computed(() => Math.max(50, ...foodCost.value.map((p) => p.pct ?? 0)) * 1.15)
 const fcY = (pct: number) => FC.h - FC.pad - (pct / fcMax.value) * (FC.h - 2 * FC.pad)
@@ -505,7 +526,7 @@ watch(showExpense, (open) => {
     <div v-show="tab === 'overview'" class="space-y-4">
 
     <!-- Stat cards -->
-    <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+    <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       <div class="card">
         <div class="text-xs text-smoke">{{ t('pulse.expensesIn', { period }) }}</div>
         <div class="mt-1 text-2xl font-bold" data-testid="pulse-stat-expenses">{{ n(totals.expenses, 'currency') }}</div>
@@ -524,7 +545,16 @@ watch(showExpense, (open) => {
           {{ fcRange == null ? '—' : n(fcRange / 100, 'percent') }}
         </div>
       </div>
-      <RouterLink to="/pantry" class="card block hover:border-ember/40">
+      <div class="card">
+        <div class="text-xs text-smoke">{{ t('pulse.beverageCostIn', { period }) }}</div>
+        <div class="mt-1 text-2xl font-bold" data-testid="pulse-stat-beverage">
+          {{ bevCost.pct == null ? '—' : n(bevCost.pct / 100, 'percent') }}
+        </div>
+        <div class="text-[11px] text-smoke" data-testid="pulse-stat-beverage-basis">
+          {{ t('pulse.beverageBasis.' + bevCost.basis) }}
+        </div>
+      </div>
+      <RouterLink to="/pantry" class="card col-span-2 block hover:border-ember/40 md:col-span-1">
         <div class="text-xs text-smoke">{{ t('pulse.pantryValue') }}</div>
         <div class="mt-1 text-2xl font-bold">{{ n(stockValue, 'currency') }}</div>
       </RouterLink>

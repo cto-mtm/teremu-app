@@ -47,9 +47,17 @@ test.describe('Chart range tabs', () => {
 
     await resetRange(page)
     await expect(tab(page, '4 semanas')).toHaveAttribute('aria-selected', 'true')
+    // The Beverage card (#12) sits beside food cost, follows the range and
+    // says which revenue it is over (total, or drinks once a POS spec has
+    // tagged dishes on the shared account).
+    await expect(page.getByTestId('pulse-stat-beverage')).toBeVisible()
+    await expect(page.getByTestId('pulse-stat-beverage-basis')).toHaveText(/^sobre ventas (totales|de bebidas)$/)
+    await expect(page.getByText('Bebidas · últimas 4 semanas')).toBeVisible()
     await tab(page, 'Año').click()
     await expect(tab(page, 'Año')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByText('Gastos · este año')).toBeVisible()
+    await expect(page.getByText('Bebidas · este año')).toBeVisible()
+    await expect(page.getByTestId('pulse-stat-beverage-basis')).toHaveText(/^sobre ventas (totales|de bebidas)$/)
     await expect(page.getByTestId('range-locked')).toHaveCount(0)
 
     await page.goto('/menu')

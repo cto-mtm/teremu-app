@@ -486,6 +486,18 @@ export function isTwin(
   return vendorKey(other.vendorName) === vendorKey(doc.vendorName) && Math.abs(other.total - doc.total) <= Math.max(0.05, doc.total * 0.02);
 }
 
+/**
+ * Whether a document dated `docDate` may roll this ingredient's price
+ * (docs/client-feedback-2026-11-plan.md #14): no price yet, a price with
+ * no document date (typed by hand, or set before `lastPriceDate`
+ * existed — the old behaviour: the invoice wins), or a document at least
+ * as recent as the one the price came from. Pure.
+ */
+export function priceMovesForward(docDate: string, ing: Pick<IngredientDoc, "lastUnitPrice" | "lastPriceDate">): boolean {
+  if (ing.lastUnitPrice == null || !ing.lastPriceDate) return true;
+  return docDate >= ing.lastPriceDate;
+}
+
 /** The money side of an approval — see docs/multi-currency.md. */
 export interface ApprovalMoney {
   /** The restaurant's base currency (read server-side, never from the client). */
@@ -657,6 +669,9 @@ export async function approveInvoice(
   // vendor crediting a short case is not a new price for the case (A8).
   const credit = docType === "credit_memo";
   let unitMismatches = 0;
+  // The document's own date, for the price roll's order (no date read =
+  // today: it is the newest thing the reviewer has).
+  const docDate = invoiceDate ?? new Date(now).toISOString().slice(0, 10);
   const fx = resolveFx(money, lineItems);
   const currency = money.currency ?? money.base;
 
@@ -783,11 +798,20 @@ export async function approveInvoice(
         existing.data.subcategory == null && li.category === existing.data.category
           ? li.subcategory
           : null;
+      // Only a document at least as recent as the price's own moves it
+      // (docs/client-feedback-2026-11-plan.md #14): approving last year's
+      // backlog adds its stock but leaves today's price alone.
+      const rolls = priceMovesForward(docDate, existing.data);
       batch.update(ingredients.doc(existing.id), {
-        prevUnitPrice: existing.data.lastUnitPrice,
-        lastUnitPrice: pricePerStockUnit,
-        lastPriceAt: now,
-        lastVendorName: vendorName,
+        ...(rolls
+          ? {
+              prevUnitPrice: existing.data.lastUnitPrice,
+              lastUnitPrice: pricePerStockUnit,
+              lastPriceAt: now,
+              lastPriceDate: docDate,
+              lastVendorName: vendorName,
+            }
+          : {}),
         theoreticalQty: FieldValue.increment(qtyAdd),
         ...(subFill ? { subcategory: subFill } : {}),
         // Bought again → back in use: an archived ingredient reappears.
@@ -812,6 +836,7 @@ export async function approveInvoice(
         lastUnitPrice: terms.unitPrice,
         prevUnitPrice: null,
         lastPriceAt: now,
+        lastPriceDate: docDate,
         lastVendorName: vendorName,
         theoreticalQty: terms.qty,
         lastCountQty: null,
