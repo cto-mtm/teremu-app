@@ -9,3 +9,4 @@ export * from "./similarity.js";
 export * from "./identity.js";
 export * from "./taxid.js";
 export * from "./purchaseTax.js";
+export * from "./range.js";

@@ -15,7 +15,7 @@
 import { test, expect } from '../../fixtures'
 import { SAMPLE_RECEIPT } from '../../constants'
 import { unique } from '../../flows/data'
-import { approveInvoice, scanReceipt } from '../../flows/invoice.flow'
+import { approveInvoice, pendingTriageCard, scanReceipt, waitForOcr } from '../../flows/invoice.flow'
 import { ingredientLink } from '../../flows/pantry.flow'
 
 test.describe('Scan → triage → approve', () => {
@@ -26,6 +26,11 @@ test.describe('Scan → triage → approve', () => {
     const vendor = unique(testInfo, 'Distribuciones Aurora')
 
     await scanReceipt(page, testInfo)
+
+    // The settled card shows the receipt's own first page, rendered
+    // server-side beside OCR (#10), instead of the generic icon.
+    await waitForOcr(page)
+    await expect(pendingTriageCard(page).getByTestId('invoice-thumb')).toBeVisible()
 
     // Triage polls while OCR runs; the card is not even clickable until
     // the pipeline has written a result back (approveInvoice waits on it).

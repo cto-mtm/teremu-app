@@ -83,7 +83,11 @@ bodies), which writes them to Storage under the restaurant's path with the
 Admin SDK. Nothing in Storage is client-readable; the app fetches an image
 through the API with its ID token and shows it as a `blob:` URL. PDFs are
 rasterized on the device (`app/src/lib/pdf.ts`) or, for email, in the
-function.
+function. The Triage card's thumbnail is the same: `GET
+/invoices/:id/thumb` needs the same Triage permission as
+`GET /invoices/:id/image`, is scoped to the caller's active restaurant,
+answers `Cache-Control: private, max-age=3600`, and is shown as a `blob:`
+URL (covered by `img-src blob:`).
 
 ## Third-party credentials (POS and Gmail)
 

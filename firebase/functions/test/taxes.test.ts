@@ -309,22 +309,60 @@ describe("sanitize and attribution edge cases (review)", () => {
     expect(r.taxAttribution).toBe("unresolved");
   });
 
-  it("a pack map that postdates the document is not applied (no attribution); the block is still read", () => {
+  it("a pack map that postdates the document is not passed: only the document attributes it; the block is still read", () => {
     const dated: CountryPack = { ...PACK, purchaseTax: { ...RULE, validFrom: "2025-01-01" } };
     const reply = (date: string) =>
       JSON.stringify({
         kind: "receipt", docType: "invoice", confidence: 0.9, vendor: "X", date,
-        lineItems: [{ name: "Hake", qty: 1, unit: "kg", unitPrice: 120, total: 120, category: "seafood" }, { name: "Rioja", qty: 1, unit: "each", unitPrice: 30, total: 30, category: "alcohol" }],
+        // Without the map, either 30 € line could be the 21 % one → unresolved.
+        lineItems: [{ name: "Hake", qty: 1, unit: "kg", unitPrice: 90, total: 90, category: "seafood" }, { name: "Rioja", qty: 1, unit: "each", unitPrice: 30, total: 30, category: "alcohol" }, { name: "Rice", qty: 1, unit: "kg", unitPrice: 30, total: 30, category: "dry" }],
         subtotal: 150, discount: null, taxes: [{ rate: 10, base: 120, amount: 12, kind: "vat" }, { rate: 21, base: 30, amount: 6.3, kind: "vat" }], linePricesIncludeTax: false, total: 168.3,
       });
     const old = invoicePatchFromOcr(toResult(reply("2024-12-31"), { baseCurrency: "EUR", pack: dated }), "2026-01-01", dated);
     if (old.status !== "needs_review") throw new Error(old.status);
-    expect(old.taxAttribution).toBeUndefined();
+    expect(old.taxAttribution).toBe("unresolved");
     expect(old.taxes).toHaveLength(2);
     expect(old.lineItems.some((l) => l.taxRate != null)).toBe(false);
     const fresh = invoicePatchFromOcr(toResult(reply("2025-01-01"), { baseCurrency: "EUR", pack: dated }), "2026-01-01", dated);
     if (fresh.status !== "needs_review") throw new Error(fresh.status);
     expect(fresh.taxAttribution).toBe("confirmed");
+    expect(fresh.lineItems.map((l) => l.taxRate)).toEqual([10, 21, 10]);
+  });
+
+  it("an old single-rate ticket is still attributed from the document alone (its printed rate)", () => {
+    const dated: CountryPack = { ...PACK, purchaseTax: { ...RULE, validFrom: "2025-01-01" } };
+    const reply = JSON.stringify({
+      kind: "receipt", docType: "invoice", confidence: 0.9, vendor: "X", date: "2024-07-01",
+      lineItems: [{ name: "Croissant", qty: 1, unit: "each", unitPrice: 6, total: 6, category: "bakery", taxRate: 10 }],
+      subtotal: 5.455, discount: null, taxes: [{ rate: 10, base: 5.455, amount: 0.545, kind: "vat" }], linePricesIncludeTax: true, total: 6,
+    });
+    const p = invoicePatchFromOcr(toResult(reply, { baseCurrency: "EUR", pack: dated }), "2026-01-01", dated);
+    if (p.status !== "needs_review") throw new Error(p.status);
+    expect(p.taxAttribution).toBe("confirmed");
+    expect(p.warnings).toEqual([]);
+  });
+
+  it("a gross ticket that prints no tax row: net cost unknown → tax_mismatch", () => {
+    const reply = JSON.stringify({
+      kind: "receipt", docType: "invoice", confidence: 0.9, vendor: "X", date: "2026-07-01",
+      lineItems: [{ name: "Tomates", qty: 1, unit: "kg", unitPrice: 4.7, total: 4.7, category: "produce" }],
+      subtotal: 4.7, discount: null, taxes: [], linePricesIncludeTax: true, total: 4.7,
+    });
+    const p = invoicePatchFromOcr(toResult(reply, { baseCurrency: "EUR", pack: PACK }), "2026-07-02", PACK);
+    if (p.status !== "needs_review") throw new Error(p.status);
+    expect(p.warnings).toContain("tax_mismatch");
+    expect(p.taxAttribution).toBeUndefined();
+  });
+
+  it("a total with no lines goes to review with no_lines, not unreadable; nothing at all stays unreadable", () => {
+    const reply = (total: number) =>
+      JSON.stringify({ kind: "receipt", docType: "invoice", confidence: 0.9, vendor: "X", date: "2026-07-09", lineItems: [], subtotal: total, discount: null, taxes: [], linePricesIncludeTax: true, total });
+    const p = invoicePatchFromOcr(toResult(reply(1.75), { baseCurrency: "EUR", pack: PACK }), "2026-07-10", PACK);
+    if (p.status !== "needs_review") throw new Error(p.status);
+    expect(p.total).toBe(1.75);
+    expect(p.lineItems).toEqual([]);
+    expect(p.warnings).toContain("no_lines");
+    expect(invoicePatchFromOcr(toResult(reply(0), { baseCurrency: "EUR", pack: PACK }), "2026-07-10", PACK)).toEqual({ status: "failed", error: "unreadable" });
   });
 });
 

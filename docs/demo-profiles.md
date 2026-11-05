@@ -14,7 +14,7 @@ Every profile is English-locale, USD, plan Pro (full history window).
 
 | Profile | Business | Hero dish | The story on Pulse |
 |---|---|---|---|
-| `harbor-bistro` | **The Harbor Bistro** — a seafood bistro | Seared Salmon $27 | Olive oil +12.0% (seeded). Approving the Ocean Blue receipt in Triage rolls salmon $21.40 → $23.08 (+7.9%) and the salmon slips to 71.5% vs its 72% target. Food cost (week) 29.9%. |
+| `harbor-bistro` | **The Harbor Bistro** — a seafood bistro | Seared Salmon $27 | Olive oil +12.0% (seeded). Approving the Ocean Blue receipt in Triage rolls salmon $21.40 → $23.08 (+7.9%) and the salmon slips to 71.5% vs its 72% target. Food cost card (default range, last 4 weeks) **28.9%**; the profile's Mon–Sun week is 29.9% (the old "Food cost (week)" card). |
 | `taqueria` | **Baja Norte Taquería** — Baja fish & shrimp tacos, lunch-heavy; **US units** (lb / oz / gal) and a vendor with a legal suffix | Grilled Shrimp Taco $5.75 | Seeded creep: Gulf shrimp +9.1% ($/lb) and Hass avocados +7.4% (both alerts); the shrimp taco sits just under its 66% target. Two pending invoices carry no new moves, so approving them leaves the alerts standing; a third pending document is a **credit memo** for returned scallops (docs/us-market-readiness.md B6). |
 | `pastry-stall` | **Sunrise Lane Pastry** — weekend-market baker | Pain au Chocolat $4.25 | Seeded: strawberries +7.4%, Fruit Tart under target. The pending dairy receipt (a real thermal-paper photo) carries the butter hike $8.20 → $8.90: approving it raises the alert (+8.5%) and tips the pain au chocolat to 81.8% vs 82%. Grocery list and production plan have rows. |
 
@@ -57,10 +57,16 @@ else is touched, and other locations are never touched. The restaurant doc
 is merged with the profile's name, plan `pro`, `currency: "USD"`,
 `country: "US"` and `timezone`.
 
-Pin "today" to a **Sunday** for the numbers in the table above: the app
-buckets weeks Monday-start in the browser's local time, so a Sunday makes
-"this week" the full Mon–Sun the profile was designed around. The seed CLI
-has `--today sunday` for this; the marketing demo pins it in `demo.json`.
+Pin "today" to a **Sunday** for the numbers in the table above. The
+profiles were designed in Monday-start weeks, and a Sunday closes the full
+Mon–Sun week `foodCost.weeks` ends on. The app itself buckets by the
+restaurant's real week start — the US pack says **Sunday** — on restaurant
+days in its timezone, so on a US profile a Sunday "today" is the first day
+of a new Sun–Sat week on the 12-weeks chart: the Mon–Sun 29.9% is not a
+point the app draws. What the screen shows by default is the food-cost
+card over the default range, 4 weeks (28 days ending today; week start
+does not matter for it): `foodCost.card`. The seed CLI has `--today sunday`
+for this; the marketing demo pins it in `demo.json`.
 
 ### From the command line
 
@@ -102,7 +108,8 @@ Plain JSON, returned by `seedDemoProfile` (and written by the CLI's
   "restaurant": { "id": "<rid>", "name": "The Harbor Bistro", "currency": "USD", "country": "US", "timezone": "Pacific/Honolulu", "locale": "en" },
   "today": "2026-10-11",
   "heroDish": { "id": "dish_seared_salmon", "key": "seared_salmon", "name": "Seared Salmon", "price": 27, "plateCost": 7.33, "marginPct": 72.9, "targetMarginPct": 72, "underTarget": false },
-  "foodCost": { "weekPct": 29.9, "weeks": [ { "weekStart": "2026-08-17", "spend": 5101.3, "revenue": 18458.4, "pct": 27.6 }, "…", { "weekStart": "2026-10-05", "spend": 6470.9, "revenue": 21671.2, "pct": 29.9 } ] },
+  "foodCost": { "weekPct": 29.9, "weeks": [ { "weekStart": "2026-08-17", "spend": 5101.3, "revenue": 18458.4, "pct": 27.6 }, "…", { "weekStart": "2026-10-05", "spend": 6470.9, "revenue": 21671.2, "pct": 29.9 } ],
+               "card": { "range": "4w", "from": "<today − 27>", "to": "<today>", "spend": "…", "revenue": "…", "pct": 28.9 } },
   "alerts": {
     "price": [ { "ingredientId": "ing_oil", "ingredientKey": "oil", "vendor": "Coastal Dry Goods", "name": "Olive Oil", "direction": "up", "changePct": 12, "prev": 11.2, "last": 12.54, "unit": "L",
                  "text": "Coastal Dry Goods raised Olive Oil by 12.0%", "detail": "($11.20 → $12.54 per L)" } ],
@@ -137,8 +144,24 @@ Plain JSON, returned by `seedDemoProfile` (and written by the CLI's
   and `(target {t}% · plate cost {cost})`). Price alerts are the top 4 by
   magnitude, margin alerts the first 3 in menu (name) order — Pulse's
   own caps.
-- `foodCost.weeks` are the app's Monday-start buckets (food invoices by
+- `foodCost.weeks` are the profile's Monday-start weeks (food invoices by
   `invoiceDate` ÷ revenue by `date`), oldest first; `weekPct` is the last.
+  They are the guard on the generated data (the test re-derives them with
+  the app's `foodCostSeries` on Monday-start weeks), not something the US
+  screen draws.
+- `foodCost.card` (`{ range, from, to, spend, revenue, pct }`) is the Pulse
+  food-cost **card** on the default chart range (`DEFAULT_RANGE`, 4 weeks):
+  food spend ÷ revenue over the whole range, computed in the engine with
+  `@teremu/shared` `rangeWindow` and the profile's real week start, and
+  re-derived in the test the way `PulsePage.vue` does
+  (`bucketSeries(rangeWindow(DEFAULT_RANGE, …))`). Harbor Bistro pins
+  **28.9%** by name.
+- **Published videos are out of date.** They show the old "Food cost
+  (week)" card at 29.9%; since the range tabs (docs/client-feedback-2026-11-plan.md
+  #9) the card reads "Costo de comida · últimas 4 semanas" / "Food cost ·
+  last 4 weeks" at 28.9%, so those cards need re-recording (or the
+  recording must say which number it shows). The generated data did not
+  change.
 - `triageCount` is the badge: `processing + needs_review + failed`.
 - Numbers are rounded as shown on screen (plate cost 2 decimals, percentages
   1 decimal).

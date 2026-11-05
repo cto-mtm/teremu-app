@@ -17,7 +17,7 @@ import WaitingInvoiceRow from './WaitingInvoiceRow.vue'
  * `items` (the invoices waiting in the inbox, from GET /email/waiting)
  * shows what would come in — up to five, then "y N más" against `count`.
  */
-export type UpgradeReason = 'scan_limit' | 'email_quota'
+export type UpgradeReason = 'scan_limit' | 'email_quota' | 'history'
 
 const props = defineProps<{
   title: string

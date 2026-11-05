@@ -3,7 +3,7 @@ import { DEFAULT_TIMEZONE, todayIn, type TaxSetting } from "@teremu/shared";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions/v2";
 import { createHash } from "node:crypto";
-import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { Response } from "express";
 import { ZodError } from "zod";
@@ -138,6 +138,7 @@ import type { ConnectionDoc as EmailConnectionDoc } from "./email/store.js";
 import { resumeAfterPlanChange } from "./email/planChange.js";
 import { nextSyncAt, rememberApprovedSender, syncDue, syncInbox, waitingItems, WAITING_ITEMS } from "./email/sync.js";
 import { recordOutcome } from "./email/stats.js";
+import { thumbFor } from "./thumbs.js";
 
 // LLM provider key (see llm.ts — the secret keeps its historical name
 // but holds whichever provider's key). In the emulator, put it in
@@ -156,6 +157,22 @@ const MAX_INVOICE_PAGES = 8;
 // Re-inviting the same person resends the email at most this often; the
 // daily caps in consumeMailQuota (mail.ts) bound everything else.
 const INVITE_RESEND_COOLDOWN_MS = 3_600_000;
+const LIST_PAGE = 500;
+// A list cursor: `<order value>_<doc id>` — the last doc's ordered field
+// (epoch ms for invoices' createdAt, YYYY-MM-DD for revenue / expenses'
+// date) and its id. startAfter(value, id) needs no lookup read, survives
+// the doc being deleted, and breaks ties on the field by id.
+const CURSOR_ID = /^[A-Za-z0-9_-]{1,128}$/;
+function parseCursor(raw: unknown, kind: "ms" | "day"): { value: number | string; id: string } | null {
+  if (typeof raw !== "string") return null;
+  const cut = raw.indexOf("_");
+  if (cut <= 0) return null;
+  const value = raw.slice(0, cut);
+  const id = raw.slice(cut + 1);
+  if (!CURSOR_ID.test(id)) return null;
+  if (kind === "ms") return /^\d{1,16}$/.test(value) ? { value: Number(value), id } : null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? { value, id } : null;
+}
 const windowDays = (req: Request, fallback: number): number => {
   const n = Number(req.query.days);
   return Number.isFinite(n) && n > 0 ? Math.min(n, 3650) : fallback;
@@ -275,6 +292,32 @@ async function route(req: Request, res: Response): Promise<unknown> {
     json(res, 402, { error: code, plan: planInfo.plan, upgradeTo });
   const cappedDays = (fallback: number): number =>
     Math.min(windowDays(req, fallback), planInfo.limits.historyDays);
+  // Windowed lists, newest first, in pages of LIST_PAGE: a window that
+  // holds more than one page (a year of a busy Pro's invoices — the chart
+  // range tabs, docs/client-feedback-2026-11-plan.md #9) continues with
+  // `?after=<nextAfter>`. `?paged=1` answers `{ items, nextAfter }`
+  // (null on the last page), so the page size lives only here; without it
+  // the route answers the bare array it always has. A malformed cursor is
+  // a 400, never a silent restart.
+  const listPage = async (
+    q: FirebaseFirestore.Query,
+    field: string,
+    kind: "ms" | "day",
+    view: (d: FirebaseFirestore.QueryDocumentSnapshot) => unknown,
+  ): Promise<unknown> => {
+    let ordered = q.orderBy(field, "desc").orderBy(FieldPath.documentId(), "desc");
+    if (req.query.after !== undefined) {
+      const cursor = parseCursor(req.query.after, kind);
+      if (!cursor) return json(res, 400, { error: "bad_cursor" });
+      ordered = ordered.startAfter(cursor.value, cursor.id);
+    }
+    const snap = await ordered.limit(LIST_PAGE).get();
+    const items = snap.docs.map(view);
+    if (req.query.paged !== "1") return json(res, 200, items);
+    const last = snap.docs[snap.docs.length - 1];
+    const nextAfter = snap.docs.length === LIST_PAGE && last ? `${last.get(field)}_${last.id}` : null;
+    return json(res, 200, { items, nextAfter });
+  };
 
   // ── who am I (drives client-side gating) ──────────────────────
   if (m === "GET" && head === "me" && seg.length === 1) {
@@ -478,12 +521,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       if (!can(member, "triage") && !can(member, "finance") && !can(member, "vendors"))
         return forbidden(res);
       const cutoff = Date.now() - cappedDays(180) * DAY_MS;
-      const snap = await col("invoices")
-        .where("createdAt", ">=", cutoff)
-        .orderBy("createdAt", "desc")
-        .limit(500)
-        .get();
-      return json(res, 200, snap.docs.map(invoiceView));
+      return listPage(col("invoices").where("createdAt", ">=", cutoff), "createdAt", "ms", invoiceView);
     }
     if (m === "POST" && seg.length === 1) {
       if (!can(member, "scan")) return forbidden(res);
@@ -563,6 +601,19 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const [buffer] = await getStorage().bucket().file(paths[idx]).download();
         res.set("Content-Type", "image/jpeg").set("Cache-Control", "private, max-age=3600");
         return res.status(200).send(buffer);
+      }
+      if (m === "GET" && action === "thumb") {
+        if (!can(member, "triage")) return forbidden(res);
+        // The Triage card's thumbnail (#10): rendered at ingest, or now on
+        // first miss (documents from before thumbnails). Same auth, tenancy
+        // and private cache as the image route. 404 = nothing to show (a
+        // text-only email invoice): the card keeps its icon.
+        const snap = await ref.get();
+        if (!snap.exists) return json(res, 404, { error: "invoice not found" });
+        const thumb = await thumbFor(rid, id, snap.data() as InvoiceDoc);
+        if (!thumb) return json(res, 404, { error: "no image for this invoice" });
+        res.set("Content-Type", "image/jpeg").set("Cache-Control", "private, max-age=3600");
+        return res.status(200).send(thumb);
       }
       if (m === "POST" && action === "pages") {
         if (!can(member, "scan")) return forbidden(res);
@@ -795,7 +846,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
         // page images are Gmail data and go to Vertex, not the default
         // provider (Limited Use) — the `email` field marks the source.
         if (inv.email?.textPath && inv.extraction !== "vision") await processInvoiceText(rid, id, inv.email.textPath);
-        else await processInvoiceImage(rid, id, pages, inv.email ? "vertex" : "default");
+        // Same pages, same thumbnail: only a doc without one renders it again.
+        else await processInvoiceImage(rid, id, pages, inv.email ? "vertex" : "default", inv.thumbReady !== true);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "GET" && action === "text") {
@@ -988,9 +1040,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
   if (head === "revenue") {
     if (m === "GET" && seg.length === 1) {
       if (!can(member, "finance")) return forbidden(res);
-      const cutoff = new Date(Date.now() - cappedDays(365) * DAY_MS).toISOString().slice(0, 10);
-      const snap = await col("revenue").where("date", ">=", cutoff).orderBy("date", "desc").limit(500).get();
-      return json(res, 200, snap.docs.map(withId));
+      const cutoff = todayIn(planInfo.timezone, Date.now() - cappedDays(365) * DAY_MS);
+      return listPage(col("revenue").where("date", ">=", cutoff), "date", "day", withId);
     }
     if (m === "POST" && seg.length === 1) {
       if (!can(member, "finance", "edit")) return forbidden(res);
@@ -1023,9 +1074,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
   if (head === "expenses") {
     if (m === "GET" && seg.length === 1) {
       if (!can(member, "finance") && !can(member, "vendors")) return forbidden(res);
-      const cutoff = new Date(Date.now() - cappedDays(365) * DAY_MS).toISOString().slice(0, 10);
-      const snap = await col("expenses").where("date", ">=", cutoff).orderBy("date", "desc").limit(500).get();
-      return json(res, 200, snap.docs.map(withId));
+      const cutoff = todayIn(planInfo.timezone, Date.now() - cappedDays(365) * DAY_MS);
+      return listPage(col("expenses").where("date", ">=", cutoff), "date", "day", withId);
     }
     if (m === "PUT" && id && seg.length === 2) {
       if (!can(member, "finance", "edit")) return forbidden(res);

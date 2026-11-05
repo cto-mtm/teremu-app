@@ -6,7 +6,7 @@ import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
 import {
-  ingredientWeeklyQty,
+  ingredientQtySeries,
   priceChangePct,
   priceHistory,
   receiptsForIngredient,
@@ -16,6 +16,8 @@ import {
 import { CATEGORIES, SUBCATEGORIES, type Category, type Subcategory } from '../lib/types'
 import Sparkline from '../components/Sparkline.vue'
 import MiniBars from '../components/MiniBars.vue'
+import RangeTabs from '../components/RangeTabs.vue'
+import { useRange } from '../composables/useRange'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToRecipeSheet from '../components/LinkToRecipeSheet.vue'
 import MergeIngredientSheet from '../components/MergeIngredientSheet.vue'
@@ -112,8 +114,13 @@ async function removeAlias(alias: string): Promise<void> {
 const history = computed(() =>
   ingredient.value ? priceHistory(invoicesStore.invoices, ingredient.value) : [],
 )
-const weeklyQty = computed(() =>
-  ingredient.value ? ingredientWeeklyQty(invoicesStore.invoices, ingredient.value) : [],
+// Purchases per bucket of the selected range (RangeTabs, #9).
+const { window: win, ticks, bucketLabel } = useRange()
+const purchased = computed(() =>
+  ingredient.value ? ingredientQtySeries(win.value, invoicesStore.invoices, ingredient.value) : [],
+)
+const purchasedTitles = computed(() =>
+  purchased.value.map((v, i) => `${bucketLabel(i)} · ${n(v)} ${ingredient.value ? t('common.unit.' + ingredient.value.unit) : ''}`),
 )
 
 /** Distinct vendors from this ingredient's receipts, with last price. */
@@ -221,13 +228,24 @@ const suppliers = computed(() => {
       </div>
     </div>
 
-    <div v-if="weeklyQty.some((v) => v > 0)" class="card">
-      <div class="mb-2 text-sm font-semibold">
-        {{ t('pantry.detail.purchasesTitle') }}
-        <span class="ml-1 text-[11px] font-normal text-smoke">({{ t('common.unit.' + ingredient.unit) }})</span>
+    <template v-if="receipts.length">
+      <RangeTabs />
+      <div class="card">
+        <div class="mb-2 text-sm font-semibold">
+          {{ t('pantry.detail.purchasesTitle') }}
+          <span class="ml-1 text-[11px] font-normal text-smoke">({{ t('common.unit.' + ingredient.unit) }})</span>
+        </div>
+        <MiniBars
+          v-if="purchased.some((v) => v > 0)"
+          :values="purchased"
+          :height="56"
+          color="#2e9e5b"
+          :ticks="ticks(4)"
+          :titles="purchasedTitles"
+        />
+        <p v-else class="text-xs text-smoke">{{ t('range.empty') }}</p>
       </div>
-      <MiniBars :values="weeklyQty" :height="56" color="#2e9e5b" />
-    </div>
+    </template>
 
     <div class="card p-0">
       <div class="px-4 pt-3 pb-1 text-sm font-semibold">{{ t('pantry.detail.dishesTitle') }}</div>

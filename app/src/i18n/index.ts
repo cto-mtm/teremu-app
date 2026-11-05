@@ -13,6 +13,7 @@ import locations from './locales/components/locations'
 import integrations from './locales/components/integrations'
 import email from './locales/components/email'
 import upgradeNotice from './locales/components/upgradeNotice'
+import range from './locales/components/range'
 import pwa from './locales/components/pwa'
 import pulse from './locales/pages/pulse'
 import scan from './locales/pages/scan'
@@ -40,6 +41,7 @@ const messages = {
     integrations: integrations.es,
     email: email.es,
     upgradeNotice: upgradeNotice.es,
+    range: range.es,
     pwa: pwa.es,
     pulse: pulse.es,
     scan: scan.es,
@@ -63,6 +65,7 @@ const messages = {
     integrations: integrations.en,
     email: email.en,
     upgradeNotice: upgradeNotice.en,
+    range: range.en,
     pwa: pwa.en,
     pulse: pulse.en,
     scan: scan.en,
@@ -82,12 +85,15 @@ const datetimeFormats = {
   es: {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
     weekday: { month: 'short', day: 'numeric' },
+    // Month buckets on the Year range's chart axis ("ene", "feb").
+    month: { month: 'short' },
     // A moment today or this week ("last synced"): day + time, no year.
     dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
   },
   en: {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
     weekday: { month: 'short', day: 'numeric' },
+    month: { month: 'short' },
     // A moment today or this week ("last synced"): day + time, no year.
     dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
   },

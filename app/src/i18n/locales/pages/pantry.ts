@@ -90,7 +90,7 @@ const es = {
     receiptsTitle: 'Facturas con este ingrediente',
     receiptsEmpty: 'Aún no hay facturas aprobadas con este ingrediente.',
     vendorsTitle: 'Proveedores',
-    purchasesTitle: 'Compras · 8 semanas',
+    purchasesTitle: 'Compras',
   },
   plan: {
     cta: 'Plan de producción',
@@ -219,7 +219,7 @@ const en: typeof es = {
     receiptsTitle: 'Invoices with this ingredient',
     receiptsEmpty: 'No approved invoices with this ingredient yet.',
     vendorsTitle: 'Vendors',
-    purchasesTitle: 'Purchases · 8 weeks',
+    purchasesTitle: 'Purchases',
   },
   plan: {
     cta: 'Production plan',

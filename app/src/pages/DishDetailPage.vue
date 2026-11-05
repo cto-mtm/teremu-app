@@ -4,9 +4,12 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
-import { actualMarginPct, costBreakdown, recipesUsing, unitsSoldWeekly } from '../lib/domain'
+import { actualMarginPct, costBreakdown, recipesUsing, unitsSoldSeries } from '../lib/domain'
+import { rangeWindow } from '../lib/range'
+import { useRange } from '../composables/useRange'
 import BaseButton from '../components/BaseButton.vue'
 import MiniBars from '../components/MiniBars.vue'
+import RangeTabs from '../components/RangeTabs.vue'
 
 /**
  * One dish end to end: pricing and margin, sales trend, and which
@@ -14,7 +17,7 @@ import MiniBars from '../components/MiniBars.vue'
  * A prep (docs/prep-recipes.md) shows its yield, batch cost, cost per
  * yield unit and the recipes that use it instead of price and sales.
  */
-const { t, n, d } = useI18n()
+const { t, n } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const kitchen = useKitchenStore()
@@ -33,8 +36,16 @@ const isPrep = computed(() => dish.value?.kind === 'prep')
 const unitCost = computed(() => (dish.value?.yield?.qty ? margin.value.cost / dish.value.yield.qty : null))
 /** Recipes that use this one, with the amount each line takes. */
 const usedIn = computed(() => (dish.value ? recipesUsing(kitchen.menuItems, { subItemId: dish.value.id }) : []))
-const weekly = computed(() => (dish.value ? unitsSoldWeekly(kitchen.revenue, dish.value.id) : []))
-const sold14 = computed(() => weekly.value.slice(-2).reduce((s, v) => s + v, 0))
+// Units sold per bucket of the selected range (RangeTabs, #9).
+const { window: win, today, ticks, bucketLabel } = useRange()
+const sold = computed(() => (dish.value ? unitsSoldSeries(win.value, kitchen.revenue, dish.value.id) : []))
+const soldTitles = computed(() => sold.value.map((v, i) => `${bucketLabel(i)} · ${n(v)}`))
+// The "last 14 days" card is a fixed window, whatever the tabs say.
+const sold14 = computed(() => {
+  if (!dish.value) return 0
+  const days = unitsSoldSeries(rangeWindow('4w', today.value, win.value.weekStartsOn, win.value.timeZone), kitchen.revenue, dish.value.id)
+  return days.slice(-14).reduce((s, v) => s + v, 0)
+})
 const breakdown = computed(() =>
   dish.value ? costBreakdown(dish.value, kitchen.ingredientMap, menuMap.value, laborRate.value) : [],
 )
@@ -52,14 +63,6 @@ async function setActive(active: boolean): Promise<void> {
   archiveBusy.value = false
   if (!ok) alert(t('menu.archive.failed'))
 }
-const weekStarts = computed(() => {
-  // Same 8-week window the bars use — first and last for the axis.
-  const DAY = 86_400_000
-  const monday = new Date()
-  monday.setHours(0, 0, 0, 0)
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7))
-  return [new Date(monday.getTime() - 7 * 7 * DAY), monday]
-})
 </script>
 
 <template>
@@ -177,13 +180,10 @@ const weekStarts = computed(() => {
       </div>
     </div>
 
+    <RangeTabs />
     <div class="card">
       <div class="mb-2 text-sm font-semibold">{{ t('menu.detail.unitsTitle') }}</div>
-      <MiniBars :values="weekly" :height="70" />
-      <div class="mt-1 flex justify-between text-[10px] text-smoke">
-        <span>{{ d(weekStarts[0], 'weekday') }}</span>
-        <span>{{ d(weekStarts[1], 'weekday') }}</span>
-      </div>
+      <MiniBars :values="sold" :height="70" :ticks="ticks(4)" :titles="soldTitles" />
     </div>
     </template>
 

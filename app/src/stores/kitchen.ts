@@ -4,6 +4,7 @@ import { isDish, vendorKey } from '@teremu/shared'
 import { unusedIngredients } from '../lib/domain'
 import { apiFetch, writeEpoch } from '../lib/api'
 import { replaceById } from '../lib/collections'
+import { fetchWindow } from '../lib/windowFetch'
 import {
   expenseListSchema,
   expenseSchema,
@@ -61,6 +62,12 @@ export const useKitchenStore = defineStore('kitchen', () => {
   let lastFlags = { ingredients: true, menu: true, revenue: true, expenses: true, contacts: true }
 
   let staleRetries = 0
+  // Days of revenue / expenses loaded: 366, the longest chart range
+  // (Year on Dec 31 of a leap year — docs/client-feedback-2026-11-plan.md
+  // #9), so no range ever needs a reload. One doc per day (or per bill):
+  // a year is usually one page. `partial` = the page guard ran out first.
+  const HISTORY_DAYS = 366
+  const partial = ref(false)
   // Bumped by reset() (location switch) — a load for the previous
   // location must not land on the new one.
   let generation = 0
@@ -86,8 +93,8 @@ export const useKitchenStore = defineStore('kitchen', () => {
     const results = await Promise.all([
       f.ingredients ? apiFetch<Ingredient[]>('/ingredients', undefined, ingredientListSchema) : null,
       f.menu ? apiFetch<MenuItem[]>('/menu-items', undefined, menuItemListSchema) : null,
-      f.revenue ? apiFetch<RevenueEntry[]>('/revenue', undefined, revenueListSchema) : null,
-      f.expenses ? apiFetch<ExpenseEntry[]>('/expenses', undefined, expenseListSchema) : null,
+      f.revenue ? fetchWindow<RevenueEntry>('/revenue', { days: HISTORY_DAYS }, revenueListSchema) : null,
+      f.expenses ? fetchWindow<ExpenseEntry>('/expenses', { days: HISTORY_DAYS }, expenseListSchema) : null,
       f.contacts ? apiFetch<VendorContact[]>('/vendor-contacts', undefined, vendorContactListSchema) : null,
     ])
     if (gen !== generation) return // location switched mid-load: drop it
@@ -104,6 +111,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     if (menu?.ok) menuItems.value = menu.data
     if (rev?.ok) revenue.value = rev.data
     if (exp?.ok) expenses.value = exp.data
+    if (rev?.ok || exp?.ok) partial.value = !!((rev?.ok && rev.partial) || (exp?.ok && exp.partial))
     // Contacts saved before vendor keys dropped legal suffixes ("… sl",
     // "… inc") fold onto today's key; a save then writes the new doc.
     if (contacts?.ok) vendorContacts.value = contacts.data.map((c) => ({ ...c, vendorKey: vendorKey(c.vendorKey) }))
@@ -461,6 +469,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     vendorContacts.value = []
     error.value = null
     lastFlags = { ingredients: true, menu: true, revenue: true, expenses: true, contacts: true }
+    partial.value = false
   }
 
   return {
@@ -480,6 +489,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     unused,
     expenseTags,
     refresh,
+    partial,
     reset,
     vendorContacts,
     saveVendorContact,

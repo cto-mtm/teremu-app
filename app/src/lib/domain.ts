@@ -3,6 +3,7 @@
 
 import type { Category, ExpenseEntry, Ingredient, Invoice, MenuItem, RecipeLine, RevenueEntry, Unit, LineItem } from './types'
 import { convertQty } from './units'
+import { addDays, bucketIndex, docDay, type RangeWindow } from './range'
 import {
   expandUsage,
   foldName,
@@ -362,7 +363,7 @@ export interface RealtimeSpend {
    * not here: its goods are the factura's lines — unless the factura
    * was approved without lines, in which case its notes stand in for
    * it. Dated as the documents are (a factura on its own date), so the
-   * breakdowns' 8-week window is by billing date for billed goods and
+   * breakdowns' range is by billing date for billed goods and
    * by delivery date for pending ones. */
   breakdownDocs: Invoice[]
   /** Value received but not yet billed — what the charts count that
@@ -398,7 +399,7 @@ export interface RealtimeSpend {
  * Notes are returned as invoice-shaped docs (docType flipped, lines
  * valued by `valueNote`: printed price, else the matched ingredient's
  * current price, else received-but-unvalued) so every existing
- * aggregate — weeklySeries, vendorWeeklySpend, spendTree — consumes
+ * aggregate — bucketSeries, vendorSpendSeries, spendTree — consumes
  * them unchanged.
  */
 export function realtimeSpend(
@@ -523,33 +524,17 @@ export function priceChangePct(ing: Ingredient): number | null {
   return ((ing.lastUnitPrice - ing.prevUnitPrice) / ing.prevUnitPrice) * 100
 }
 
-export interface WeekPoint {
-  weekStart: string // YYYY-MM-DD (the restaurant's first day of the week)
+export interface SeriesPoint {
+  start: string // YYYY-MM-DD: the bucket's first day (day / week / month — RangeWindow)
   expenses: number
   revenue: number
 }
 
-// ── Week start (docs/us-market-readiness.md B7) ─────────────────────
-// A US week runs Sunday to Saturday; most of the world's Monday to
-// Sunday. The country pack says which (`countryProfile.weekStartsOn`);
-// the auth store applies it once per profile load, the way the base
-// currency is applied, so every weekly series buckets the same way.
-export type WeekStart = 0 | 1
-let WEEK_STARTS_ON: WeekStart = 1
-
-export function setWeekStart(day: WeekStart): void {
-  WEEK_STARTS_ON = day
-}
-
-/** Midnight of the week containing `d`, for a given first weekday. */
-export function startOfWeekFor(d: Date, weekStartsOn: WeekStart): Date {
-  const x = new Date(d)
-  x.setHours(0, 0, 0, 0)
-  x.setDate(x.getDate() - ((x.getDay() - weekStartsOn + 7) % 7))
-  return x
-}
-
-const startOfWeek = (d: Date): Date => startOfWeekFor(d, WEEK_STARTS_ON)
+// Week start (docs/us-market-readiness.md B7): a US week runs Sunday to
+// Saturday, most of the world's Monday to Sunday. The country pack says
+// which (`countryProfile.weekStartsOn`); useRange() puts it in every
+// RangeWindow (@teremu/shared weekStartOf), so every weekly bucket in the
+// app starts on the same day.
 
 /**
  * What a food invoice spent on FOOD: the sum of its lines, which is what
@@ -591,41 +576,43 @@ export function netFactor(inv: Pick<Invoice, 'subtotal' | 'discount' | 'total' |
 // by @teremu/shared sumTaxesPaid behind GET /taxes (#7).
 
 /**
- * Build an 8-week expenses-vs-revenue series for the Pulse chart.
- * `otherExpenses` (tagged, non-food) are added into the expenses line;
- * leave it empty for food-only math (foodCostSeries does).
+ * Expenses vs revenue per bucket of the selected range (RangeWindow:
+ * days for 4 weeks, weeks for 12 weeks and the quarter, months for the
+ * year) — the Pulse chart and stat cards. `otherExpenses` (tagged,
+ * non-food) are added into the expenses line; leave it empty for
+ * food-only math (foodCostSeries does). Documents are placed on their
+ * restaurant day (printed date, else creation day in the restaurant's
+ * zone); anything outside the window is ignored.
  */
-export function weeklySeries(
+export function bucketSeries(
+  win: RangeWindow,
   invoices: Invoice[],
   revenue: RevenueEntry[],
   otherExpenses: ExpenseEntry[] = [],
-): WeekPoint[] {
-  const weeks: WeekPoint[] = []
-  const thisWeek = startOfWeek(new Date())
-  for (let i = 7; i >= 0; i--) {
-    const ws = new Date(thisWeek.getTime() - i * 7 * DAY_MS)
-    weeks.push({ weekStart: ws.toISOString().slice(0, 10), expenses: 0, revenue: 0 })
-  }
-  const bucket = (dateStr: string | null, fallbackMs?: number): WeekPoint | null => {
-    const d = dateStr ? new Date(dateStr + 'T12:00:00') : fallbackMs ? new Date(fallbackMs) : null
-    if (!d || Number.isNaN(d.getTime())) return null
-    const ws = startOfWeek(d).toISOString().slice(0, 10)
-    return weeks.find((w) => w.weekStart === ws) ?? null
-  }
+): SeriesPoint[] {
+  const points: SeriesPoint[] = win.starts.map((start) => ({ start, expenses: 0, revenue: 0 }))
   for (const inv of invoices) {
     if (!isFoodInvoice(inv)) continue
-    const w = bucket(inv.invoiceDate, inv.createdAt)
-    if (w) w.expenses += foodSpend(inv)
+    const i = bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt))
+    if (i >= 0) points[i].expenses += foodSpend(inv)
   }
   for (const r of revenue) {
-    const w = bucket(r.date)
-    if (w) w.revenue += r.amount
+    const i = bucketIndex(win, r.date)
+    if (i >= 0) points[i].revenue += r.amount
   }
   for (const e of otherExpenses) {
-    const w = bucket(e.date)
-    if (w) w.expenses += e.amount
+    const i = bucketIndex(win, e.date)
+    if (i >= 0) points[i].expenses += e.amount
   }
-  return weeks
+  return points
+}
+
+/** The whole range in one number (the Pulse stat cards). */
+export function seriesTotals(points: SeriesPoint[]): { expenses: number; revenue: number } {
+  return points.reduce((t, p) => ({ expenses: t.expenses + p.expenses, revenue: t.revenue + p.revenue }), {
+    expenses: 0,
+    revenue: 0,
+  })
 }
 
 // ── Vendors & ingredient history (derived — no manual tagging) ──────
@@ -1016,28 +1003,37 @@ export function priceHistory(invoices: Invoice[], ing: Ingredient): { date: stri
   return rows.reverse()
 }
 
-export interface VendorWeekSpend {
-  weekStart: string
+export interface VendorBucketSpend {
+  start: string
   total: number
   segments: { key: string; name: string; amount: number }[]
 }
 
 /**
- * Weekly spend stacked by vendor (top 4 + "other") over the same
- * 8-week window as weeklySeries, on the same food value (`foodSpend`:
- * the lines, not the printed total with tax and delivery) so the bars
- * add up to the expenses line whichever document set is passed in.
+ * Spend stacked by vendor (top 4 + "other") per bucket of the range, on
+ * the same food value as bucketSeries (`foodSpend`: the lines, not the
+ * printed total with tax and delivery) so the bars add up to the
+ * expenses line whichever document set is passed in. The top 4 are the
+ * top of THIS range.
  */
-export function vendorWeeklySpend(invoices: Invoice[]): {
-  weeks: VendorWeekSpend[]
+export function vendorSpendSeries(
+  win: RangeWindow,
+  invoices: Invoice[],
+): {
+  buckets: VendorBucketSpend[]
   vendors: { key: string; name: string }[]
 } {
+  const inRange: { i: number; key: string; spend: number }[] = []
   const totals = new Map<string, { name: string; total: number }>()
   for (const inv of invoices) {
     if (!isFoodInvoice(inv) || !inv.vendorName) continue
+    const i = bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt))
+    if (i < 0) continue
     const key = vendorKey(inv.vendorName)
+    const spend = foodSpend(inv)
+    inRange.push({ i, key, spend })
     const v = totals.get(key) ?? { name: inv.vendorName, total: 0 }
-    v.total += foodSpend(inv)
+    v.total += spend
     totals.set(key, v)
   }
   const top = [...totals.entries()].sort((a, b) => b[1].total - a[1].total).slice(0, 4)
@@ -1045,47 +1041,63 @@ export function vendorWeeklySpend(invoices: Invoice[]): {
   const vendors = top.map(([key, v]) => ({ key, name: v.name }))
   if (totals.size > top.length) vendors.push({ key: 'other', name: 'other' })
 
-  const base = weeklySeries(invoices, [])
-  const weeks: VendorWeekSpend[] = base.map((w) => ({
-    weekStart: w.weekStart,
+  const buckets: VendorBucketSpend[] = win.starts.map((start) => ({
+    start,
     total: 0,
     segments: vendors.map((v) => ({ ...v, amount: 0 })),
   }))
-  for (const inv of invoices) {
-    if (!isFoodInvoice(inv) || !inv.vendorName) continue
-    const d = inv.invoiceDate ? new Date(inv.invoiceDate + 'T12:00:00') : new Date(inv.createdAt)
-    for (const w of weeks) {
-      const start = new Date(w.weekStart + 'T00:00:00').getTime()
-      if (d.getTime() >= start && d.getTime() < start + 7 * DAY_MS) {
-        const key = vendorKey(inv.vendorName)
-        const seg = w.segments.find((s) => s.key === (topKeys.has(key) ? key : 'other'))
-        if (seg) {
-          seg.amount += foodSpend(inv)
-          w.total += foodSpend(inv)
-        }
-        break
-      }
+  for (const { i, key, spend } of inRange) {
+    const b = buckets[i]
+    const seg = b.segments.find((s) => s.key === (topKeys.has(key) ? key : 'other'))
+    if (seg) {
+      seg.amount += spend
+      b.total += spend
     }
   }
-  return { weeks, vendors }
+  return { buckets, vendors }
 }
 
-/** Weekly food-cost %: purchases ÷ revenue (null when no revenue). */
-export function foodCostSeries(invoices: Invoice[], revenue: RevenueEntry[]) {
-  return weeklySeries(invoices, revenue).map((w) => ({
-    weekStart: w.weekStart,
-    pct: w.revenue > 0 ? (w.expenses / w.revenue) * 100 : null,
-  }))
+/**
+ * Food-cost % per bucket: purchases ÷ revenue (null when no revenue).
+ * Weekly and monthly buckets are their own ratio. A DAY is not: goods
+ * land on delivery days and sales every day, so a per-day ratio swings
+ * from 0 % to 300 % and reads as noise. Each day on the 4-week range is
+ * the trailing 7 days ending that day (the six days before the window
+ * included), a rolling week the owner can still read day by day.
+ */
+export function foodCostSeries(win: RangeWindow, invoices: Invoice[], revenue: RevenueEntry[]) {
+  const ratio = (expenses: number, rev: number) => (rev > 0 ? (expenses / rev) * 100 : null)
+  if (win.bucket !== 'day') {
+    return bucketSeries(win, invoices, revenue).map((p) => ({ start: p.start, pct: ratio(p.expenses, p.revenue) }))
+  }
+  const LEAD = 6
+  const from = addDays(win.from, -LEAD)
+  const lead = Array.from({ length: LEAD }, (_, i) => addDays(from, i))
+  const days = bucketSeries({ ...win, from, starts: [...lead, ...win.starts] }, invoices, revenue)
+  return win.starts.map((start, i) => {
+    const week = days.slice(i, i + LEAD + 1)
+    return {
+      start,
+      pct: ratio(
+        week.reduce((s, p) => s + p.expenses, 0),
+        week.reduce((s, p) => s + p.revenue, 0),
+      ),
+    }
+  })
 }
 
-/** Top ingredients by total spend across approved invoices (Pareto). */
+/** Top ingredients by total spend across approved invoices (Pareto),
+ * within `win` when given. */
 export function ingredientSpend(
   invoices: Invoice[],
   limit = 10,
+  win?: RangeWindow,
 ): { ingredientId: string | null; name: string; total: number }[] {
   const map = new Map<string, { ingredientId: string | null; name: string; total: number }>()
   for (const inv of invoices) {
     if (!isFoodInvoice(inv)) continue
+    // Pulse passes the selected range so the Pareto agrees with the charts.
+    if (win && bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt)) < 0) continue
     for (const line of inv.lineItems) {
       const key = line.ingredientId ?? foldName(line.name)
       const row = map.get(key) ?? { ingredientId: line.ingredientId ?? null, name: line.name, total: 0 }
@@ -1104,50 +1116,37 @@ export function pantryValue(ingredients: Ingredient[]): number {
 
 // ── Detail-page charts ──────────────────────────────────────────────
 
-/** The shared 8-week window used by detail-page charts and spendTree. */
-const WINDOW_DAYS = 56
+// Detail-page charts: one number per bucket of the selected range.
 
-function weekIndex(dateStr: string | null, weeks: WeekPoint[]): number {
-  if (!dateStr) return -1
-  const t = new Date(dateStr + 'T12:00:00').getTime()
-  return weeks.findIndex((w) => {
-    const start = new Date(w.weekStart + 'T00:00:00').getTime()
-    return t >= start && t < start + 7 * DAY_MS
-  })
-}
-
-/** Units of one dish sold per week (8 weeks) for the dish detail bars. */
-export function unitsSoldWeekly(revenue: RevenueEntry[], menuItemId: string): number[] {
-  const weeks = weeklySeries([], [])
-  const out = weeks.map(() => 0)
+/** Units of one dish sold per bucket, for the dish detail bars. */
+export function unitsSoldSeries(win: RangeWindow, revenue: RevenueEntry[], menuItemId: string): number[] {
+  const out = win.starts.map(() => 0)
   for (const r of revenue) {
-    const i = weekIndex(r.date, weeks)
+    const i = bucketIndex(win, r.date)
     if (i < 0) continue
     for (const s of r.itemsSold) if (s.menuItemId === menuItemId) out[i] += s.qty
   }
   return out
 }
 
-/** One vendor's spend per week (8 weeks) for the vendor detail bars —
- * the same food value the dashboard stacks (`foodSpend`). */
-export function vendorWeeklyTotals(invoices: Invoice[], key: string): number[] {
-  const weeks = weeklySeries([], [])
-  const out = weeks.map(() => 0)
+/** One vendor's spend per bucket for the vendor detail bars — the same
+ * food value the dashboard stacks (`foodSpend`). */
+export function vendorSpendTotals(win: RangeWindow, invoices: Invoice[], key: string): number[] {
+  const out = win.starts.map(() => 0)
   for (const inv of invoices) {
     if (!isFoodInvoice(inv) || !inv.vendorName) continue
     if (vendorKey(inv.vendorName) !== key) continue
-    const i = weekIndex(inv.invoiceDate, weeks)
+    const i = bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt))
     if (i >= 0) out[i] += foodSpend(inv)
   }
   return out
 }
 
-/** Purchased quantity per week (8 weeks), in the ingredient's stock unit. */
-export function ingredientWeeklyQty(invoices: Invoice[], ing: Ingredient): number[] {
-  const weeks = weeklySeries([], [])
-  const out = weeks.map(() => 0)
+/** Purchased quantity per bucket, in the ingredient's stock unit. */
+export function ingredientQtySeries(win: RangeWindow, invoices: Invoice[], ing: Ingredient): number[] {
+  const out = win.starts.map(() => 0)
   for (const r of receiptsForIngredient(invoices, ing)) {
-    const i = weekIndex(r.date, weeks)
+    const i = bucketIndex(win, r.date)
     if (i < 0) continue
     const converted = r.unit === ing.unit ? r.qty : convertQty(r.qty, r.unit, ing.unit)
     if (converted != null) out[i] += converted
@@ -1239,7 +1238,7 @@ const byTotalDesc = (nodes: SpendNode[]): SpendNode[] =>
   nodes.filter((n) => n.total > 0).sort((a, b) => b.total - a.total)
 
 /**
- * The full spend hierarchy over the 8-week window, aggregated at read
+ * The full spend hierarchy over the selected range, aggregated at read
  * time from collections the dashboard already holds — zero extra reads
  * or writes, and never stale:
  *
@@ -1253,11 +1252,12 @@ const byTotalDesc = (nodes: SpendNode[]): SpendNode[] =>
  * OCR guess still fills in — same semantics as the approval backfill.
  */
 export function spendTree(
+  win: RangeWindow,
   invoices: Invoice[],
   expenses: ExpenseEntry[],
   ingredientsById: Map<string, Ingredient>,
 ): SpendNode {
-  const cutoff = new Date(Date.now() - WINDOW_DAYS * DAY_MS).toISOString().slice(0, 10)
+  const inWindow = (day: string | null) => day != null && day >= win.from && day <= win.to
 
   interface IngAcc { label: string; total: number; ingredientId: string | null }
   // Subcategory buckets keyed by sub ('' = unclassified within the category).
@@ -1267,8 +1267,7 @@ export function spendTree(
 
   for (const inv of invoices) {
     if (!isFoodInvoice(inv)) continue
-    const date = inv.invoiceDate ?? new Date(inv.createdAt).toISOString().slice(0, 10)
-    if (date < cutoff) continue
+    if (!inWindow(docDay(win, inv.invoiceDate, inv.createdAt))) continue
     // Net, the same figure the food-cost chart counts (foodSpend, #7): a
     // printed gross total would surface its tax as an "uncategorized" slice.
     foodTotal += foodSpend(inv)
@@ -1344,7 +1343,7 @@ export function spendTree(
 
   const tags = new Map<string, { label: string; total: number; vendors: Map<string, { label: string | null; total: number }> }>()
   for (const e of expenses) {
-    if (e.date < cutoff) continue
+    if (!inWindow(e.date)) continue
     let tag = tags.get(e.tagKey)
     if (!tag) tags.set(e.tagKey, (tag = { label: e.tag, total: 0, vendors: new Map() }))
     tag.total += e.amount

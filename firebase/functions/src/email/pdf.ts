@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ExtractionPath } from "../models.js";
+import { downscaleJpeg } from "../images.js";
 
 /**
  * Emailed PDFs (docs/email-ingestion.md §Documents and extraction paths):
@@ -138,20 +139,11 @@ export async function inspectPdf(data: Buffer): Promise<PdfInspection> {
  * the page the vision path reads: JPEG, long edge ≤ 1600px — the same
  * ceiling as a rendered PDF page. Throws UnreadableDocumentError. */
 export async function normalizeImage(data: Buffer): Promise<Buffer> {
-  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
-  let image: Awaited<ReturnType<typeof loadImage>>;
   try {
-    image = await loadImage(data);
+    return await downscaleJpeg(data, MAX_EDGE, JPEG_QUALITY);
   } catch {
     throw new UnreadableDocumentError("corrupt");
   }
-  const scale = Math.min(1, MAX_EDGE / Math.max(image.width, image.height));
-  const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#ffffff"; // a PNG's transparency would turn black
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.encode("jpeg", JPEG_QUALITY);
 }
 
 /** One JPEG per page (first MAX_PDF_PAGES), long edge ≤ 1600px — the

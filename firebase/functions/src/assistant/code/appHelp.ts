@@ -56,7 +56,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Pulse",
     does: "The daily dashboard: expenses vs revenue, food cost % (28–35 % band), pantry value, vendor spend, the menu matrix (margin vs popularity), price watch, and alerts for vendor price hikes and margin drops.",
-    actions: "Tabs: Overview, Categories (spend drill-down pie: tap a slice), Vendors (search, weekly bars, contact). '+ Revenue' logs a day's sales (units sold per dish deplete the pantry). '+ Expense' logs a non-food bill with a tag (rent, hosting…). 'Import CSV' loads daily sales totals (date + amount; days already recorded are skipped). Tap an entry to edit or delete it (POS entries are read-only). Alerts link to the vendor, ingredient or dish. The weekly charts date purchases by delivery, so an approved delivery note counts before its invoice arrives; the 'Received, not yet billed' card links to those notes.",
+    actions: "Range tabs at the top — 4 weeks (by day), 12 weeks (by week), Quarter (this quarter, by week), Year (this year, by month) — set the period of every chart and of the expenses, revenue and food-cost cards; the choice is shared with the dish, ingredient and vendor pages and remembered on the device. Quarter and Year need Pro (the free plan keeps 90 days). Pantry value is today's stock and ignores the range; the tax card keeps its own quarter / year tabs for filing. Tabs: Overview, Categories (spend drill-down pie: tap a slice), Vendors (search, weekly bars, contact). '+ Revenue' logs a day's sales (units sold per dish deplete the pantry). '+ Expense' logs a non-food bill with a tag (rent, hosting…). 'Import CSV' loads daily sales totals (date + amount; days already recorded are skipped). Tap an entry to edit or delete it (POS entries are read-only). Alerts link to the vendor, ingredient or dish. The charts date purchases by delivery, so an approved delivery note counts before its invoice arrives; the 'Received, not yet billed' card links to those notes.",
     where: "Pulse (the home screen)",
     open: `${S("pulse")}, ${S("pulse", '"tab":"categories"')}, ${S("pulse", '"tab":"providers"')}`,
     aka: ["ventas", "ingresos", "panel", "dashboard", "alertas", "food cost", "coste de comida", "csv", "importar ventas", "gastos", "expenses", "revenue", "sales", "matriz", "matrix"],
@@ -103,7 +103,7 @@ const TOPICS: Topic[] = [
   },
   {
     topic: "Dish card (ficha de plato)",
-    does: "One dish: price, plate cost (ingredients + labor), margin vs target, units sold in 14 days, 8-week sales bars, and the cost breakdown per ingredient.",
+    does: "One dish: price, plate cost (ingredients + labor), margin vs target, units sold in 14 days, sales bars for the selected range, and the cost breakdown per ingredient.",
     actions: "Open a dish from Menu or from the matrix in Pulse. 'Edit' changes recipe, price or target; 'Archive' hides it (restorable). A cost marked incomplete means an ingredient has no price yet — approve an invoice with it or set a price in the Pantry.",
     where: "Menu → dish",
     open: "openDish (id from getDishCosts or listMenuItems)",
@@ -143,7 +143,7 @@ const TOPICS: Topic[] = [
   },
   {
     topic: "Ingredient page",
-    does: "One ingredient: price history with % change, 8 weeks of purchases, recipes that use it, suppliers, receipts, and the other names it appears under on invoices.",
+    does: "One ingredient: price history with % change, purchases over the selected range, recipes that use it, suppliers, receipts, and the other names it appears under on invoices.",
     actions: "Open it from the Pantry. Change category / subcategory. 'Merge with…' folds a duplicate into this one (stock is added; a unit mismatch is flagged). 'Add to a recipe' for an unused ingredient, or mark it 'not for recipes'. Archive / restore.",
     where: "Pantry → ingredient",
     open: "openIngredient (id from searchIngredients)",

@@ -40,6 +40,7 @@ interface EmailedInvoice {
   warnings: string[];
   scanPeriod?: string;
   scanRefunded?: boolean;
+  thumbReady?: boolean;
   email?: { messageId: string; from: string; subject: string; textPath?: string };
 }
 
@@ -102,6 +103,17 @@ describe("email ingest: accepted messages → Triage", () => {
     expect(inv.get("005")).toEqual([expect.objectContaining({ status: "needs_review", extraction: "vision" })]);
     expect(inv.get("004")?.map((i) => i.extraction)).toEqual(["text_layer", "text_layer"]);
     expect(inv.get("002")).toEqual([expect.objectContaining({ status: "needs_review", extraction: "text_layer" })]);
+    // Triage thumbnails (#10): every document with a page image gets one at
+    // ingest — the vision path through the pipeline, a text-layer PDF from
+    // its rendered page 1 — and a body invoice (no image at all) has none:
+    // the route says 404 and the card keeps its icon.
+    for (const n of ["014", "005", "002"]) expect(inv.get(n)![0].thumbReady).toBe(true);
+    expect(inv.get("004")!.every((i) => i.thumbReady)).toBe(true);
+    expect(inv.get("006")![0].thumbReady).toBeUndefined();
+    expect((await get(`/invoices/${inv.get("006")![0].id}/thumb`, o.token)).status).toBe(404);
+    const thumb = await get<Buffer>(`/invoices/${inv.get("002")![0].id}/thumb`, o.token);
+    expect(thumb.status).toBe(200);
+    expect(Buffer.isBuffer(thumb.body)).toBe(true);
     expect(inv.get("006")![0].email).toMatchObject({ from: "CloudTPV <billing@cloudtpv.test>", subject: "Tu factura de octubre — 49,00 €" });
 
     // 7 documents reached the model; the auto-discarded one gave its scan back.

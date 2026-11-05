@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { apiFetch, apiUpload, writeEpoch } from '../lib/api'
+import { apiFetch, apiUpload, fetchBlobUrl, writeEpoch } from '../lib/api'
 import { compressReceipt } from '../lib/compress'
 import { replaceById } from '../lib/collections'
+import { fetchWindow } from '../lib/windowFetch'
 import { invoiceListSchema, invoiceSchema } from '../lib/schemas'
 import type { ApprovalMoney, Invoice, LineItem, DocType } from '../lib/types'
 
@@ -29,6 +30,26 @@ export const useInvoicesStore = defineStore('invoices', () => {
   // previous location must neither populate the store nor be shared with
   // the new location's refresh.
   let generation = 0
+  // What to load: the list's own window (LIST_DAYS, what Triage and the
+  // vendor pages have always had, read until the first page fills) and
+  // the chart range's (rangeDays, from useRange — up to 366 for Year,
+  // docs/client-feedback-2026-11-plan.md #9). Pages are followed only
+  // until the range is covered; widened, never narrowed.
+  const LIST_DAYS = 180
+  const DAY_MS = 86_400_000
+  let rangeDays = 0
+  /** True when the history hit the page guard before the range was
+   * covered: the charts say so instead of showing a short list as whole. */
+  const partial = ref(false)
+
+  /** Make sure the last `days` days are loaded; reloads only to widen. */
+  async function ensureDays(days: number): Promise<void> {
+    if (days <= rangeDays) return
+    rangeDays = days
+    if (!loadedAt && !inFlight) return // the first load will use it
+    if (inFlight) await inFlight
+    return refresh()
+  }
 
   function refresh(opts: { maxAgeMs?: number } = {}): Promise<void> {
     if (inFlight) return inFlight
@@ -41,15 +62,18 @@ export const useInvoicesStore = defineStore('invoices', () => {
       // Same lost-update guard as kitchen.refresh: an approve/capture that
       // overlapped this load would be undone by its older snapshot, so load
       // again (bounded) until no write moved underneath it.
-      let res: Awaited<ReturnType<typeof apiFetch<Invoice[]>>>
+      let res: Awaited<ReturnType<typeof fetchWindow<Invoice>>>
       for (let attempt = 0; ; attempt += 1) {
         const epoch = writeEpoch()
-        res = await apiFetch<Invoice[]>('/invoices', undefined, invoiceListSchema)
+        const days = Math.max(LIST_DAYS, rangeDays)
+        const oldest = Date.now() - rangeDays * DAY_MS
+        res = await fetchWindow<Invoice>('/invoices', { days, stop: (last) => last.createdAt < oldest }, invoiceListSchema)
         if (writeEpoch() === epoch || attempt >= 2) break
       }
       if (gen !== generation) return // location switched mid-load: drop it
       if (res.ok) {
         invoices.value = res.data
+        partial.value = res.partial
         loadedAt = Date.now()
         error.value = null
       } else {
@@ -233,13 +257,47 @@ export const useInvoicesStore = defineStore('invoices', () => {
     return res.ok
   }
 
+  // ── Triage thumbnails (#10) ─────────────────────────────────────
+  // One blob: URL per invoice for the store's lifetime, so the list never
+  // refetches on re-render or when a card scrolls back into view. Not
+  // reactive on purpose: each card awaits its own entry. A failed fetch is
+  // forgotten after a minute, so a later look retries it.
+  const thumbs = new Map<string, Promise<string | null>>()
+  const THUMB_RETRY_MS = 60_000
+
+  /** The invoice's thumbnail as a blob: URL, or null (none / not yet). */
+  function thumbUrl(id: string): Promise<string | null> {
+    const hit = thumbs.get(id)
+    if (hit) return hit
+    const gen = generation
+    const p = fetchBlobUrl(`/invoices/${id}/thumb`).then((url) => {
+      // A location switch mid-fetch: reset() already emptied the cache.
+      if (gen !== generation) {
+        if (url) URL.revokeObjectURL(url)
+        return null
+      }
+      if (!url) setTimeout(() => thumbs.get(id) === p && thumbs.delete(id), THUMB_RETRY_MS)
+      return url
+    })
+    thumbs.set(id, p)
+    return p
+  }
+
+  function clearThumbs(): void {
+    for (const p of thumbs.values()) void p.then((url) => url && URL.revokeObjectURL(url))
+    thumbs.clear()
+  }
+
   /** Clear location-scoped data — called on switchLocation, see kitchen.ts. */
   function reset(): void {
+    clearThumbs()
     generation += 1
     inFlight = null
     loading.value = false
     invoices.value = []
     loadedAt = 0
+    // rangeDays stays: it follows the range tabs, not the location.
+    partial.value = false
     error.value = null
     multipageId.value = null
     multipageCount.value = 0
@@ -255,6 +313,8 @@ export const useInvoicesStore = defineStore('invoices', () => {
     discarded,
     byId,
     refresh,
+    ensureDays,
+    partial,
     refreshOne,
     reset,
     capture,
@@ -268,5 +328,6 @@ export const useInvoicesStore = defineStore('invoices', () => {
     discard,
     rerate,
     reprocess,
+    thumbUrl,
   }
 })

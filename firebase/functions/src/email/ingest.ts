@@ -5,6 +5,7 @@ import { emailQuotaEmail, mailKeyHash, ownerRecipient, sendMail } from "../mail.
 import { currencySchema, DEFAULT_CURRENCY, type Currency, type ExtractionPath, type InvoiceDoc } from "../models.js";
 import { processInvoiceImage, processInvoiceText } from "../pipeline.js";
 import { consumeScan, monthKey, planOf, releaseScan, upgradeFrom } from "../plan.js";
+import { storeThumb } from "../thumbs.js";
 import { bodyText } from "./body.js";
 import { inspectPdf, normalizeImage, rasterizePdf, UnreadableDocumentError } from "./pdf.js";
 import { clearQuotaPause } from "./planChange.js";
@@ -259,7 +260,16 @@ async function createInvoice(
   // Gmail page images go to Vertex, not the default provider (Limited
   // Use — docs/llm.md §Two backends).
   if (prepared.extraction === "vision") await processInvoiceImage(rid, ref.id, paths, "vertex");
-  else await processInvoiceText(rid, ref.id, textPath!);
+  else {
+    // A text-layer PDF still has page images for display: the Triage
+    // thumbnail (#10) comes from page 1 here, since the image pipeline
+    // (which renders it for every other path) does not run. A body
+    // invoice has no page at all and keeps the card's icon.
+    await Promise.all([
+      prepared.pages[0] ? storeThumb(rid, ref.id, prepared.pages[0]) : null,
+      processInvoiceText(rid, ref.id, textPath!),
+    ]);
+  }
   // Extraction said "not a document" and discarded it: a classifier
   // misfire, which counts against this inbox's junk rate.
   if ((await ref.get()).get("status") === "discarded") await recordOutcome(doc, "discarded");

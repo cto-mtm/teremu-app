@@ -16,7 +16,7 @@
  * then invoice lines per day per vendor per ingredient, then stock per
  * ingredient). Add new randomness at the END of a phase, never inside.
  */
-import { marginPct, type TaxSetting } from "@teremu/shared";
+import { bucketIndex, DEFAULT_RANGE, marginPct, rangeWindow, type Range, type TaxSetting } from "@teremu/shared";
 import { packFor } from "../countries/index.js";
 import { blockForLines } from "../taxes.js";
 import {
@@ -236,6 +236,19 @@ export interface WeekFoodCost {
   pct: number | null;
 }
 
+/** The Pulse food-cost CARD on the default chart range
+ * (docs/client-feedback-2026-11-plan.md #9): food spend ÷ revenue over
+ * the whole range — what the card shows on camera when nobody touched
+ * the range tabs. */
+export interface CardFoodCost {
+  range: Range;
+  from: string;
+  to: string;
+  spend: number;
+  revenue: number;
+  pct: number | null;
+}
+
 export interface PendingManifest {
   id: string;
   vendorName: string;
@@ -255,7 +268,10 @@ export interface DemoManifest {
   /** YYYY-MM-DD in the restaurant's timezone. */
   today: string;
   heroDish: HeroDish;
-  foodCost: { weekPct: number | null; weeks: WeekFoodCost[] };
+  /** `weeks` / `weekPct`: Monday-start weeks, the convention the profiles
+   * were designed in (docs/demo-profiles.md). `card`: what the Pulse
+   * food-cost card shows on the default range. */
+  foodCost: { weekPct: number | null; weeks: WeekFoodCost[]; card: CardFoodCost };
   alerts: { price: PriceAlert[]; margin: MarginAlert[] };
   pending: PendingManifest[];
   /** What the Triage badge shows (processing + needs_review + failed). */
@@ -769,6 +785,19 @@ export function buildProfile(spec: ProfileSpec, opts: BuildOptions): BuiltProfil
     w.pct = w.revenue > 0 ? Math.round((w.spend / w.revenue) * 1000) / 10 : null;
   }
 
+  // The Pulse food-cost card on the default range, through the app's own
+  // window (@teremu/shared rangeWindow, the profile's real week start):
+  // approved food invoices by invoiceDate ÷ revenue by date. The seeded
+  // invoices print subtotal = total = their line sum, so `total` is the
+  // app's foodSpend here.
+  const cardWin = rangeWindow(DEFAULT_RANGE, cal.iso(0), packFor(spec.country).weekStartsOn, timezone);
+  const card: CardFoodCost = { range: DEFAULT_RANGE, from: cardWin.from, to: cardWin.to, spend: 0, revenue: 0, pct: null };
+  for (const inv of invoices.values()) if (bucketIndex(cardWin, inv.invoiceDate) >= 0) card.spend += inv.total ?? 0;
+  for (const r of revenue.values()) if (bucketIndex(cardWin, r.date) >= 0) card.revenue += r.amount;
+  card.spend = r2(card.spend);
+  card.revenue = r2(card.revenue);
+  card.pct = card.revenue > 0 ? Math.round((card.spend / card.revenue) * 1000) / 10 : null;
+
   const manifest: DemoManifest = {
     profile: spec.name,
     restaurant: {
@@ -781,7 +810,7 @@ export function buildProfile(spec: ProfileSpec, opts: BuildOptions): BuiltProfil
     },
     today: cal.iso(0),
     heroDish: hero(ingredients),
-    foodCost: { weekPct: weeks[weeks.length - 1]?.pct ?? null, weeks },
+    foodCost: { weekPct: weeks[weeks.length - 1]?.pct ?? null, weeks, card },
     alerts: alerts(ingredients),
     pending: pending.map((p) => {
       const ings = afterApproval(p.doc);

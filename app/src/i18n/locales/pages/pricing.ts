@@ -78,6 +78,8 @@ const es = {
     namedTotal: 'Hoy entrarían facturas de {who}: unos {amount} que no están en tus márgenes.',
     moreSuppliers: '1 proveedor más | {n} proveedores más',
     emailFree: 'Las facturas del correo cuentan para tus 25 documentos al mes. Pro sube el límite a 500 y revisa el correo cada 6 horas.',
+    // From the chart range tabs (Quarter / Year on Free, #9).
+    history: 'El plan gratuito guarda 90 días de historial. Con Pro ves el trimestre y el año completos en todos los gráficos.',
     scanLimit: {
       pro: 'Llegaste a los 25 documentos de este mes. Pro sube el límite a 500.',
       max: 'Llegaste a los 500 documentos de este mes. Max sube el límite a 1.500.',
@@ -165,6 +167,7 @@ const en: typeof es = {
     namedTotal: 'Invoices from {who} would come in today: about {amount} that is not in your margins.',
     moreSuppliers: '1 more supplier | {n} more suppliers',
     emailFree: 'Emailed invoices count toward your 25 documents a month. Pro raises the limit to 500 and checks your inbox every 6 hours.',
+    history: 'The free plan keeps 90 days of history. With Pro every chart shows the whole quarter and year.',
     scanLimit: {
       pro: 'You reached this month’s 25 documents. Pro raises the limit to 500.',
       max: 'You reached this month’s 500 documents. Max raises the limit to 1,500.',

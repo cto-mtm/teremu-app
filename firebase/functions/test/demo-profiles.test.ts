@@ -18,11 +18,13 @@ import { DEMO_PROFILE_NAMES, seedDemoProfile, type DemoManifest, type DemoProfil
 // The app's derivations and strings — what Pulse, Menu and Pantry render.
 import {
   actualMarginPct,
+  bucketSeries,
   foodCostSeries,
   groceryList,
   priceChangePct,
   productionPlan,
 } from "../../../app/src/lib/domain";
+import { DEFAULT_RANGE, rangeWindow, todayIn } from "@teremu/shared";
 import {
   ingredientSchema,
   invoiceSchema,
@@ -35,9 +37,11 @@ import commonStrings from "../../../app/src/i18n/locales/configs/common";
 type Ingredient = z.infer<typeof ingredientSchema>;
 type MenuItem = z.infer<typeof menuItemSchema>;
 
-// "Today" is the most recent Sunday, noon, in this machine's zone — the
-// demo's convention (a Sunday pins "this week" to Mon–Sun) expressed in
-// the zone domain.ts buckets weeks in (the browser's local time).
+// "Today" is the most recent Sunday, noon, in this machine's zone, which
+// is also the seeded restaurant's timezone. A Sunday closes the Mon–Sun
+// week the profiles were designed around (`foodCost.weeks`); the app's
+// own buckets are restaurant days in that zone, by the profile's real
+// week start (US: Sunday) — see docs/demo-profiles.md.
 const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const NOW = (() => {
   const d = new Date();
@@ -65,6 +69,8 @@ const fill = (template: string, params: Record<string, string | number>) =>
   template.replace(/\{(\w+)\}/g, (_, k: string) => String(params[k]));
 
 interface Loaded {
+  /** The restaurant's first weekday, as /me hands it to the app. */
+  weekStartsOn: 0 | 1;
   invoices: z.infer<typeof invoiceSchema>[];
   ingredients: Ingredient[];
   menuItems: MenuItem[];
@@ -73,14 +79,16 @@ interface Loaded {
 
 /** What the app loads on sign-in, validated the way apiFetch does. */
 async function load(owner: Owner): Promise<Loaded> {
-  const [inv, ing, menu, rev] = await Promise.all([
+  const [me, inv, ing, menu, rev] = await Promise.all([
+    get("/me", owner.token, owner.rid),
     get("/invoices?days=3650", owner.token, owner.rid),
     get("/ingredients", owner.token, owner.rid),
     get("/menu-items", owner.token, owner.rid),
     get("/revenue?days=3650", owner.token, owner.rid),
   ]);
-  for (const r of [inv, ing, menu, rev]) expect(r.status).toBe(200);
+  for (const r of [me, inv, ing, menu, rev]) expect(r.status).toBe(200);
   return {
+    weekStartsOn: me.body.countryProfile?.weekStartsOn ?? 1,
     invoices: z.array(invoiceSchema).parse(inv.body),
     ingredients: z.array(ingredientSchema).parse(ing.body),
     menuItems: z.array(menuItemSchema).parse(menu.body),
@@ -92,7 +100,22 @@ async function load(owner: Owner): Promise<Loaded> {
 function pulse(data: Loaded) {
   const ingredientMap = new Map(data.ingredients.map((i) => [i.id, i]));
   const menuMap = new Map(data.menuItems.map((m) => [m.id, m]));
-  const foodCost = atDemoNow(() => foodCostSeries(data.invoices, data.revenue));
+  const today = todayIn(TIMEZONE, NOW);
+  // The food-cost CARD as PulsePage computes it: food spend ÷ revenue
+  // over the whole default range, in the restaurant's real week start.
+  const cardWin = rangeWindow(DEFAULT_RANGE, today, data.weekStartsOn, TIMEZONE);
+  const food = bucketSeries(cardWin, data.invoices, data.revenue).reduce(
+    (t, b) => ({ spend: t.spend + b.expenses, revenue: t.revenue + b.revenue }),
+    { spend: 0, revenue: 0 },
+  );
+  const fcCard = food.revenue > 0 ? (food.spend / food.revenue) * 100 : null;
+  // `foodCost.weeks` / `weekPct` are the profiles' MONDAY-start weeks —
+  // the convention the data was designed in, kept as the guard on the
+  // generated data. The app draws Mon–Sun weeks only for a Monday-start
+  // country; a US restaurant's 12-week chart buckets Sun–Sat, so this
+  // figure is not a point the US screen draws (docs/demo-profiles.md).
+  const mondayWeeks = rangeWindow("12w", today, 1, TIMEZONE);
+  const foodCost = foodCostSeries(mondayWeeks, data.invoices, data.revenue);
   const fcThisWeek = foodCost[foodCost.length - 1]?.pct ?? null;
 
   const priceAlerts = data.ingredients
@@ -132,7 +155,7 @@ function pulse(data: Loaded) {
     return { price: m.price, plateCost: +cost.toFixed(2), marginPct: Math.round((margin ?? 0) * 10) / 10, target: m.targetMarginPct };
   };
 
-  return { fcThisWeek, priceAlerts, marginAlerts, triageCount, dish, ingredientMap, menuMap };
+  return { fcCard, fcThisWeek, priceAlerts, marginAlerts, triageCount, dish, ingredientMap, menuMap };
 }
 
 /** The manifest must be what the app derives — every number, every string. */
@@ -140,6 +163,10 @@ function expectManifestMatchesApp(m: DemoManifest, data: Loaded) {
   const p = pulse(data);
   expect(p.fcThisWeek).not.toBeNull();
   expect(Math.round((p.fcThisWeek ?? 0) * 10) / 10).toBe(m.foodCost.weekPct);
+  // The card on camera on the default range is what the manifest says.
+  expect(m.foodCost.card.range).toBe(DEFAULT_RANGE);
+  expect(p.fcCard).not.toBeNull();
+  expect(Math.round((p.fcCard ?? 0) * 10) / 10).toBe(m.foodCost.card.pct);
   expect(p.dish(m.heroDish.id)).toEqual({
     price: m.heroDish.price,
     plateCost: m.heroDish.plateCost,
@@ -266,8 +293,12 @@ describe("demo profiles", () => {
     const { owner, manifest } = await seed("harbor-bistro");
     expect(manifest.restaurant.name).toBe("The Harbor Bistro");
 
-    // Pulse before the approval: food cost (week) 29.9%, olive oil +12.0%.
+    // Pulse before the approval: olive oil +12.0%; the profile's Mon–Sun
+    // week at 29.9% (the old "Food cost (week)" card the published videos
+    // show) and the food-cost card on the default range (4 weeks), the
+    // number the screen shows today.
     expect(manifest.foodCost.weekPct).toBe(29.9);
+    expect(manifest.foodCost.card.pct).toBe(28.9);
     expect(manifest.alerts.price.map((a) => `${a.text} ${a.detail}`)).toEqual([
       "Coastal Dry Goods raised Olive Oil by 12.0% ($11.20 → $12.54 per L)",
     ]);

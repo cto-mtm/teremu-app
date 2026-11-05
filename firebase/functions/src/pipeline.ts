@@ -3,6 +3,7 @@ import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions/v2";
 import { extractInvoice, extractInvoiceFromText, VENDOR_UNSURE, type ExtractionContext, type OcrResult } from "./ocr.js";
 import { refundScan } from "./plan.js";
+import { storeThumb } from "./thumbs.js";
 import type { LlmBackend } from "./llm.js";
 import { expandUsage, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
 import { convertQty } from "./units.js";
@@ -244,7 +245,14 @@ export function invoicePatchFromOcr(
   pack?: CountryPack,
 ): OcrPatch {
   if (result.notDocument) return { status: "failed", error: "not_a_document" };
-  if (result.unreadable || result.lineItems.length === 0) return { status: "failed", error: "unreadable" };
+  // No lines AND no printed total is nothing to review. A document read
+  // right except its lines (a tiny ticket whose one line the model
+  // skipped) goes to review with its total and a `no_lines` warning: the
+  // reviewer adds the line or approves it as an expense — never a
+  // made-up line that approval would turn into an ingredient.
+  if (result.unreadable || (result.lineItems.length === 0 && !(result.total > 0))) {
+    return { status: "failed", error: "unreadable" };
+  }
   const read: TaxBlock | undefined = hasTaxBlock(result)
     ? {
         subtotal: result.subtotal ?? null,
@@ -260,11 +268,12 @@ export function invoicePatchFromOcr(
   if (block) {
     // Deterministic per-line rates, reconciled against the printed bases.
     // A rate map that postdates the document (rates change by law) is not
-    // applied: no attribution, the printed block is still read and shown.
+    // passed: only what the document itself says — rates printed on the
+    // lines, a single printed rate — can attribute it.
     const rule = pack?.purchaseTax;
     const date = result.date ?? today;
     const stale = Boolean(rule?.validFrom && date < rule.validFrom);
-    const attributed = stale ? { lineItems, warnings: [] as string[], taxAttribution: undefined } : attributeTaxRates(lineItems, block, rule);
+    const attributed = attributeTaxRates(lineItems, block, stale ? undefined : rule);
     lineItems = attributed.lineItems;
     for (const w of attributed.warnings) if (!warnings.includes(w)) warnings.push(w);
     money = {
@@ -279,6 +288,7 @@ export function invoicePatchFromOcr(
   // currency (Triage highlights the header). A reply that simply did not
   // report one (older cassettes) is the base currency, no ceremony.
   if (result.currency === null) warnings.push("currency_assumed");
+  if (lineItems.length === 0) warnings.push(NO_LINES);
   // Extraction-stage findings (ocr.ts: "vendor_unsure") ride along.
   for (const w of result.warnings ?? []) if (!warnings.includes(w)) warnings.push(w);
   return {
@@ -356,14 +366,21 @@ export async function processInvoiceImage(
   // "vertex" for an emailed PDF/photo: its page images are Gmail user
   // data and must not reach the third-party default provider (Limited Use).
   backend: LlmBackend = "default",
+  // False when the doc already has its thumbnail (a reprocess: same pages).
+  withThumb = true,
 ): Promise<void> {
+  // The Triage thumbnail (#10) renders from page 1 while the model reads,
+  // so it lands in seconds, not after OCR. storeThumb never throws.
+  let thumbDone: Promise<unknown> = Promise.resolve();
   await runExtraction(rid, invoiceId, async (context) => {
     // All pages of the document, in capture order — one extraction call.
     const buffers = await Promise.all(
       imagePaths.map(async (p) => (await getStorage().bucket().file(p).download())[0])
     );
+    if (withThumb && buffers[0]) thumbDone = storeThumb(rid, invoiceId, buffers[0]);
     return extractInvoice(buffers.map((b) => b.toString("base64")), context, backend);
   });
+  await thumbDone;
 }
 
 /**
@@ -430,6 +447,8 @@ async function runExtraction(
 }
 
 const POSSIBLE_DUPLICATE = "possible_duplicate";
+/** The document's total was read but none of its lines (invoicePatchFromOcr). */
+const NO_LINES = "no_lines";
 const PAGES_TRUNCATED = "pages_truncated";
 
 /**

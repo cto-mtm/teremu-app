@@ -184,9 +184,11 @@ loosening the manifest href check to Vite's normalised path.
   not profile data.
 
 - **B7** `weekStartsOn` on the country packs (US Sunday, else Monday)
-  and `countryProfile`; `domain.ts startOfWeekFor()` buckets every weekly
-  series by it, applied once per profile load (`setWeekStart`, like the
-  base currency). Unit-tested.
+  and `countryProfile`; every weekly bucket uses it. Since the chart range
+  tabs (docs/client-feedback-2026-11-plan.md #9) that is `@teremu/shared`
+  `weekStartOf` through `rangeWindow`, which `useRange()` feeds from the
+  profile (the earlier `startOfWeekFor` / `setWeekStart` are gone).
+  Unit-tested (`app/src/lib/range.test.ts`).
 
 **Tier B review (docs/code-review.md, 2026-10-25) folded in:** `POST
 /orders` falls back to the pre-B1 contact key, so contacts saved under a

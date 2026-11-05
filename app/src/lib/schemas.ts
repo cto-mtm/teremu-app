@@ -94,6 +94,10 @@ export const invoiceSchema = z.object({
   // imagePath). pagesPending = the capture is still uploading pages.
   imagePaths: z.array(z.string()).optional(),
   pagesPending: z.boolean().optional(),
+  // Triage thumbnail (GET /invoices/:id/thumb): true = stored, false = the
+  // page does not decode (don't ask). Absent does not mean "none": the
+  // route renders older documents on first miss.
+  thumbReady: z.boolean().optional().catch(undefined),
   // Email ingestion (docs/email-ingestion.md): how the document arrived
   // and how it was read. Absent = a scan read from its page images.
   source: invoiceSourceSchema.catch('scan'),

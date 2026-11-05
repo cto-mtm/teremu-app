@@ -153,7 +153,7 @@ Today `setCurrency(base)` re-points every `n(x, 'currency')` at the base symbol.
 
 ## Pulse and everything downstream — untouched
 
-`weeklySeries`, `vendorWeeklySpend`, `ingredientSpend`, `foodCostSeries`, `realtimeSpend`, `priceHistory`, the spend tree, `pantryValue`, `plateCost`, menu engineering: they sum canonical (base) amounts and render through `m()`. Not one line of `domain.ts` changes.
+`bucketSeries`, `vendorSpendSeries`, `ingredientSpend`, `foodCostSeries`, `realtimeSpend`, `priceHistory`, the spend tree, `pantryValue`, `plateCost`, menu engineering: they sum canonical (base) amounts and render through `m()`. Not one line of `domain.ts` changes.
 
 Two behaviours are worth naming:
 

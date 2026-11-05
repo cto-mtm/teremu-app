@@ -11,6 +11,7 @@ import { todayFor } from '../lib/dates'
 import { useQueryAction } from '../composables/useQueryAction'
 import {
   actualMarginPct,
+  bucketSeries,
   foodCostSeries,
   ingredientSpend,
   menuEngineering,
@@ -18,9 +19,9 @@ import {
   priceChangePct,
   priceHistory,
   realtimeSpend,
-  vendorWeeklySpend,
+  seriesTotals,
+  vendorSpendSeries,
   vendorKey,
-  weeklySeries,
 } from '../lib/domain'
 import type { ExpenseEntry, Ingredient, MenuItem, RevenueEntry } from '../lib/types'
 import { CHART_COLORS, CHART_REST_COLOR, QUADRANT_COLORS } from '../lib/palette'
@@ -32,6 +33,9 @@ import ProvidersPanel from '../components/ProvidersPanel.vue'
 import SpendDrilldown from '../components/SpendDrilldown.vue'
 import Sparkline from '../components/Sparkline.vue'
 import TaxPaidCard from '../components/TaxPaidCard.vue'
+import RangeTabs from '../components/RangeTabs.vue'
+import AxisTicks from '../components/AxisTicks.vue'
+import { useRange } from '../composables/useRange'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -89,14 +93,30 @@ watch(
 // pages.
 const realtime = computed(() => realtimeSpend(invoicesStore.invoices, kitchen.ingredientMap))
 
-// ── Expenses vs revenue (8 weeks) — includes tagged non-food spend ──
-const series = computed(() => weeklySeries(realtime.value.seriesDocs, kitchen.revenue, kitchen.expenses))
-const thisWeek = computed(() => series.value[series.value.length - 1])
+// ── The selected range (RangeTabs / useRange, #9): every chart and
+// stat card on this page buckets through the same window, so the page
+// never contradicts itself. Pantry value is a point in time and ignores it.
+const { window: win, period, ticks } = useRange()
+
+// ── Expenses vs revenue — includes tagged non-food spend ──────────
+const series = computed(() => bucketSeries(win.value, realtime.value.seriesDocs, kitchen.revenue, kitchen.expenses))
+const totals = computed(() => seriesTotals(series.value))
 
 const W = 640
 const H = 200
 const PAD = 8
 const maxY = computed(() => Math.max(1, ...series.value.flatMap((p) => [p.expenses, p.revenue])))
+const markers = computed(() =>
+  (['revenue', 'expenses'] as const).flatMap((key) =>
+    points(key)
+      .split(' ')
+      .filter(Boolean)
+      .map((xy) => {
+        const [x, y] = xy.split(',').map(Number)
+        return { x, y, color: key === 'revenue' ? '#2E9E5B' : '#DC3448' }
+      }),
+  ),
+)
 function points(key: 'expenses' | 'revenue'): string {
   const pts = series.value
   return pts
@@ -109,8 +129,12 @@ function points(key: 'expenses' | 'revenue'): string {
 }
 
 // ── Food-cost % with target band ────────────────────────────────
-const foodCost = computed(() => foodCostSeries(realtime.value.seriesDocs, kitchen.revenue))
-const fcThisWeek = computed(() => foodCost.value[foodCost.value.length - 1]?.pct ?? null)
+const foodCost = computed(() => foodCostSeries(win.value, realtime.value.seriesDocs, kitchen.revenue))
+// The stat card: food spend ÷ revenue over the WHOLE range (not the last bucket).
+const fcRange = computed(() => {
+  const food = seriesTotals(bucketSeries(win.value, realtime.value.seriesDocs, kitchen.revenue))
+  return food.revenue > 0 ? (food.expenses / food.revenue) * 100 : null
+})
 const FC = { w: 300, h: 150, pad: 8 }
 const fcMax = computed(() => Math.max(50, ...foodCost.value.map((p) => p.pct ?? 0)) * 1.15)
 const fcY = (pct: number) => FC.h - FC.pad - (pct / fcMax.value) * (FC.h - 2 * FC.pad)
@@ -122,18 +146,29 @@ const fcPoints = computed(() =>
     .join(' '),
 )
 
-// Every-other-week x-axis ticks for the two half-width charts.
-const weekTicks = computed(() => series.value.filter((_, i) => i % 2 === 0))
+// X-axis labels: a few per chart, at the bucket's x. Line charts put
+// bucket i on a point; bar charts at the centre of its slot.
+const lineX = (i: number, n: number, w: number, pad: number) => ((pad + (i * (w - 2 * pad)) / Math.max(1, n - 1)) / w) * 100
+const barX = (i: number, n: number, w: number, pad: number) => ((pad + (i + 0.5) * ((w - 2 * pad) / Math.max(1, n))) / w) * 100
+const mainTicks = computed(() =>
+  ticks(6).map((tk) => ({ key: tk.start, label: tk.label, pct: lineX(tk.i, series.value.length, W, PAD) })),
+)
+const fcTicks = computed(() =>
+  ticks(4).map((tk) => ({ key: tk.start, label: tk.label, pct: lineX(tk.i, foodCost.value.length, FC.w, FC.pad) })),
+)
+const vsTicks = computed(() =>
+  ticks(4).map((tk) => ({ key: tk.start, label: tk.label, pct: barX(tk.i, vendorSpend.value.buckets.length, VS.w, VS.pad) })),
+)
 
 // ── Vendor spend, stacked weekly (click a segment → vendor page) ─
 const VENDOR_COLORS = [...CHART_COLORS.slice(0, 4), CHART_REST_COLOR]
-const vendorSpend = computed(() => vendorWeeklySpend(realtime.value.seriesDocs))
+const vendorSpend = computed(() => vendorSpendSeries(win.value, realtime.value.seriesDocs))
 const vendorLegend = computed(() =>
   vendorSpend.value.vendors.map((v, i) => ({ ...v, color: VENDOR_COLORS[i % VENDOR_COLORS.length] })),
 )
 const VS = { w: 300, h: 150, pad: 8 }
 const vendorRects = computed(() => {
-  const weeks = vendorSpend.value.weeks
+  const weeks = vendorSpend.value.buckets
   const max = Math.max(1, ...weeks.map((w) => w.total))
   const slot = (VS.w - 2 * VS.pad) / Math.max(1, weeks.length)
   const barW = slot * 0.55
@@ -174,7 +209,7 @@ const priceWatch = computed(() =>
 )
 
 // ── Pareto: top ingredients by spend ────────────────────────────
-const topSpend = computed(() => ingredientSpend(realtime.value.breakdownDocs, 8))
+const topSpend = computed(() => ingredientSpend(realtime.value.breakdownDocs, 8, win.value))
 const topSpendMax = computed(() => topSpend.value[0]?.total ?? 1)
 
 // ── Stat cards ──────────────────────────────────────────────────
@@ -452,6 +487,9 @@ watch(showExpense, (open) => {
       </button>
     </div>
 
+    <!-- Chart range: once for the whole page (and every other page) -->
+    <RangeTabs />
+
     <!-- Loading skeleton -->
     <PageLoader v-if="kitchen.loading && !kitchen.revenue.length" />
 
@@ -469,20 +507,21 @@ watch(showExpense, (open) => {
     <!-- Stat cards -->
     <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
       <div class="card">
-        <div class="text-xs text-smoke">{{ t('pulse.expensesThisWeek') }}</div>
-        <div class="mt-1 text-2xl font-bold">{{ n(thisWeek?.expenses ?? 0, 'currency') }}</div>
+        <div class="text-xs text-smoke">{{ t('pulse.expensesIn', { period }) }}</div>
+        <div class="mt-1 text-2xl font-bold" data-testid="pulse-stat-expenses">{{ n(totals.expenses, 'currency') }}</div>
       </div>
       <div class="card">
-        <div class="text-xs text-smoke">{{ t('pulse.revenueThisWeek') }}</div>
-        <div class="mt-1 text-2xl font-bold text-herb-700">{{ n(thisWeek?.revenue ?? 0, 'currency') }}</div>
+        <div class="text-xs text-smoke">{{ t('pulse.revenueIn', { period }) }}</div>
+        <div class="mt-1 text-2xl font-bold text-herb-700" data-testid="pulse-stat-revenue">{{ n(totals.revenue, 'currency') }}</div>
       </div>
       <div class="card">
-        <div class="text-xs text-smoke">{{ t('pulse.foodCostThisWeek') }}</div>
+        <div class="text-xs text-smoke">{{ t('pulse.foodCostIn', { period }) }}</div>
         <div
           class="mt-1 text-2xl font-bold"
-          :class="fcThisWeek == null ? '' : fcThisWeek > 35 ? 'text-coral-600' : 'text-herb-700'"
+          :class="fcRange == null ? '' : fcRange > 35 ? 'text-coral-600' : 'text-herb-700'"
+          data-testid="pulse-stat-foodcost"
         >
-          {{ fcThisWeek == null ? '—' : n(fcThisWeek / 100, 'percent') }}
+          {{ fcRange == null ? '—' : n(fcRange / 100, 'percent') }}
         </div>
       </div>
       <RouterLink to="/pantry" class="card block hover:border-ember/40">
@@ -538,10 +577,13 @@ watch(showExpense, (open) => {
         <line v-for="f in [0.25, 0.5, 0.75]" :key="f" :x1="PAD" :x2="W - PAD" :y1="H * f" :y2="H * f" stroke="#F3F4F6" />
         <polyline :points="points('revenue')" fill="none" stroke="#2E9E5B" stroke-width="2.5" stroke-linejoin="round" />
         <polyline :points="points('expenses')" fill="none" stroke="#DC3448" stroke-width="2.5" stroke-linejoin="round" />
+        <!-- A range only a bucket or two old (the year in January): a
+             line needs points to be seen -->
+        <template v-if="series.length <= 3">
+          <circle v-for="(c, i) in markers" :key="i" :cx="c.x" :cy="c.y" r="4" :fill="c.color" stroke="#fff" stroke-width="2" />
+        </template>
       </svg>
-      <div class="mt-1 flex justify-between text-[10px] text-smoke">
-        <span v-for="p in series" :key="p.weekStart">{{ d(new Date(p.weekStart + 'T12:00:00'), 'weekday') }}</span>
-      </div>
+      <AxisTicks :ticks="mainTicks" />
     </div>
 
     <div class="grid gap-3 md:grid-cols-2">
@@ -553,9 +595,13 @@ watch(showExpense, (open) => {
             <InfoButton :title="t('pulse.foodCostTitle')">
               <p>{{ t('pulse.info.foodCost.p1') }}</p>
               <p>{{ t('pulse.info.foodCost.p2') }}</p>
+              <p v-if="win.bucket === 'day'">{{ t('pulse.info.foodCost.rolling') }}</p>
             </InfoButton>
           </span>
-          <span class="text-[11px] text-smoke">{{ t('pulse.foodCostBand') }}</span>
+          <span class="text-right text-[11px] text-smoke">
+            {{ t('pulse.foodCostBand') }}
+            <template v-if="win.bucket === 'day'"><br />{{ t('pulse.foodCostRolling') }}</template>
+          </span>
         </div>
         <svg :viewBox="`0 0 ${FC.w} ${FC.h}`" class="h-44 w-full md:h-36" role="img" :aria-label="t('pulse.foodCostTitle')">
           <rect :x="FC.pad" :y="fcY(35)" :width="FC.w - 2 * FC.pad" :height="Math.max(0, fcY(28) - fcY(35))" fill="#ECF8F0" />
@@ -563,15 +609,19 @@ watch(showExpense, (open) => {
           <line :x1="FC.pad" :x2="FC.w - FC.pad" :y1="fcY(28)" :y2="fcY(28)" stroke="#2E9E5B" stroke-dasharray="3 3" stroke-width="1" />
           <text :x="FC.w - FC.pad - 2" :y="fcY(35) - 4" text-anchor="end" font-size="9" fill="#1E6B3D">{{ n(0.35, 'percentWhole') }}</text>
           <text :x="FC.w - FC.pad - 2" :y="fcY(28) + 11" text-anchor="end" font-size="9" fill="#1E6B3D">{{ n(0.28, 'percentWhole') }}</text>
-          <text v-if="fcThisWeek != null" :x="FC.pad + 2" :y="FC.pad + 9" font-size="9" fill="#7A6F66">
+          <text v-if="fcRange != null" :x="FC.pad + 2" :y="FC.pad + 9" font-size="9" fill="#7A6F66">
             {{ n(fcMax / 100, 'percentWhole') }}
           </text>
           <line :x1="FC.pad" :x2="FC.w - FC.pad" :y1="FC.h - FC.pad" :y2="FC.h - FC.pad" stroke="#E5E7EB" />
           <polyline :points="fcPoints" fill="none" stroke="#FF751F" stroke-width="2.5" stroke-linejoin="round" />
+          <!-- A bucket or two (the year in January): show the points -->
+          <template v-if="foodCost.length <= 3">
+            <template v-for="(p, i) in foodCost" :key="p.start">
+              <circle v-if="p.pct != null" :cx="fcX(i)" :cy="fcY(p.pct)" r="4" fill="#FF751F" stroke="#fff" stroke-width="2" />
+            </template>
+          </template>
         </svg>
-        <div class="mt-1 flex justify-between text-[10px] text-smoke">
-          <span v-for="p in weekTicks" :key="p.weekStart">{{ d(new Date(p.weekStart + 'T12:00:00'), 'weekday') }}</span>
-        </div>
+        <AxisTicks :ticks="fcTicks" />
       </div>
 
       <!-- Vendor spend stacked bars: click a segment to open the vendor -->
@@ -602,9 +652,7 @@ watch(showExpense, (open) => {
             <title>{{ r.name }} · {{ n(r.amount, 'currency') }}</title>
           </rect>
         </svg>
-        <div class="mt-1 flex justify-between text-[10px] text-smoke">
-          <span v-for="p in weekTicks" :key="p.weekStart">{{ d(new Date(p.weekStart + 'T12:00:00'), 'weekday') }}</span>
-        </div>
+        <AxisTicks :ticks="vsTicks" />
         <div class="mt-2 flex flex-wrap gap-2">
           <component
             :is="v.key !== 'other' ? RouterLink : 'span'"

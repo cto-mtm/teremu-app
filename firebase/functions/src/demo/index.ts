@@ -159,6 +159,7 @@ export async function seedDemoProfile(
 
   const m = built.manifest;
   for (const w of m.foodCost.weeks) log(`demo: week of ${w.weekStart}: spend ${w.spend} revenue ${w.revenue} food cost ${w.pct ?? "—"}%`);
+  log(`demo: Pulse food-cost card (${m.foodCost.card.range}, ${m.foodCost.card.from} → ${m.foodCost.card.to}): ${m.foodCost.card.pct ?? "—"}%`);
   log(`demo: ${spec.restaurantName} (${rid}) — ${m.counts.invoices} invoices, ${m.counts.revenueDays} days of sales, ${m.counts.pending} pending, ${writes.length} writes`);
   return m;
 }

@@ -150,6 +150,12 @@ export const invoiceDocSchema = z.object({
   // field (true or false) — for those, PUT /invoices/:id/complete runs
   // the pipeline once every page is in.
   pagesPending: z.boolean().optional(),
+  // The Triage thumbnail (receipts/{rid}/{id}/thumb.jpg, thumbs.ts):
+  // true = stored; false = page 1 does not decode (GET /thumb is a fast
+  // 404, never retried); absent = not yet (pending, or a pre-thumbnail doc
+  // — GET /invoices/:id/thumb renders it on first miss) or never (a
+  // text-only email invoice).
+  thumbReady: z.boolean().optional(),
   // SHA-256 per uploaded page, in order — the upload idempotency key.
   // POST /invoices rejects bytes any invoice in this restaurant already
   // holds (double-tap / client retry), and /pages rejects re-adding a

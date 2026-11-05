@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
 import { spendTree, type SpendNode } from '../lib/domain'
+import { useRange } from '../composables/useRange'
 import type { Invoice } from '../lib/types'
 import { CHART_COLORS, CHART_REST_COLOR } from '../lib/palette'
 import PieChart, { type PieSlice } from './PieChart.vue'
@@ -26,7 +27,9 @@ const MAX_SLICES = 9
  * factura covers yet). Passed in so reconciliation runs once, in the
  * page. */
 const props = defineProps<{ docs: Invoice[] }>()
-const tree = computed(() => spendTree(props.docs, kitchen.expenses, kitchen.ingredientMap))
+// Over the selected range (Pulse's RangeTabs, #9).
+const { window: win } = useRange()
+const tree = computed(() => spendTree(win.value, props.docs, kitchen.expenses, kitchen.ingredientMap))
 
 // The drill state is a path of child keys; the trail re-walks the live
 // tree so a data refresh can never leave us pointing at a stale node.

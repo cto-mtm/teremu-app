@@ -12,10 +12,12 @@ import {
   vendorExpensesFor,
   vendorInvoicesFor,
   vendorSuppliedLines,
+  vendorSpendTotals,
   vendorSummaries,
-  vendorWeeklyTotals,
 } from '../lib/domain'
+import { useRange } from '../composables/useRange'
 import MiniBars from '../components/MiniBars.vue'
+import RangeTabs from '../components/RangeTabs.vue'
 import BaseButton from '../components/BaseButton.vue'
 
 /** One vendor: every invoice they sent and every ingredient they supply. */
@@ -29,7 +31,10 @@ const key = computed(() => String(route.params.key))
 const summary = computed(() =>
   vendorSummaries(invoicesStore.invoices, kitchen.expenses).find((v) => v.key === key.value),
 )
-const weekly = computed(() => vendorWeeklyTotals(invoices.value, key.value))
+// Spend per bucket of the selected range (RangeTabs, #9).
+const { window: win, ticks, bucketLabel } = useRange()
+const trend = computed(() => vendorSpendTotals(win.value, invoices.value, key.value))
+const trendTitles = computed(() => trend.value.map((v, i) => `${bucketLabel(i)} · ${n(v, 'currency')}`))
 
 // ── Ordering contact (email for orders, phone for WhatsApp) ─────
 const auth = useAuthStore()
@@ -125,10 +130,14 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
       </div>
     </div>
 
-    <div v-if="weekly.some((v) => v > 0)" class="card">
-      <div class="mb-2 text-sm font-semibold">{{ t('vendors.detail.trendTitle') }}</div>
-      <MiniBars :values="weekly" :height="64" />
-    </div>
+    <template v-if="invoices.length">
+      <RangeTabs />
+      <div class="card">
+        <div class="mb-2 text-sm font-semibold">{{ t('vendors.detail.trendTitle') }}</div>
+        <MiniBars v-if="trend.some((v) => v > 0)" :values="trend" :height="64" :ticks="ticks(4)" :titles="trendTitles" />
+        <p v-else class="text-xs text-smoke">{{ t('range.empty') }}</p>
+      </div>
+    </template>
 
     <!-- Ordering contact: feeds the grocery list's send buttons -->
     <div v-if="auth.can('pantry', 'edit')" class="card space-y-2">

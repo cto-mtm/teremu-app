@@ -41,6 +41,7 @@ const context = computed(() => {
   if (reason === 'email_quota') return t(`pricing.context.emailQuota.${next}`, auth.profile?.emailWaiting ?? 0)
   if (reason === 'email_free' && plan.value === 'free') return t('pricing.context.emailFree')
   if (reason === 'scan_limit') return t(`pricing.context.scanLimit.${next}`)
+  if (reason === 'history' && plan.value === 'free') return t('pricing.context.history')
   return null
 })
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatMoney } from '../i18n'
 import { armHero, heroStyle } from '../composables/useHero'
 import { RouterLink } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useInvoicesStore } from '../stores/invoices'
 import { DEFAULT_CURRENCY, isRateTaxKind } from '../lib/schemas'
 import type { Invoice } from '../lib/types'
 
@@ -12,6 +13,7 @@ const props = defineProps<{ invoice: Invoice; canDismiss?: boolean }>()
 const emit = defineEmits<{ dismiss: [id: string] }>()
 const { t, d } = useI18n()
 const auth = useAuthStore()
+const invoicesStore = useInvoicesStore()
 
 // A pending document's amounts are PRINTED, in its own currency (no rate
 // exists before approval) — the one place outside Triage detail that
@@ -44,6 +46,59 @@ const title = computed(() => {
   return t('triage.detail.invoiceFallback')
 })
 
+// ── Thumbnail (#10) ──────────────────────────────────────────────
+// The first page, rendered server-side (GET /invoices/:id/thumb), loaded
+// only once the card scrolls into view and cached per id in the store.
+// The receipt icon stays while it is pending, failed, or for a text-only
+// email invoice (no page image at all — not even requested).
+// thumbReady false = the server knows page 1 doesn't decode: don't ask.
+const hasPage = computed(
+  () => Boolean(props.invoice.imagePath || props.invoice.imagePaths?.length) && props.invoice.thumbReady !== false,
+)
+// While OCR runs the pipeline is rendering it already; wait for its flag
+// rather than racing it with a lazy render.
+const thumbWanted = computed(
+  () => hasPage.value && (props.invoice.status !== 'processing' || props.invoice.thumbReady === true),
+)
+const thumbBox = ref<HTMLElement | null>(null)
+const visible = ref(false)
+const thumb = ref<string | null>(null)
+let observer: IntersectionObserver | null = null
+onMounted(() => {
+  if (typeof IntersectionObserver === 'undefined') {
+    visible.value = true
+    return
+  }
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      visible.value = true
+      observer?.disconnect()
+      observer = null
+    },
+    { rootMargin: '200px' },
+  )
+  if (thumbBox.value) observer.observe(thumbBox.value)
+})
+// The box is re-created when the card flips between <div> and RouterLink
+// (OCR finished): follow it.
+watch(thumbBox, (el, old) => {
+  if (old) observer?.unobserve(old)
+  if (el) observer?.observe(el)
+})
+onBeforeUnmount(() => observer?.disconnect())
+watch(
+  [visible, thumbWanted, () => props.invoice.id],
+  async ([isVisible, wanted, id]) => {
+    if (!isVisible || !wanted || thumb.value) return
+    const url = await invoicesStore.thumbUrl(id)
+    if (id === props.invoice.id) thumb.value = url
+  },
+  { immediate: true },
+)
+// The blob: URL belongs to the store's cache (revoked on location switch),
+// not to this card — unmounting must not revoke it.
+
 // Computed so the card becomes tappable the moment OCR finishes — or
 // the moment a stuck invoice needs rescuing.
 const clickable = computed(
@@ -69,10 +124,12 @@ const clickable = computed(
          image. Named only while armed (the card being opened) — see
          composables/useHero.ts and docs/animations.md §1. -->
     <div
-      class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-ember-50 text-ember-700"
+      ref="thumbBox"
+      class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-ember-50 text-ember-700"
       :style="heroStyle('invoice', invoice.id)"
     >
-      <svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <img v-if="thumb" :src="thumb" alt="" class="h-full w-full object-cover" data-testid="invoice-thumb" />
+      <svg v-else viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21zM9 8h6M9 12h6" />
       </svg>
     </div>

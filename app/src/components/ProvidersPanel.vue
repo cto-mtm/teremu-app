@@ -12,9 +12,10 @@ import {
   vendorExpensesFor,
   vendorInvoicesFor,
   vendorSuppliedLines,
+  vendorSpendTotals,
   vendorSummaries,
-  vendorWeeklyTotals,
 } from '../lib/domain'
+import { useRange } from '../composables/useRange'
 import MiniBars from './MiniBars.vue'
 
 /**
@@ -59,8 +60,10 @@ const vendorInvoices = computed(() =>
   expandedKey.value ? vendorInvoicesFor(invoicesStore.invoices, expandedKey.value) : [],
 )
 // Fed the pre-filtered list — no second full scan of the collection.
+// Buckets follow Pulse's range tabs (#9), which sit above this panel.
+const { window: win, ticks } = useRange()
 const weekly = computed(() =>
-  expandedKey.value ? vendorWeeklyTotals(vendorInvoices.value, expandedKey.value) : [],
+  expandedKey.value ? vendorSpendTotals(win.value, vendorInvoices.value, expandedKey.value) : [],
 )
 const vendorExpenses = computed(() =>
   expandedKey.value ? vendorExpensesFor(kitchen.expenses, expandedKey.value) : [],
@@ -149,7 +152,7 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
           <div v-if="expandedKey === v.key" class="mt-3 space-y-3 border-t border-gray-100 pt-3">
             <div v-if="weekly.some((x) => x > 0)">
               <div class="mb-1 text-xs font-semibold text-smoke">{{ t('vendors.detail.trendTitle') }}</div>
-              <MiniBars :values="weekly" :height="56" />
+              <MiniBars :values="weekly" :height="56" :ticks="ticks(4)" />
             </div>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">

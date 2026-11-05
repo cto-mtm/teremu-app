@@ -225,3 +225,31 @@
     transition: none;
   }
 }
+
+/* Recipe 9 — chart range tabs (RangeTabs, docs/client-feedback-2026-11-plan.md
+   #9). The white "selected" pill slides under the tab that was picked
+   (transform only — its width is fixed at 1/N of the strip); the
+   upsell notice under the tabs fades/rises in. Reduced motion: the pill
+   jumps and the notice simply appears. */
+.range-pill {
+  transition: transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.range-note-enter-active,
+.range-note-leave-active {
+  transition:
+    transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.range-note-enter-from,
+.range-note-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .range-pill,
+  .range-note-enter-active,
+  .range-note-leave-active {
+    transition: none;
+  }
+}

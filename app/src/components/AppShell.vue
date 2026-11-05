@@ -14,6 +14,7 @@ import MobileLauncher from './MobileLauncher.vue'
 import NavIcon from './NavIcon.vue'
 import OnboardingWizard from './OnboardingWizard.vue'
 import PwaBanners from './PwaBanners.vue'
+import { useRange } from '../composables/useRange'
 import logoColor from '../assets/logo-color.svg'
 
 const { t } = useI18n()
@@ -129,6 +130,13 @@ const tabs = computed(() =>
 // Section-aware active state so /triage/:id still highlights Triage.
 const isActive = (to: string): boolean =>
   to === '/' ? route.path === '/' : route.path.startsWith(to)
+
+// The chart range tabs (#9) need their whole window of invoices loaded:
+// a range past the list's own 180 days (Year) widens what the store
+// pages through. Registered before the data watcher so the first load
+// already uses it. (Revenue and expenses always load 366 days.)
+const { days: rangeDays } = useRange()
+watch(rangeDays, (days) => void invoicesStore.ensureDays(days), { immediate: true })
 
 // Load the member's data when WHO/WHERE they are changes — the location,
 // role or perms — and only hit endpoints they can read. Keyed on that

@@ -6,7 +6,7 @@ const es = {
   totalSpend: 'Gasto total',
   detail: {
     notFound: 'Proveedor no encontrado.',
-    trendTitle: 'Gasto · 8 semanas',
+    trendTitle: 'Gasto',
     receiptsTitle: 'Facturas',
     items: '{n} artículos',
     ingredientsTitle: 'Ingredientes suministrados',
@@ -32,7 +32,7 @@ const en: typeof es = {
   totalSpend: 'Total spend',
   detail: {
     notFound: 'Vendor not found.',
-    trendTitle: 'Spend · 8 weeks',
+    trendTitle: 'Spend',
     receiptsTitle: 'Invoices',
     items: '{n} items',
     ingredientsTitle: 'Ingredients supplied',

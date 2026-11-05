@@ -150,7 +150,8 @@ async function evalDoc(d: Manifest["docs"][number]): Promise<Row> {
   try {
     const r = await withRetry(() => extractInvoice(images, context, args.vertex ? "vertex" : "default"));
     const ms = Date.now() - t0;
-    const outcome = r.notDocument ? "not_a_document" : r.unreadable || r.lineItems.length === 0 ? "unreadable" : "ok";
+    // As the pipeline decides: a total with no lines is reviewable (`no_lines`), not unreadable.
+    const outcome = r.notDocument ? "not_a_document" : r.unreadable || (r.lineItems.length === 0 && !(r.total > 0)) ? "unreadable" : "ok";
     // The pipeline's own stages 1–3 (validation, the totals-block identity,
     // the per-line rate attribution and the extraction-stage warnings).
     const patch = invoicePatchFromOcr(r, undefined, context.pack);

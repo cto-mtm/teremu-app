@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
+import { useRange } from '../composables/useRange'
 import { todayFor } from '../lib/dates'
 import { apiFetch } from '../lib/api'
 import { taxesPaidSchema } from '../lib/schemas'
@@ -14,9 +15,16 @@ import { defaultTaxQuarter, shiftTaxPeriod, taxPeriod, type TaxPeriod, type TaxR
  * gestor for modelo 303. The sum is the server's (GET /taxes, the shared
  * sumTaxesPaid), so it covers the whole period, not just what the app has
  * loaded. Opens on the current quarter — the previous one during the first
- * 20 days of a quarter, when the 303 for it is filed. The quarter / year
- * tabs and the stepper are local to this card (item 9 brings shared range
- * tabs). `refreshKey` changes when an approval may have moved the number.
+ * 20 days of a quarter, when the 303 for it is filed. `refreshKey`
+ * changes when an approval may have moved the number.
+ *
+ * The page's range tabs (#9): this card keeps its own quarter / year
+ * tabs and stepper — filing is about a specific past period, which the
+ * page tabs (always "to date") cannot name. Where the two map, the page
+ * wins the default: picking Quarter on Pulse opens this card on the
+ * quarter (still the previous one in its filing days), Year on the
+ * current year. 4 / 12 weeks are not tax periods and leave the card
+ * where it is.
  */
 const props = defineProps<{ refreshKey?: number }>()
 const { t, n, d } = useI18n()
@@ -24,7 +32,14 @@ const auth = useAuthStore()
 
 const kind = computed(() => auth.profile?.countryProfile?.purchaseTaxKind ?? 'other')
 const today = computed(() => todayFor(auth.profile?.timezone))
-const period = ref<TaxPeriod>(defaultTaxQuarter(today.value))
+const { range: pageRange, effective: pageEffective } = useRange()
+const initial = (): TaxPeriod =>
+  pageEffective.value === 'year' ? taxPeriod(today.value, 'year') : defaultTaxQuarter(today.value)
+const period = ref<TaxPeriod>(initial())
+// The page's tabs moved to a period this card has: follow them.
+watch([pageRange, pageEffective], () => {
+  if (pageEffective.value === 'quarter' || pageEffective.value === 'year') period.value = initial()
+})
 const open = ref(false)
 
 function setRange(range: TaxRange): void {

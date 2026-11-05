@@ -102,7 +102,8 @@ const all = present ? cases() : [];
 const rates = (p: Pick<InvoiceDoc, "taxes">) => new Set((p.taxes ?? []).filter((t) => isRateTax(t) && t.rate != null && t.amount > 0).map((t) => t.rate));
 const mixed = all.filter((c) => rates(c.patch).size >= 2);
 const discounted = all.filter((c) => (c.patch.discount ?? 0) > 0);
-const gross = all.filter((c) => c.patch.linePricesIncludeTax);
+// A gross document with no lines (`no_lines`) has nothing to take to net.
+const gross = all.filter((c) => c.patch.linePricesIncludeTax && c.patch.lineItems.length > 0);
 const label = (c: Case) => `${c.set} ${c.doc.id}`;
 
 describe.skipIf(!present || all.length === 0)("purchase taxes (recorded replies with a totals block)", () => {
@@ -155,8 +156,12 @@ describe.skipIf(!present || all.length === 0)("purchase taxes (recorded replies 
   it.each(all.filter((c) => c.patch.taxAttribution === "unresolved").map((c) => [label(c), c] as const))(
     "%s: an unresolved attribution keeps no guessed rate",
     (_, c) => {
-      const printed = new Map(c.result.lineItems.map((l) => [l.name, l.taxRate]));
-      for (const l of c.patch.lineItems) if (l.taxRate != null) expect(printed.get(l.name)).toBe(l.taxRate);
+      // By position, not name: a ticket repeats names ("Pan" ×11). The
+      // validation stage keeps the order and the count of the lines.
+      expect(c.patch.lineItems).toHaveLength(c.result.lineItems.length);
+      c.patch.lineItems.forEach((l, i) => {
+        if (l.taxRate != null) expect(c.result.lineItems[i].taxRate, `line ${i}`).toBe(l.taxRate);
+      });
     },
   );
 

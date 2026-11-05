@@ -188,7 +188,10 @@ export interface Attribution {
  */
 export function attributeTaxRates(lineItems: LineItem[], block: TaxBlock, rule?: PurchaseTaxRule): Attribution {
   const groups = printedGroups(block);
-  if (!groups || lineItems.length === 0) return { lineItems, warnings: [] };
+  if (lineItems.length === 0) return { lineItems, warnings: [] };
+  // Tax-inclusive lines with no printed rate to take them to net (a ticket
+  // that only says "IVA incluido"): their net cost is unknown — say so.
+  if (!groups) return { lineItems, warnings: block.linePricesIncludeTax ? [TAX_MISMATCH] : [] };
   const rates = groups.map((g) => g.rate);
   const nonZero = rates.filter((r) => r > 0);
   const snap = (r: number): number | null => rates.find((g) => Math.abs(g - r) < 0.05) ?? null;

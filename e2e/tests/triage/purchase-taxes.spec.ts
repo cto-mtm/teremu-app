@@ -44,6 +44,15 @@ test.describe('Purchase taxes (IVA) on a Spanish restaurant', () => {
 
   test('card, header and approve button agree on the printed total; Pulse counts the IVA', async ({ page }, testInfo) => {
     test.slow()
+    // Pin the chart range (#9): on Quarter / Year the tax card would follow
+    // the page tabs; on 4 weeks it opens on its own default quarter.
+    await page.context().addInitScript(() => {
+      try {
+        localStorage.setItem('teremu-range', '4w')
+      } catch {
+        /* no-op */
+      }
+    })
     await page.goto('/')
     await page.getByRole('button', { name: 'Ubicación actual' }).click()
     await page.getByRole('button', { name: 'Añadir ubicación' }).click()
