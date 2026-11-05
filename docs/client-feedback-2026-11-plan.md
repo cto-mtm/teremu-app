@@ -306,6 +306,8 @@ Extract the totals block the document prints, not a rate per line. Spanish factu
 
 **Decided (7): Plaid first, for both markets.** Phase 0 (Luis, not an agent): Plaid quote and sandbox access, plus a per-institution check of Plaid's Spanish coverage for the banks the pilot restaurants hold; Tink stays the second adapter behind the same interface if coverage falls short. Then one agent updates `docs/bank-feeds.md` (provider order, Phase 1 = `plaid.ts` + mock) and starts Phase 1. The "receipt-but-not-paid" direction is in the doc's "Later" list (invoice ↔ transaction ledger) and moves into Phase 3, since it is what the client asked for.
 
+**Re-decided (Luis, 2026-11-05, later the same day):** Phase 1 is a monthly bank statement upload on every plan (Norma 43, Excel, CSV, OFX, PDF; no aggregator) with the three lists (paid but no receipt, receipt but not paid, matched); Plaid becomes Phase 2, Pro / Max only, after Phase 0; cross-location matching is Phase 3. The spec and the 1a / 1b / 1c build list are in `docs/bank-feeds.md`.
+
 ---
 
 ## Decisions (Luis, 2026-11-05)

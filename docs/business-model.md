@@ -150,7 +150,7 @@ Extraction is priced as if every document were read as an image. Digital PDFs (r
 
 ### Bank feeds (Plaid) — reference, not built
 
-Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feeds.md`). **Decision 2026-11-05: Phase 1 is a monthly statement upload instead** (Norma 43 / CSV / Excel / OFX / PDF), which has no provider cost. Parsed formats are $0. A PDF statement read through `llm.ts` costs about the same as a multi-page scan, **~$0.003–0.01 per statement**, so about a cent per account per month.
+Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feeds.md`). **Decision 2026-11-05: Phase 1 is a monthly statement upload instead** (Norma 43 / CSV / Excel / OFX / PDF), which has no provider cost. Parsed formats are $0. A PDF statement read through `llm.ts` costs more than a scan, because every row (150–400 in a busy month) is written back by the model: **~$0.04 a statement typical, ~$0.15 worst case** (`docs/bank-feeds.md`), once per account per month. The logged `llm_usage` will settle the real figure.
 
 **Plaid pay-as-you-go prices (quoted by Luis, 2026-11-05):** Transactions **$0.30 per Item per month**, where an Item is one connected bank login, usually one account for a single restaurant. `/transactions/refresh` (forcing an on-demand pull) is **$0.12 per successful call**. The regular `/transactions/sync` cursor reads are covered by the monthly Item fee, so the refresh charge only applies if we choose to call refresh. These are US pay-as-you-go prices. EU (Spain) pricing and coverage need their own quote (`docs/bank-feeds.md` Phase 0).
 
