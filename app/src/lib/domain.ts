@@ -16,6 +16,7 @@ import {
   prepLaborCost,
   qtyInStockUnit,
   subMultiplier,
+  stockValue,
   SUBCATEGORIES,
 } from '@teremu/shared'
 
@@ -1021,10 +1022,7 @@ export function ingredientSpend(
 
 /** Money currently sitting in the walk-in: Σ qty × last price. */
 export function pantryValue(ingredients: Ingredient[]): number {
-  return ingredients.reduce(
-    (s, i) => s + Math.max(0, i.theoreticalQty) * (i.lastUnitPrice ?? 0),
-    0,
-  )
+  return ingredients.reduce((s, i) => s + stockValue(i.theoreticalQty, i.lastUnitPrice), 0)
 }
 
 // ── Detail-page charts ──────────────────────────────────────────────

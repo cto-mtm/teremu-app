@@ -117,6 +117,10 @@ export const subcategorySchema = z.enum(ALL_SUBCATEGORIES);
 export const isSubcategoryOf = (category: Category, sub: string): sub is Subcategory =>
   (SUBCATEGORIES[category] as readonly string[]).includes(sub);
 
+/** The category a subcategory belongs to (subcategory values are globally unique). */
+export const categoryOf = (sub: Subcategory): Category =>
+  CATEGORIES.find((c) => isSubcategoryOf(c, sub)) ?? "other";
+
 /**
  * THE coercion policy for untrusted pairings, in one place: a
  * subcategory only counts when it genuinely belongs under `category`;

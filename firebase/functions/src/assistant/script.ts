@@ -14,6 +14,13 @@ export const script: MockScript = {
   rentable: [toolCall("getDishCosts", { order: "highestMargin", limit: 5 }), text("Estos son los platos **más rentables**, de mayor margen a menor.")],
   "subido de precio": [toolCall("getPriceChanges", { from: from30, direction: "up", limit: 10 }), text("Estos ingredientes han **subido** de precio en los últimos 30 días.")],
   tomate: [toolCall("searchIngredients", { text: "tomate" }), text("El tomate está a su último precio registrado; ha **subido** respecto al anterior.")],
+  vinos: [toolCall("listIngredientsByCategory", { subcategory: "wine" }), text("Tienes estos **vinos** en la despensa, con su stock y el valor total.")],
+  wines: [toolCall("listIngredientsByCategory", { subcategory: "wine" }), text("These are the **wines** in your pantry, with stock and total value.")],
+  // Category-only path (alcohol = wine + beer + spirits); the key is a prefix so the accent does not matter.
+  "bebidas alcoh": [toolCall("listIngredientsByCategory", { category: "alcohol" }), text("Estas son tus **bebidas alcohólicas**: vinos, cervezas y destilados.")],
+  "sin categor": [toolCall("listIngredientsByCategory", { category: "other" }), text("Estos ingredientes no tienen categoría (cuentan como «otros»).")],
+  "toda la despensa": [toolCall("listIngredientsByCategory", {}), text("Esta es toda tu despensa, con el valor del stock.")],
+  cervezas: [toolCall("listIngredientsByCategory", { subcategory: "beer", inStockOnly: true }), text("Estas son las **cervezas** que tienes en stock.")],
   facturas: [toolCall("getRecentInvoices", {}), text("Estas son las últimas facturas aprobadas.")],
   invoices: [toolCall("getRecentInvoices", {}), text("These are the latest approved invoices.")],
   proveedores: [toolCall("getVendors", { limit: 10 }), text("Estos son tus proveedores por gasto total.")],

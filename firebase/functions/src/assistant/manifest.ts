@@ -111,8 +111,10 @@ export const manifest = {
   // five handoffs plus the openScreen enums (every screen, sheet, tab and
   // Settings card the support answers can open); the package default of
   // 16k is sized for a smaller tool set, so the budget is raised here and
-  // still asserted at startup.
-  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 18_000 },
+  // still asserted at startup. Raised to 19k with listIngredientsByCategory
+  // (17.9k used then), leaving room for the tax / beverage-cost rows
+  // planned next (docs/client-feedback-2026-11-plan.md §5).
+  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 19_000 },
   tools,
 } satisfies Manifest;
 

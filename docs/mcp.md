@@ -93,6 +93,7 @@ decision does not block step 1 of the rollout.
 | Row | Expose | Notes |
 |---|---|---|
 | `searchIngredients` | yes | |
+| `listIngredientsByCategory` | yes | count + stock value on the first row; rows capped by the output limit |
 | `getPriceChanges` | yes | |
 | `getDishCosts` | yes | |
 | `getRecentInvoices` | yes | approved only, as today |

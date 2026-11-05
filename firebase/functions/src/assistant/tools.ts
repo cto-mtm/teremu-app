@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { card, type ToolRow } from "@mtmcya/assistant";
-import { categorySchema, normalizeName, settingsCardSchema, unitSchema } from "@teremu/shared";
+import { categorySchema, normalizeName, pairSubcategory, settingsCardSchema, subcategorySchema, unitSchema } from "@teremu/shared";
 import { dishCosts } from "./code/dishCost.js";
 import { priceChanges } from "./code/priceChange.js";
 import { invoiceLines } from "./code/invoiceLines.js";
@@ -8,6 +8,7 @@ import { vendors } from "./code/vendors.js";
 import { getCounts } from "./code/counts.js";
 import { getAppHelp } from "./code/appHelp.js";
 import { getRestaurantListing } from "./code/listing.js";
+import { ingredientsByCategory } from "./code/byCategory.js";
 
 /**
  * The assistant's capabilities, as data. Each row is a `query` the engine
@@ -33,15 +34,38 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // constant because the raw character is invisible in editors/diffs.
 const PREFIX_END = '\uf8ff';
 
+/** A stored category, or "other" for docs written before categories existed. */
+const categoryOrOther = categorySchema.catch("other");
+
 const IngredientRow = z.object({
   id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "ingredient" })),
   name: z.string().meta(card({ label: { es: "Ingrediente", en: "Ingredient" } })),
   unit: z.string().meta(card({ label: { es: "Unidad", en: "Unit" } })),
+  category: categorySchema.meta(card({ label: { es: "Categoría", en: "Category" }, format: "badge" })),
+  subcategory: subcategorySchema.nullable().meta(card({ label: { es: "Tipo", en: "Kind" }, format: "badge" })),
   price: z.number().nullable().meta(card({ label: { es: "Precio", en: "Price" }, format: "money" })),
   prevPrice: z.number().nullable().meta(card({ label: { es: "Anterior", en: "Previous" }, format: "money" })),
   vendor: z.string().nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
   stock: z.number().meta(card({ label: { es: "Stock", en: "Stock" }, format: "number" })),
 });
+
+/** A pantry ingredient in a category listing (listIngredientsByCategory).
+ *  `value` = stock × last price. The first row alone carries the hidden
+ *  aggregates over EVERY match (rows shown are capped): the card stays a
+ *  table, the model reads the true count and stock value. */
+export const CategoryIngredientRow = z.object({
+  id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "ingredient" })),
+  name: z.string().max(60).meta(card({ label: { es: "Ingrediente", en: "Ingredient" } })),
+  subcategory: subcategorySchema.nullable().meta(card({ label: { es: "Tipo", en: "Kind" }, format: "badge" })),
+  stock: z.number().meta(card({ label: { es: "Stock", en: "Stock" }, format: "number" })),
+  unit: z.string().meta(card({ label: { es: "Unidad", en: "Unit" } })),
+  price: z.number().nullable().meta(card({ label: { es: "Último precio", en: "Last price" }, format: "money" })),
+  value: z.number().nullable().meta(card({ label: { es: "Valor stock", en: "Stock value" }, format: "money" })),
+  vendor: z.string().max(40).nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  matchCount: z.number().optional().describe("First row only: how many ingredients match in total").meta(card({ hidden: true })),
+  totalValue: z.number().optional().describe("First row only: stock value of every match").meta(card({ hidden: true })),
+});
+export type CategoryIngredientRowT = z.infer<typeof CategoryIngredientRow>;
 
 export const DishCostRow = z.object({
   id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "dish" })),
@@ -223,17 +247,42 @@ export const tools: ToolRow[] = [
       ],
       orderBy: ["nameKey", "asc"],
       limit: 20,
-      map: (d) => ({
-        id: d.id,
-        name: String(d.name ?? ""),
-        unit: String(d.unit ?? ""),
-        price: num(d.lastUnitPrice),
-        prevPrice: num(d.prevUnitPrice),
-        vendor: str(d.lastVendorName),
-        stock: num(d.theoreticalQty) ?? 0,
-      }),
+      map: (d) => {
+        // Pre-category docs are "other" (ingredientDocSchema's .catch); a
+        // subcategory that does not pair with the category is null
+        // (pairSubcategory, the same rule as listIngredientsByCategory).
+        const category = categoryOrOther.parse(d.category);
+        return {
+          id: d.id,
+          name: String(d.name ?? ""),
+          unit: String(d.unit ?? ""),
+          category,
+          subcategory: pairSubcategory(category, str(d.subcategory)),
+          price: num(d.lastUnitPrice),
+          prevPrice: num(d.prevUnitPrice),
+          vendor: str(d.lastVendorName),
+          stock: num(d.theoreticalQty) ?? 0,
+        };
+      },
     },
     output: z.array(IngredientRow),
+  },
+  {
+    // Code, not query: count and stock value aggregate every match, and
+    // pre-category docs read as "other" (code/byCategory.ts).
+    kind: "code",
+    name: "listIngredientsByCategory",
+    label: { es: "Ingredientes por categoría", en: "Ingredients by category" },
+    description:
+      "Count and list pantry ingredients of a category or subcategory, with stock, price, vendor and stock value: 'cuántos vinos tenemos', 'qué cervezas hay', 'how many wines'.",
+    permission: "pantry:read",
+    input: z.object({
+      category: categorySchema.optional().describe("Omit for the whole pantry"),
+      subcategory: subcategorySchema.optional().describe("Implies its category"),
+      inStockOnly: z.boolean().optional().describe("Only stock > 0"),
+    }),
+    output: z.array(CategoryIngredientRow),
+    execute: ingredientsByCategory,
   },
   {
     kind: "code",
