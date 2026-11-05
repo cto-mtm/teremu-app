@@ -5,7 +5,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
 export interface RecipeLine {
-  /** Name of an EXISTING ingredient or prep — the editor's select lists both. */
+  /** Name of an EXISTING ingredient or prep — the editor's picker lists both. */
   ingredient: string
   qty: number
   /** Spanish unit LABEL (common.unit.*) when not the default, e.g. 'ml' of a prep in L. */
@@ -73,24 +73,37 @@ export async function createPrep(page: Page, data: PrepData): Promise<void> {
   await expect(dishCard(page, data.name)).toBeVisible()
 }
 
-async function fillRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
-  for (const [i, line] of recipe.entries()) {
-    await page.getByRole('button', { name: '+ Añadir ingrediente' }).click()
+/**
+ * The tap-to-add flow: "+ Añadir ingredientes" opens the picker, each
+ * component is one tap (searched first, so it is on screen), then
+ * "N seleccionados · Continuar" turns them into rows that only ask for
+ * qty (focused on the first) and, when not the stock unit, a unit.
+ */
+export async function fillRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
+  if (!recipe.length) return
+  await page.getByRole('button', { name: '+ Añadir ingredientes' }).click()
+  const picker = page.getByRole('dialog', { name: 'Añadir ingredientes' })
+  await expect(picker).toBeVisible()
 
-    // One select + one qty input per recipe line, in DOM order.
-    const picker = page.locator('select').filter({ hasText: 'Elige un ingrediente…' }).nth(i)
-    // The option label carries the live price ("Tomate ($2,15/kg)"), which
-    // changes as invoices are approved — so match the option by its text
-    // and select by the value it carries, never by a formatted label.
-    const value = await picker.locator('option', { hasText: line.ingredient }).first().getAttribute('value')
-    expect(value, `ingredient "${line.ingredient}" offered in the recipe picker`).toBeTruthy()
-    await picker.selectOption(value!)
+  const search = picker.getByPlaceholder('Buscar ingrediente o preparación…')
+  for (const line of recipe) {
+    await search.fill(line.ingredient)
+    // The row's name span is exactly the ingredient / prep name.
+    const row = picker.getByRole('button').filter({ has: page.getByText(line.ingredient, { exact: true }) }).first()
+    await row.click()
+    await expect(row).toHaveAttribute('aria-pressed', 'true')
+  }
+  await search.fill('')
+  const n = recipe.length
+  await picker.getByRole('button', { name: `${n} ${n === 1 ? 'seleccionado' : 'seleccionados'} · Continuar` }).click()
+  await expect(picker).toBeHidden()
 
-    await page.getByPlaceholder('cant.').nth(i).fill(String(line.qty))
-    if (line.unit) {
-      // The line's own unit select sits in the same row as its picker.
-      await picker.locator('xpath=..').getByLabel('Unidad', { exact: true }).selectOption({ label: line.unit })
-    }
+  // One row per pick, in tap order, the first qty focused.
+  await expect(page.getByPlaceholder('cant.').first()).toBeFocused()
+  for (const line of recipe) {
+    const row = page.getByRole('group', { name: line.ingredient, exact: true })
+    await row.getByPlaceholder('cant.').fill(String(line.qty))
+    if (line.unit) await row.getByLabel('Unidad', { exact: true }).selectOption({ label: line.unit })
   }
 }
 

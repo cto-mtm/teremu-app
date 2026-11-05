@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAssistant } from '@mtmcya/assistant/vue'
@@ -12,10 +12,11 @@ import { useListingStore } from '../stores/listing'
 import { useSettingsStore } from '../stores/settings'
 import { actualMarginPct, recipesUsing } from '../lib/domain'
 import { compatibleUnits } from '../lib/units'
-import { CATEGORIES, type Category, type MenuItem, type RecipeLine, type Unit } from '../lib/types'
+import type { MenuItem, RecipeLine, Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import MenuScanWizard from '../components/MenuScanWizard.vue'
 import PageLoader from '../components/PageLoader.vue'
+import RecipePickerSheet from '../components/RecipePickerSheet.vue'
 
 /**
  * Menu Margin Mapping — every dish costed from this week's rolling
@@ -119,8 +120,13 @@ const name = ref('')
 const price = ref('')
 const target = ref('70')
 const prepMin = ref('')
-const recipe = ref<RecipeLine[]>([])
+/** A line being edited: qty stays blank ('') until typed. */
+type DraftLine = Omit<RecipeLine, 'qty'> & { qty: number | '' }
+const recipe = ref<DraftLine[]>([])
 const busy = ref(false)
+// The component picker over the editor (declared before the deep-link
+// watch below opens the editor during setup).
+const pickerOpen = ref(false)
 
 // Deep link: /menu?edit=<id> opens the dish editor (used by the
 // Pulse matrix dots and margin alerts).
@@ -154,11 +160,10 @@ useQueryAction('sheet', {
 
 function closeEditor(): void {
   editing.value = null
+  pickerOpen.value = false
   if (route.query.edit) void router.replace({ query: {} })
 }
 
-/** Other active items usable as sub-recipes (excluding the one open):
- * preps first — that is what they are for — then dishes. */
 /** Archived dishes or preps of the open tab — restored from their page. */
 const archivedRows = computed(() =>
   kitchen.archivedMenuItems
@@ -167,82 +172,90 @@ const archivedRows = computed(() =>
 )
 const showArchived = ref(false)
 
-const notOpen = (m: MenuItem) => editing.value === 'new' || m.id !== editing.value?.id
-const prepChoices = computed(() => kitchen.preps.filter(notOpen))
-const dishChoices = computed(() => kitchen.dishes.filter(notOpen))
-
 /** The item a sub-recipe line points at. */
-const subOf = (line: RecipeLine): MenuItem | undefined =>
+const subOf = (line: { subItemId?: string }): MenuItem | undefined =>
   line.subItemId ? menuMap.value.get(line.subItemId) : undefined
 
-/** Encode a line's component for the single select. */
-function lineValue(line: RecipeLine): string {
-  if (line.subItemId) return `sub:${line.subItemId}`
-  if (line.ingredientId) return `ing:${line.ingredientId}`
-  return ''
+const settings = useSettingsStore()
+
+// ── Component picker (RecipePickerSheet) ────────────────────────
+// "+ Añadir ingredientes" opens it to tap several at once; tapping a
+// line's name opens it to swap that one component.
+const pickerMode = ref<'add' | 'change'>('add')
+const changing = ref<number | null>(null)
+
+/** A line's component as a picker key: ing:<id> / sub:<id>. */
+const lineKey = (line: DraftLine): string =>
+  line.subItemId ? 'sub:' + line.subItemId : line.ingredientId ? 'ing:' + line.ingredientId : ''
+const lineName = (line: DraftLine): string =>
+  (line.subItemId ? subOf(line)?.name : line.ingredientId ? kitchen.ingredientMap.get(line.ingredientId)?.name : '') ?? ''
+const currentKey = computed(() => (changing.value !== null && recipe.value[changing.value] ? lineKey(recipe.value[changing.value]!) : ''))
+const pickerExclude = computed(() => recipe.value.map(lineKey).filter((k) => k && k !== currentKey.value))
+
+function openAdd(): void {
+  pickerMode.value = 'add'
+  changing.value = null
+  focusBack = null
+  pickerOpen.value = true
+}
+function openChange(index: number): void {
+  pickerMode.value = 'change'
+  changing.value = index
+  focusBack = index
+  pickerOpen.value = true
 }
 
-/** Decode the pick: ingredient, sub-recipe, or inline quick-create. */
-function onPick(line: RecipeLine, index: number, event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
-  if (value === '__create__') {
-    line.ingredientId = undefined
-    line.subItemId = undefined
-    creatingFor.value = index
-    return
-  }
-  if (value.startsWith('sub:')) {
-    line.subItemId = value.slice(4)
+// Change mode hands focus back to the line's name button when it closes.
+const lineButtons: (HTMLButtonElement | null)[] = []
+let focusBack: number | null = null
+watch(pickerOpen, async (isOpen) => {
+  if (isOpen || focusBack === null) return
+  const i = focusBack
+  focusBack = null
+  await nextTick()
+  lineButtons[i]?.focus()
+})
+
+/** A line with a component but no usable quantity — would be dropped on save. */
+const lineInvalid = (line: DraftLine): boolean => !!lineKey(line) && !(Number(line.qty) > 0)
+const missingQty = computed(() => recipe.value.some(lineInvalid))
+
+/** Point a line at a picked component, with its natural unit. */
+function applyKey(line: DraftLine, key: string): void {
+  if (key.startsWith('sub:')) {
+    line.subItemId = key.slice(4)
     line.ingredientId = undefined
     // A prep is used by an amount of its yield (ml of a stock); anything
     // without a yield by portions.
     line.unit = subOf(line)?.yield?.unit
     return
   }
-  if (value.startsWith('ing:')) {
-    line.ingredientId = value.slice(4)
-    line.subItemId = undefined
-    const ing = kitchen.ingredientMap.get(line.ingredientId)
-    if (ing) line.unit = ing.unit
-    return
-  }
-  line.ingredientId = undefined
+  line.ingredientId = key.slice(4)
   line.subItemId = undefined
+  line.unit = kitchen.ingredientMap.get(line.ingredientId)?.unit // the stock unit
 }
 
-// ── Inline ingredient quick-create (cold-start flow) ────────────
-const settings = useSettingsStore()
-const creatingFor = ref<number | null>(null)
-const newIngName = ref('')
-const newIngUnit = ref<Unit>('kg')
-const newIngCategory = ref<Category>('other')
-const newIngBusy = ref(false)
-
-async function confirmCreateIngredient(): Promise<void> {
-  if (creatingFor.value === null) return
-  newIngBusy.value = true
-  const created = await kitchen.addIngredient(
-    newIngName.value.trim(),
-    newIngUnit.value,
-    newIngCategory.value,
-  )
-  newIngBusy.value = false
-  if (created) {
-    const line = recipe.value[creatingFor.value]
-    if (line) {
-      line.ingredientId = created.id
-      line.subItemId = undefined
-      line.unit = created.unit
-    }
-    creatingFor.value = null
-    newIngName.value = ''
-  } else {
-    alert(kitchen.error?.includes('exists') ? t('menu.editor.ingredientExists') : t('menu.editor.ingredientFailed'))
+// Each line's qty input, so Continue can focus the first new one.
+const qtyInputs: (HTMLInputElement | null)[] = []
+async function addLines(keys: string[]): Promise<void> {
+  const first = recipe.value.length
+  for (const key of keys) {
+    const line: DraftLine = { qty: '' }
+    applyKey(line, key)
+    recipe.value.push(line)
   }
+  await nextTick()
+  qtyInputs[first]?.focus()
+}
+function changeLine(key: string): void {
+  const line = changing.value !== null ? recipe.value[changing.value] : undefined
+  if (line && key !== lineKey(line)) applyKey(line, key)
+  changing.value = null
 }
 
 function openEditor(item: MenuItem | 'new'): void {
   editing.value = item
+  pickerOpen.value = false
   if (item === 'new') {
     kind.value = tab.value === 'preps' ? 'prep' : 'dish'
     yieldQty.value = ''
@@ -270,7 +283,9 @@ function openEditor(item: MenuItem | 'new'): void {
 }
 
 const isPrep = computed(() => kind.value === 'prep')
-const canSave = computed(() => !!name.value.trim() && (!isPrep.value || Number(yieldQty.value) > 0))
+const canSave = computed(
+  () => !!name.value.trim() && (!isPrep.value || Number(yieldQty.value) > 0) && !missingQty.value,
+)
 
 async function save(): Promise<void> {
   busy.value = true
@@ -286,11 +301,11 @@ async function save(): Promise<void> {
       // Omitted when blank/0 — PUT replaces the doc, so the field clears.
       ...(Number(prepMin.value) > 0 ? { prepMinutes: Number(prepMin.value) } : {}),
       recipe: recipe.value
-        .filter((r) => (r.ingredientId || r.subItemId) && r.qty > 0)
+        .filter((r) => (r.ingredientId || r.subItemId) && Number(r.qty) > 0)
         .map((r) => ({
           ...(r.ingredientId ? { ingredientId: r.ingredientId } : {}),
           ...(r.subItemId ? { subItemId: r.subItemId } : {}),
-          qty: r.qty,
+          qty: Number(r.qty),
           // A sub line keeps its unit only when the sub has a yield to measure.
           ...(r.unit && (r.ingredientId || subOf(r)?.yield) ? { unit: r.unit } : {}),
         })),
@@ -572,38 +587,35 @@ async function save(): Promise<void> {
             <div class="text-xs text-smoke">
               {{ isPrep ? t('menu.editor.ingredientsPerBatch') : t('menu.editor.ingredientsPerPlate') }}
             </div>
-            <div v-for="(line, i) in recipe" :key="i" class="space-y-2">
-              <div class="flex items-center gap-2">
-              <select :value="lineValue(line)" class="input flex-1" @change="onPick(line, i, $event)">
-                <option value="">{{ t('menu.editor.selectIngredient') }}</option>
-                <option value="__create__">{{ t('menu.editor.createNew') }}</option>
-                <optgroup v-if="prepChoices.length" :label="t('menu.editor.groupPreps')">
-                  <option v-for="sub in prepChoices" :key="sub.id" :value="'sub:' + sub.id">
-                    {{ sub.name }}
-                  </option>
-                </optgroup>
-                <optgroup v-if="dishChoices.length" :label="t('menu.editor.groupSubs')">
-                  <option v-for="sub in dishChoices" :key="sub.id" :value="'sub:' + sub.id">
-                    {{ sub.name }}
-                  </option>
-                </optgroup>
-                <optgroup :label="t('menu.editor.groupIngredients')">
-                  <option
-                    v-for="ing in kitchen.ingredients.filter((i) => !i.archived || i.id === line.ingredientId)"
-                    :key="ing.id"
-                    :value="'ing:' + ing.id"
-                  >
-                    {{ ing.name }} ({{ n(ing.lastUnitPrice ?? 0, 'currency') }}/{{ t('common.unit.' + ing.unit) }})
-                  </option>
-                </optgroup>
-              </select>
+            <div
+              v-for="(line, i) in recipe"
+              :key="i"
+              role="group"
+              :aria-label="lineName(line) || t('menu.editor.selectIngredient')"
+              class="flex items-center gap-2"
+            >
+              <!-- Tap the name to swap the component (same picker, one tap) -->
+              <button
+                :ref="(el) => (lineButtons[i] = el as HTMLButtonElement | null)"
+                class="input min-w-0 flex-1 truncate text-left"
+                :class="lineName(line) ? '' : 'text-smoke'"
+                :title="t('menu.editor.changeIngredient')"
+                @click="openChange(i)"
+              >
+                {{ lineName(line) || t('menu.editor.selectIngredient') }}
+              </button>
               <input
+                :ref="(el) => (qtyInputs[i] = el as HTMLInputElement | null)"
                 v-model.number="line.qty"
                 type="number"
                 inputmode="decimal"
                 step="0.01"
+                min="0"
                 class="input w-20 text-center"
+                :class="lineInvalid(line) ? '!border-coral' : ''"
+                :aria-invalid="lineInvalid(line)"
                 :placeholder="t('menu.editor.qtyPlaceholder')"
+                :aria-label="t('menu.editor.qtyLabel')"
               />
               <!-- Recipe unit: anything convertible to the stock unit
                    (g for an ingredient bought in kg, ml for L, …) -->
@@ -635,49 +647,41 @@ async function save(): Promise<void> {
               <span v-else-if="line.subItemId" class="w-24 text-center text-xs text-smoke">
                 {{ t('menu.editor.portions') }}
               </span>
-              </div>
-
-              <!-- Inline quick-create: name + unit + category, no modal -->
-              <div
-                v-if="creatingFor === i"
-                class="flex flex-wrap items-center gap-2 rounded-xl bg-ember-50 p-2"
+              <button
+                class="flex h-9 w-7 shrink-0 items-center justify-center text-smoke hover:text-coral-600"
+                :aria-label="t('menu.editor.removeLine', { name: lineName(line) || t('menu.editor.selectIngredient') })"
+                @click="recipe.splice(i, 1)"
               >
-                <input
-                  v-model="newIngName"
-                  class="input min-w-32 flex-1"
-                  :placeholder="t('common.label.ingredientName')"
-                />
-                <select v-model="newIngUnit" class="input w-auto" :aria-label="t('common.label.unit')">
-                  <option v-for="u in settings.unitChoices" :key="u" :value="u">{{ t('common.unit.' + u) }}</option>
-                </select>
-                <select v-model="newIngCategory" class="input w-auto" :aria-label="t('common.filter.allCategories')">
-                  <option v-for="c in CATEGORIES" :key="c" :value="c">{{ t('common.category.' + c) }}</option>
-                </select>
-                <button
-                  class="btn-herb px-3 py-2 text-xs"
-                  :disabled="newIngBusy || !newIngName.trim()"
-                  @click="confirmCreateIngredient"
-                >
-                  {{ newIngBusy ? t('common.action.saving') : t('menu.editor.createConfirm') }}
-                </button>
-                <button class="text-xs text-smoke hover:text-ink" @click="creatingFor = null">
-                  {{ t('common.action.cancel') }}
-                </button>
-              </div>
+                ✕
+              </button>
             </div>
-            <button class="btn-ghost w-full" @click="recipe.push({ ingredientId: '', qty: 0 })">
+            <!-- One picker for any number of components: tap, tap, tap, Continue -->
+            <BaseButton :variant="recipe.length ? 'ghost' : 'primary'" class="w-full" @click="openAdd">
               + {{ t('menu.editor.addIngredient') }}
-            </button>
+            </BaseButton>
             <div v-if="kitchen.pantry.length === 0" class="text-xs text-smoke">
               {{ t('menu.editor.noIngredientsHint') }}
             </div>
           </div>
 
+          <p v-if="missingQty" class="text-xs text-coral-600" role="status">{{ t('menu.editor.qtyMissing') }}</p>
           <BaseButton variant="herb" class="w-full py-3" :disabled="busy || !canSave" @click="save">
             {{ busy ? t('common.action.saving') : t('common.action.save') }}
           </BaseButton>
         </div>
       </div>
     </Transition>
+
+    <!-- Over the editor: tap-to-add ingredients / preps, or swap one line's -->
+    <RecipePickerSheet
+      v-model="pickerOpen"
+      :mode="pickerMode"
+      :dish-name="name"
+      :item-id="editing && editing !== 'new' ? editing.id : undefined"
+      :exclude-keys="pickerExclude"
+      :current="currentKey"
+      @add="addLines"
+      @pick="changeLine"
+    />
   </div>
 </template>

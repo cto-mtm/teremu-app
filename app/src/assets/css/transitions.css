@@ -196,3 +196,32 @@
     transition: none;
   }
 }
+
+/* Recipe 8 — recipe component picker (RecipePickerSheet, over the
+   Menu editor). The backdrop fades; the full-height panel rises 24px
+   into place. Reduced motion: it simply appears. */
+.picker-sheet-enter-active,
+.picker-sheet-leave-active,
+.picker-sheet-enter-active .picker-sheet-panel,
+.picker-sheet-leave-active .picker-sheet-panel {
+  transition:
+    transform 260ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 260ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.picker-sheet-enter-from,
+.picker-sheet-leave-to {
+  opacity: 0;
+}
+.picker-sheet-enter-from .picker-sheet-panel,
+.picker-sheet-leave-to .picker-sheet-panel {
+  transform: translateY(24px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picker-sheet-enter-active,
+  .picker-sheet-leave-active,
+  .picker-sheet-enter-active .picker-sheet-panel,
+  .picker-sheet-leave-active .picker-sheet-panel {
+    transition: none;
+  }
+}

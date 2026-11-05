@@ -10,7 +10,7 @@
 import { test, expect } from '../../fixtures'
 import { unique } from '../../flows/data'
 import { createIngredient } from '../../flows/pantry.flow'
-import { createDish, dishCard } from '../../flows/menu.flow'
+import { createDish, dishCard, fillRecipe } from '../../flows/menu.flow'
 
 test.describe('Dish margins', () => {
   test('costs a dish from its recipe and flags it against the target', async ({ page }, testInfo) => {
@@ -69,5 +69,41 @@ test.describe('Dish margins', () => {
     const card = dishCard(page, dish)
     await expect(card).toContainText(/17,5\s%/)
     await expect(card).toContainText('●')
+  })
+
+  test("changes a line's ingredient through the same picker, unit reset to the new stock unit", async ({ page }, testInfo) => {
+    const flour = unique(testInfo, 'Harina de trigo')
+    const milk = unique(testInfo, 'Leche entera')
+    const dish = unique(testInfo, 'Bechamel suelta')
+
+    await createIngredient(page, { name: flour, unit: 'kg', price: 3, stock: 10 })
+    await createIngredient(page, { name: milk, unit: 'L', price: 2, stock: 10 })
+
+    await page.goto('/menu')
+    await page.getByRole('button', { name: '+ Plato' }).click()
+    await page.getByPlaceholder('Nombre del plato').fill(dish)
+    await page.getByLabel(/Precio en carta/).fill('10')
+    // Tap-to-add one ingredient, measured in grams.
+    await fillRecipe(page, [{ ingredient: flour, qty: 500, unit: 'g' }])
+
+    // Tap the line's name: the picker opens in change mode; one tap swaps it.
+    await page.getByRole('group', { name: flour, exact: true }).getByRole('button', { name: flour }).click()
+    const picker = page.getByRole('dialog', { name: 'Cambiar ingrediente' })
+    await expect(picker).toBeVisible()
+    await picker.getByPlaceholder('Buscar ingrediente o preparación…').fill(milk)
+    await picker.getByRole('button').filter({ has: page.getByText(milk, { exact: true }) }).first().click()
+    await expect(picker).toBeHidden()
+
+    // Same line, now milk, its unit back to the stock unit (L, not g).
+    await expect(page.getByRole('group', { name: flour, exact: true })).toHaveCount(0)
+    const row = page.getByRole('group', { name: milk, exact: true })
+    await expect(row.getByRole('button', { name: milk })).toBeFocused()
+    await expect(row.getByLabel('Unidad', { exact: true })).toHaveValue('L')
+    await row.getByPlaceholder('cant.').fill('0.5')
+
+    // 0.5 L × 2 €/L = 1 € plate cost.
+    await page.getByRole('button', { name: 'Guardar' }).click()
+    await expect(page.getByRole('heading', { name: 'Nuevo plato' })).toBeHidden()
+    await expect(dishCard(page, dish)).toContainText('1,00')
   })
 })

@@ -78,7 +78,16 @@ this ingredient"), preps are included — that is the point.
   prep mode.
 - **Editor**: a *Plato / Preparación* switch at the top. Prep mode swaps price and
   target margin for *Rinde* (qty + unit), labels say "per batch". The component picker
-  lists *Preparaciones* first, then other dishes, then ingredients. A line on a prep
+  (`RecipePickerSheet.vue` over `IngredientPicker.vue`, full height on phones) is
+  searchable and lists *Sugerencias* on top (ingredients sharing a word with the
+  recipe's name, then the most used — `recipeSuggestions`), then *Preparaciones*, then
+  other dishes, then ingredients; the item being edited and anything that already uses
+  it (`recipeDependents`, so no cycle) are left out. "+ Añadir ingredientes" is
+  tap-to-add: tap any number of rows, "N seleccionados · Continuar" adds one line each
+  with the stock / yield unit preselected and focus on the first qty. Tapping a line's
+  name opens the same picker in *change* mode (one tap swaps the component and resets
+  its unit). "Crear «…»" (a new pantry ingredient) sits under a search with no exact
+  match. A line with a component but no qty blocks Save until filled or removed. A line on a prep
   gets a unit select (units compatible with the yield, defaulting to it); a line on a
   dish keeps "portions".
 - **Detail page** for a prep: yield, batch cost, cost per unit, the dishes that use it

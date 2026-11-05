@@ -759,6 +759,35 @@ export function suggestIngredients(
     .slice(0, top)
 }
 
+/** The recipe editor picker's "Sugerencias": live ingredients a dish
+ * called `dishName` probably uses — a word of the name shares its first
+ * four letters with a word of the ingredient ("Salmón con arroz" →
+ * "Arroz bomba") — then the ones most recipes already use. Ids in
+ * `exclude` (lines already on the recipe) are left out; at most `top`. */
+export function recipeSuggestions(
+  dishName: string,
+  menuItems: MenuItem[],
+  ingredients: Ingredient[],
+  exclude: ReadonlySet<string> = new Set(),
+  top = 6,
+): Ingredient[] {
+  const live = ingredients.filter((i) => !i.archived && !exclude.has(i.id))
+  const stems = (s: string) => foldName(s).split(' ').filter((w) => w.length >= 4).map((w) => w.slice(0, 4))
+  const dishStems = new Set(stems(dishName))
+  const byName = dishStems.size ? live.filter((i) => stems(i.name).some((s) => dishStems.has(s))) : []
+
+  const uses = new Map<string, number>()
+  for (const m of menuItems) {
+    if (!m.active) continue
+    for (const id of new Set(m.recipe.map((r) => r.ingredientId).filter(Boolean))) uses.set(id!, (uses.get(id!) ?? 0) + 1)
+  }
+  const byUse = live
+    .filter((i) => uses.has(i.id))
+    .sort((a, b) => uses.get(b.id)! - uses.get(a.id)! || a.name.localeCompare(b.name))
+
+  return [...new Map([...byName, ...byUse].map((i) => [i.id, i])).values()].slice(0, top)
+}
+
 /** Likely duplicate pairs in the pantry: live, same category, names at
  * least 0.8 alike (the listing importer's bar). Each pair once, closest
  * first; `a` sorts before `b` by name. */
@@ -834,6 +863,22 @@ export function recipesUsing(
   return menuItems
     .filter((m) => m.active)
     .flatMap((m) => m.recipe.filter(hits).map((r) => ({ item: m, qty: r.qty, unit: r.unit })))
+}
+
+/** Ids of every active item that uses `id`, directly or through other
+ * sub-recipes — offering one of them as a sub-recipe of `id` would make
+ * a cycle (the recipe editor's picker leaves them out). */
+export function recipeDependents(menuItems: MenuItem[], id: string): Set<string> {
+  const seen = new Set<string>()
+  const queue = [id]
+  while (queue.length) {
+    for (const { item } of recipesUsing(menuItems, { subItemId: queue.pop()! })) {
+      if (seen.has(item.id) || item.id === id) continue
+      seen.add(item.id)
+      queue.push(item.id)
+    }
+  }
+  return seen
 }
 
 // ── Production planning (events / catering) ─────────────────────────

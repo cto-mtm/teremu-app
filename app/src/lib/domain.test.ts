@@ -16,6 +16,8 @@ import {
   valueNote,
   receiptsForIngredient,
   reconcileDeliveryNotes,
+  recipeDependents,
+  recipeSuggestions,
   suggestIngredients,
   unusedIngredients,
 } from './domain'
@@ -446,6 +448,42 @@ describe('suggestIngredients', () => {
 
   it('returns nothing below the floor', () => {
     expect(suggestIngredients('Salmon fillet', 'meat', pantry)).toEqual([])
+  })
+})
+
+describe('recipeDependents', () => {
+  const item = (id: string, subs: string[], active = true) =>
+    ({ id, name: id, price: 0, targetMarginPct: 0, active, recipe: subs.map((subItemId) => ({ subItemId, qty: 1 })) }) as MenuItem
+
+  it('collects direct and transitive users, skips inactive ones and survives a cycle', () => {
+    // stock ← sauce ← dish ← menu; old (inactive) uses stock; loop ↔ stock.
+    const items = [item('stock', ['loop']), item('sauce', ['stock']), item('dish', ['sauce']), item('menu', ['dish']), item('old', ['stock'], false), item('loop', ['stock']), item('other', [])]
+    expect([...recipeDependents(items, 'stock')].sort()).toEqual(['dish', 'loop', 'menu', 'sauce'])
+    expect(recipeDependents(items, 'other').size).toBe(0)
+  })
+})
+
+describe('recipeSuggestions', () => {
+  const pantry = [
+    pantryIng('rice', 'Arroz bomba'),
+    pantryIng('salmon', 'Salmón noruego'),
+    pantryIng('oil', 'Aceite de oliva'),
+    pantryIng('salt', 'Sal'),
+    pantryIng('old', 'Arroz largo', { archived: true }),
+  ]
+  const dish = (id: string, ids: string[], active = true) =>
+    ({ id, name: id, price: 10, targetMarginPct: 70, active, recipe: ids.map((ingredientId) => ({ ingredientId, qty: 1 })) }) as MenuItem
+  const menu = [dish('a', ['oil', 'salt', 'oil']), dish('b', ['salt']), dish('c', ['oil', 'salt']), dish('gone', ['rice'], false)]
+
+  it('puts name matches first, then the most used, never archived or excluded', () => {
+    const got = recipeSuggestions('Salmón con arroz', menu, pantry).map((i) => i.id)
+    expect(got).toEqual(['rice', 'salmon', 'salt', 'oil'])
+    expect(recipeSuggestions('Salmón con arroz', menu, pantry, new Set(['salt', 'rice'])).map((i) => i.id)).toEqual(['salmon', 'oil'])
+  })
+
+  it('falls back to the most used for an unnamed dish, capped at top', () => {
+    expect(recipeSuggestions('', menu, pantry, new Set(), 1).map((i) => i.id)).toEqual(['salt'])
+    expect(recipeSuggestions('', [], pantry)).toEqual([])
   })
 })
 
