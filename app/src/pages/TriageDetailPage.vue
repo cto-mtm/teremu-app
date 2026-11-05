@@ -15,6 +15,8 @@ import { CURRENCIES, DEFAULT_CURRENCY, invoiceTextSchema } from '../lib/schemas'
 import type { ApprovalMoney, Currency, FxDecision, LineItem, Unit, DocType } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
+import ImageLightbox from '../components/ImageLightbox.vue'
+import { useZoomPan } from '../composables/useZoomPan'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
 
 /**
@@ -249,6 +251,21 @@ watch(
 onUnmounted(() => {
   if (imageUrl.value) URL.revokeObjectURL(imageUrl.value)
 })
+
+// Zoom (docs/client-feedback-2026-11-plan.md §3): pinch inline on touch,
+// tap for the full-screen lightbox. A tap that ended a pinch/pan is not
+// an "open".
+const inlineBox = ref<HTMLElement | null>(null)
+const zoomButton = ref<HTMLButtonElement | null>(null)
+const inlineZoom = useZoomPan(inlineBox, { mode: 'inline' })
+const lightboxOpen = ref(false)
+watch(imageUrl, () => inlineZoom.reset())
+function openLightbox(e: MouseEvent): void {
+  if (!imageUrl.value) return
+  // detail 0 = keyboard / programmatic click: no pointer gesture to discount.
+  if (e.detail !== 0 && inlineZoom.gestured.value) return
+  lightboxOpen.value = true
+}
 
 /** Load the editor from the document (first load and after a re-run). */
 function populate(): void {
@@ -547,19 +564,46 @@ async function approve(): Promise<void> {
           <pre v-if="bodyText !== null" class="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed">{{ bodyText }}</pre>
           <div v-else class="text-xs text-smoke" role="status">{{ t('triage.detail.bodyLoading') }}</div>
         </div>
-        <img
-          v-else-if="imageUrl"
-          :src="imageUrl"
-          :alt="t('triage.detail.receiptAlt')"
-          class="w-full rounded-xl"
-        />
-        <div
-          v-else-if="imageLoading"
-          class="flex h-40 items-center justify-center"
-          role="status"
-          :aria-label="t('triage.detail.imageLoading')"
-        >
-          <span class="h-6 w-6 animate-spin rounded-full border-2 border-gray-200 border-t-smoke" aria-hidden="true" />
+        <!-- Tap opens the lightbox; on touch, two fingers also pinch right here.
+             The frame and its enlarge button stay mounted while a page loads,
+             so the lightbox can hand focus back after paging. -->
+        <div v-else-if="imageUrl || imageLoading" class="relative">
+          <div
+            ref="inlineBox"
+            class="overflow-hidden rounded-xl"
+            :class="imageUrl ? 'cursor-zoom-in' : ''"
+            :style="inlineZoom.boxStyle.value"
+            data-testid="triage-image"
+            @click="openLightbox"
+          >
+            <img
+              v-if="imageUrl"
+              :src="imageUrl"
+              :alt="t('triage.detail.receiptAlt')"
+              draggable="false"
+              class="w-full select-none"
+              :class="inlineZoom.contentClass.value"
+              :style="inlineZoom.contentStyle.value"
+            />
+            <div
+              v-else
+              class="flex h-40 items-center justify-center"
+              role="status"
+              :aria-label="t('triage.detail.imageLoading')"
+            >
+              <span class="h-6 w-6 animate-spin rounded-full border-2 border-gray-200 border-t-smoke" aria-hidden="true" />
+            </div>
+          </div>
+          <button
+            ref="zoomButton"
+            type="button"
+            class="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-ink/70 text-base text-white"
+            :aria-label="t('triage.detail.zoom.open')"
+            data-testid="triage-image-open"
+            @click="openLightbox"
+          >
+            ⤢
+          </button>
         </div>
         <div v-else class="flex h-40 items-center justify-center text-xs text-smoke">
           {{ t('triage.detail.noImage') }}
@@ -834,5 +878,20 @@ async function approve(): Promise<void> {
       @picked="onLinked"
     />
     <CurrencyConfirmSheet v-model="currencyOpen" @proceed="onCurrencyProceed" @changed="onCurrencyChanged" />
+    <ImageLightbox
+      v-model="lightboxOpen"
+      v-model:page="page"
+      :src="imageUrl"
+      :alt="t('triage.detail.receiptAlt')"
+      :label="t('triage.detail.zoom.dialog')"
+      :close-label="t('common.action.close')"
+      :zoom-in-label="t('triage.detail.zoom.zoomIn')"
+      :zoom-out-label="t('triage.detail.zoom.zoomOut')"
+      :page-count="pageCount"
+      :page-label="t('triage.detail.page', { n: page, total: pageCount })"
+      :prev-label="t('triage.detail.pagePrev')"
+      :next-label="t('triage.detail.pageNext')"
+      :return-focus="zoomButton"
+    />
   </div>
 </template>

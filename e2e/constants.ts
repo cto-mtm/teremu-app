@@ -91,4 +91,9 @@ export const SCAN_SAMPLES = {
     chromium: path.join(SAMPLES, 'receipt-demo-taqueria-produce.jpg'),
     mobile: path.join(SAMPLES, 'receipt-demo-pastry-fruit.jpg'),
   },
+  /** triage/image-zoom.spec.ts (viewed only, never approved) */
+  zoom: {
+    chromium: path.join(SAMPLES, 'receipt-demo-taqueria-seafood.jpg'),
+    mobile: path.join(SAMPLES, 'receipt-demo-taqueria-credit.jpg'),
+  },
 } satisfies Record<string, Record<string, string>>
