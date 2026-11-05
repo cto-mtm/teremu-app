@@ -48,7 +48,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Getting started",
     does: "The loop: scan supplier invoices → approve them in Triage → prices and stock flow into the Pantry → add dishes with recipes in Menu → see each dish's cost and margin, and log sales in Pulse to track food cost.",
-    actions: "1) Scan or upload a few invoices (Scan). 2) Approve them in Triage. 3) Add dishes in Menu (type them, scan a photo of the menu, or tell the assistant). 4) Log daily sales in Pulse or connect the POS in Settings. A first-run wizard shows this once; the ⓘ buttons on each screen explain that screen.",
+    actions: "1) Scan or upload a few invoices (Scan). 2) Approve them in Triage. 3) Add dishes in Menu (type them, scan a photo of the menu, or tell the assistant). 4) Log daily sales in Pulse or connect the POS in Settings. A first-run wizard shows this once; the (i) info buttons on each screen explain that screen.",
     where: "Scan → Triage → Menu → Pulse",
     open: S("scan"),
     aka: ["empezar", "primeros pasos", "onboarding", "como funciona", "how does it work", "tutorial", "start"],
@@ -88,7 +88,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Triage",
     does: "The review queue: every scanned or emailed document waits here next to its image until someone approves it. Approving is what updates prices, stock, vendors and spend.",
-    actions: "Tap a pending card. Fix vendor, date and lines (name, qty, unit, unit price; '+ Add line', ✕ removes). A line marked 'New' can be linked to an existing ingredient instead of creating one. Set the document type (invoice / delivery note / credit memo / payslip — a payslip or the gestoría's payroll summary shows its figures instead of lines: month, employees, gross, net, employer cost; approving files one Staff expense, which feeds Labour % on Pulse). 'Approve' saves it; 'Approve as expense' files a non-food bill under a tag; 'Dismiss' hides it (restorable below). Failed scans have 'Retry'. The reconciliation card pairs delivery notes with their invoice. A foreign-currency document asks for the exchange rate.",
+    actions: "Tap a pending card. Fix vendor, date and lines (name, qty, unit, unit price; 'Add line item', the X button removes one). A line marked 'New' can be linked to an existing ingredient instead of creating one. Set the document type (invoice / delivery note / credit memo / payslip — a payslip or the gestoría's payroll summary shows its figures instead of lines: month, employees, gross, net, employer cost; approving files one Staff expense, which feeds Labour % on Pulse). 'Approve' saves it; 'Approve as expense' files a non-food bill under a tag; 'Dismiss' hides it (restorable below). Failed scans have 'Retry'. The reconciliation card pairs delivery notes with their invoice. A foreign-currency document asks for the exchange rate.",
     where: "Triage",
     open: `${S("triage")} or openTriage`,
     aka: ["revisar", "aprobar", "cola", "pendientes", "review", "approve", "factura", "invoice", "linea", "line", "corregir", "fix"],
