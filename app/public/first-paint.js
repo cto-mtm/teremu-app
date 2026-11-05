@@ -31,5 +31,9 @@
   var metas = document.querySelectorAll('meta[name="description"], meta[property="og:description"]')
   for (var j = 0; j < metas.length; j++) metas[j].setAttribute('content', copy[lang])
   var manifest = document.getElementById('manifest')
-  if (manifest && lang !== 'en') manifest.setAttribute('href', './manifest.' + lang + '.webmanifest')
+  // Swap only the file name: the prefix is whatever the build wrote ('/'
+  // on the web, './' in the native shell), never relative to the route.
+  if (manifest && lang !== 'en') {
+    manifest.setAttribute('href', manifest.getAttribute('href').replace(/manifest\.webmanifest$/, 'manifest.' + lang + '.webmanifest'))
+  }
 })()

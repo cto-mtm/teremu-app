@@ -7,7 +7,7 @@
     ],
     "rewrites": [
       { "source": "/oauth/email/callback", "function": { "functionId": "emailOauthCallback", "region": "us-east1" } },
-      { "source": "!/assets/**", "destination": "/index.html" }
+      { "source": "!**/assets/**", "destination": "/index.html" }
     ],
     "headers": [
       {

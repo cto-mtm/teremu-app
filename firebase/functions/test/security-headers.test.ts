@@ -72,6 +72,21 @@ describe("Hosting security headers (firebase.json)", () => {
     expect(csp.get("img-src")).toEqual(["'self'", "data:", "blob:", "https://*.googleusercontent.com"]);
   });
 
+  it("never answers a missing chunk with index.html — at the root or under a route", () => {
+    // A stale page (or one built with a relative base) asks for a chunk
+    // that no longer exists, or for /triage/assets/… on a nested route:
+    // index.html as text/html refuses the module and leaves a white page.
+    // Those must 404 (bc9f18b), so the SPA rewrite excludes every assets
+    // folder, and the web build is root-absolute (app/vite.config.ts).
+    const rewrites = (JSON.parse(read("../../firebase.json")).hosting as { rewrites: { source: string; destination?: string }[] }).rewrites;
+    expect(rewrites.filter((r) => r.destination === "/index.html").map((r) => r.source)).toEqual(["!**/assets/**"]);
+    const vite = read("../../../app/vite.config.ts");
+    expect(vite).toMatch(/base: process\.env\.CAPACITOR_BUILD \? '\.\/' : '\/'/);
+    // Public files in index.html are root-absolute (Vite adds the base).
+    const html = read("../../../app/index.html");
+    expect(html.match(/(?:href|src)="\.\//g)).toBeNull();
+  });
+
   it("lets the app reach its production API", () => {
     const api = read("../../../app/src/lib/api.ts").match(/'(https:\/\/[^'/]+)\/api'/)?.[1];
     expect(api).toBeTruthy();

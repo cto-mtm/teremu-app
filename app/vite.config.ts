@@ -48,9 +48,15 @@ export default defineConfig(({ mode }): UserConfig => {
     // vite 8 that vitest hoists to the repo root, while this workspace
     // runs vite 7 — same runtime behavior, disjoint .d.ts identities.
     plugins: [vue(), tailwindcss()] as unknown as UserConfig['plugins'],
-    // Capacitor loads the app from capacitor://localhost — relative asset
-    // paths are required or the native build 404s on every chunk.
-    base: './',
+    // Web: absolute ('/'). The app is served at the origin root and the
+    // router uses history mode, so a hard load of a nested route
+    // (/triage/abc) must still fetch /assets/…; with './' it asked for
+    // /triage/assets/…, Hosting answered index.html as text/html, the
+    // module was refused and the page stayed white (prod, 2026-11-05 —
+    // the "white screen after idle" on phones: a resumed PWA reloads its
+    // current, nested URL). Native: Capacitor builds keep relative paths
+    // (capacitor://localhost); the cap:* scripts set CAPACITOR_BUILD=1.
+    base: process.env.CAPACITOR_BUILD ? './' : '/',
     build: { outDir: 'dist' },
     server: {
       host: '0.0.0.0',

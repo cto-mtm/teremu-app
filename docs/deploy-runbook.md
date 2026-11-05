@@ -54,6 +54,32 @@ The deploy script auto-appends an entry to `deploys/LEDGER.md` (gitignored,
 local-only) with the timestamp, git SHA, branch, test status, and duration.
 No action needed — it's there for "what shipped last?" questions.
 
+### Web build vs native build (base path)
+
+The web build is root-absolute (`base: '/'` in `app/vite.config.ts`); only
+the Capacitor build is relative (`base: './'`), set by `CAPACITOR_BUILD=1`
+in the `cap:sync` / `cap:ios` / `cap:android` scripts. Never deploy a
+`dist/` that a `cap:*` script built — `deploy.mjs` rebuilds the web one.
+
+Why: with `./`, a hard load of a nested route (`/triage/abc`) requested
+`/triage/assets/index-*.js`; Hosting's SPA rewrite answered `index.html`
+(200 text/html), the module was refused and the page stayed white. That
+was the root cause of the "white screen after idle, phones only" reports
+(Oct 31 – Nov 5): a resumed PWA reloads its current, usually nested, URL.
+bc9f18b (no-cache `index.html`, 404 for missing `/assets/**`) was needed
+but not sufficient. The rewrite now excludes every assets folder
+(`!**/assets/**`), so a nested asset miss is a 404, never HTML; both rules
+are pinned in `firebase/functions/test/security-headers.test.ts`.
+
+Check after a Hosting deploy:
+
+```
+curl -s https://app.teremu.com/triage/abc | grep -o '<script[^>]*src="[^"]*"'   # every src starts with "/", none with "./"
+curl -sI https://app.teremu.com/triage/assets/x.js | head -1                      # 404, not 200
+curl -sI "https://app.teremu.com$(curl -s https://app.teremu.com/triage/abc | grep -o '/assets/index-[^"]*\.js' | head -1)" | grep -i '^content-type'   # javascript
+curl -sI https://app.teremu.com/sw.js | grep -i '^content-type'                  # javascript
+```
+
 ## Quick reference (copy-paste)
 
 ### Full deploy (recommended)

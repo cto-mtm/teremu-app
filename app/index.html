@@ -16,12 +16,15 @@
     <meta property="og:description" content="Invoices, margins and inventory for your restaurant." />
     <!-- Absolute on purpose: link scrapers (WhatsApp, Slack, LinkedIn) ignore a relative og:image. -->
     <meta property="og:image" content="https://app.teremu.com/icons/icon-512.png" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <!-- Installable web app (src/lib/pwa.ts). Icons are rendered from the
          vector logo by scripts/brand-assets.mjs. One manifest per UI
-         language; the script below points at the right one. -->
-    <link id="manifest" rel="manifest" href="./manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+         language; the script below points at the right one. Public files
+         are written root-absolute: Vite prefixes them with the build's
+         base ('/' web, './' native) — a literal './x' would resolve against
+         a nested route (/triage/abc → /triage/x), see vite.config.ts. -->
+    <link id="manifest" rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Teremu" />
@@ -34,7 +37,7 @@
     <!-- First-paint language (<html lang>, the description, the manifest)
          before any module loads. A file, not inline: the CSP allows
          no inline scripts. It must stay after the manifest link. -->
-    <script src="./first-paint.js"></script>
+    <script src="/first-paint.js"></script>
   </head>
   <body>
     <div id="app"></div>
