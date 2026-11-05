@@ -150,7 +150,7 @@ Extraction is priced as if every document were read as an image. Digital PDFs (r
 
 ### Bank feeds (Plaid) — reference, not built
 
-Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feeds.md`). **Decision 2026-11-05: Phase 1 is a monthly statement upload instead** (Norma 43 / CSV / Excel / OFX / PDF), which has no provider cost. Parsed formats are $0. A PDF statement read through `llm.ts` costs more than a scan, because every row (150–400 in a busy month) is written back by the model: **~$0.04 a statement typical, ~$0.15 worst case** (`docs/bank-feeds.md`), once per account per month. The logged `llm_usage` will settle the real figure.
+Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feeds.md` Phase 2, Pro / Max only). **Phase 1 is the monthly statement upload**, costed in its own section below. Statements are the default for every plan; Plaid is the paid automatic option.
 
 **Plaid pay-as-you-go prices (quoted by Luis, 2026-11-05):** Transactions **$0.30 per Item per month**, where an Item is one connected bank login, usually one account for a single restaurant. `/transactions/refresh` (forcing an on-demand pull) is **$0.12 per successful call**. The regular `/transactions/sync` cursor reads are covered by the monthly Item fee, so the refresh charge only applies if we choose to call refresh. These are US pay-as-you-go prices. EU (Spain) pricing and coverage need their own quote (`docs/bank-feeds.md` Phase 0).
 
@@ -170,6 +170,44 @@ Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feed
 - **The refresh fee is the risk.** A scheduled daily refresh turns a rounding error into 10–20% of the subscription. If Plaid ships, refresh is only called when the owner taps it, capped per day (`helpers/dailyCap.ts`), and never on a schedule.
 - **Plaid must not reach Free.** $0.30 per connected free restaurant is more than the whole blended free-user cost in §9 (~$0.20), so it would roughly halve the free-rider ceiling. The statement upload has no such cost and can be offered more widely.
 - **Plaid's own per-Item minimum or monthly commitment** (if the custom quote has one) is a fixed cost like CASA above. Price it against Pro contributions (~$25 each, §9) before signing.
+
+### Bank statements (reconciliation, Phase 1 — designed, not built)
+
+Every plan uploads last month's statement through the normal scanner (`docs/bank-feeds.md`). The cost depends on the file type, and the code bounds the worst case: the PDF allowance is **Free 1 / Pro 3 / Max 10 statements a month**, and accounts are capped per plan.
+
+**Prices used** (the same as the rest of §4): Gemini `gemini-3.5-flash-lite` on Vertex at $0.30 per 1M input tokens and $2.50 per 1M output tokens; Firestore at ~$0.06 per 100K reads and ~$0.18 per 100K writes; Storage at ~$0.026 per GB a month.
+
+**Per statement (one account, one month):**
+
+| | Rows | Model tokens (in / out) | Model | Firestore (writes + reads) | Total |
+|---|---|---|---|---|---|
+| Norma 43 / CSV / Excel / OFX (parsed on the device) | 150–400 | none | $0 | ~500 writes + ~700 reads ≈ $0.001 | **≈ $0.001** |
+| PDF, digital, typical month | ~150 | ~6K / ~6K | ~$0.017 | ≈ $0.001 | **≈ $0.02** |
+| PDF, digital, busy month | ~400 | ~15K / ~16K | ~$0.045 | ≈ $0.001 | **≈ $0.05** |
+| PDF, scanned (vision), worst allowed (40 pages, ~1,000 rows) | ~1,000 | ~55K / ~40K | ~$0.12 | ≈ $0.003 | **≈ $0.15** |
+
+How the figures are built:
+- **Output dominates the PDF cost.** The model writes every row back as JSON (date, description, amount, balance: ~40 output tokens a row), and output costs 8× input.
+- **Input** is the text layer (~20 tokens a row) plus a ~2K prompt per 5-page chunk, or ~1.3K tokens a page when a page has to be read as an image.
+- **Firestore** writes one doc per transaction plus the matches and the statement doc. The matcher reads the open invoices, expenses and payslips for the window (~100–300) and the account's existing keys for dedupe.
+- **Retention:** transactions live 24 months at ~1 KB each, so a busy account builds up to ~10 MB, **≈ $0.0003 a month** of storage.
+- **Matcher compute:** pure code on the server, a few seconds of Cloud Functions time per statement, under $0.001.
+- **The optional digest and reminder emails** (Pro / Max) go through the shared mailer, two mails a month per restaurant: negligible.
+
+**Per restaurant, per month:**
+
+| Scenario | Cost | Against |
+|---|---|---|
+| Free, bank export file (most Spanish banks offer Norma 43 or Excel) | **≈ $0.001** | ~$0.20 free-user cost (§9): no change |
+| Free, its 1 PDF statement | **≈ $0.02–0.05**, ≤ $0.15 worst | +10–25% of a free user's cost, bounded by the allowance |
+| Typical Pro, 1–2 accounts, export files | **≈ $0.002** | $39: nothing |
+| Typical Pro, 2 PDF statements | **≈ $0.04–0.10** | ~$1.70 serving cost → ~$1.80 |
+| Pro worst: 3 scanned PDFs at the cap | **≈ $0.45** | 1.2% of $39 |
+| Max worst: 10 scanned PDFs at the cap | **≈ $1.50** | 2.5% of $59 |
+
+**Indirect cost, by design.** Each *paid but no receipt* row asks the owner to scan the missing document, so reconciliation drives scans (~$0.003 each, §4). On Free those scans count toward the 25-document meter, which is the upgrade pressure; on paid plans they are inside the plan's scan quota. It is not a new cost line.
+
+**Reading.** On bank export files reconciliation is free to serve on every plan. PDFs are the only real cost, and the allowance caps them: the worst case per plan is under 3% of its price and the typical case is cents. No change to prices or quotas. The `llm_usage` labels `bank-statement-text` / `bank-statement` will replace these estimates once real statements are processed (`docs/bank-feeds.md` §Verify before building, item 4).
 
 ### From scenarios to measured distributions
 
