@@ -219,6 +219,10 @@ its own. When writing them:
   domain. Gmail and Outlook don't render SVG, and many clients block remote
   images by default, so the email must read fine without them.
 - Keep the whole thing well under 256 KB; don't inline base64 images.
+- Teremu's only image is the header logo, `app/public/email/logo-mark.png`
+  (80×80, shown at 40×40), rendered by `npm run brand:assets` and served by
+  Hosting at `${APP_URL}/email/logo-mark.png`. `alt` is empty on purpose:
+  the "Teremu" text sits beside it, so a blocked image changes nothing.
 
 ## API reference
 

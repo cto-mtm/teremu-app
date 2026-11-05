@@ -9,6 +9,7 @@
  *
  *   app/public/icons/*            PWA manifest icons + apple-touch-icon
  *   app/public/favicon.svg        the in-app logo itself
+ *   app/public/email/logo-mark.png  email header logo (mail.ts layout)
  *   app/assets/icon*.png, splash*.png
  *                                 sources for `npm run cap:assets`
  *                                 (iOS / Android native projects)
@@ -79,3 +80,7 @@ await png(join(APP, 'assets/icon-foreground.png'), mark, 1024, ADAPTIVE, null)
 await png(join(APP, 'assets/icon-background.png'), mark, 1024, 0, CREAM)
 await png(join(APP, 'assets/splash.png'), logo, 2732, SPLASH, CREAM)
 await png(join(APP, 'assets/splash-dark.png'), logo, 2732, SPLASH, NIGHT)
+
+// Email header: PNG (Gmail / Outlook drop SVG) served by Hosting from the
+// app domain, shown at 40×40 next to the "Teremu" text — 2× for retina.
+await png(join(APP, 'public/email/logo-mark.png'), logo, 80, 0.96, null)

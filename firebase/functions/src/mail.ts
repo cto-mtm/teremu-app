@@ -178,14 +178,17 @@ export function mailKeyHash(...parts: (string | number)[]): string {
 }
 
 // ── Templates ────────────────────────────────────────────────────────
-// Email HTML, not web HTML: table layout, inline styles, ≤ 600px, no
-// images (the message must read fine with remote images blocked). Every
+// Email HTML, not web HTML: table layout, inline styles, ≤ 600px. The
+// only image is the header logo (a PNG on the app domain, beside the
+// "Teremu" text), so the message reads the same with images blocked. Every
 // interpolated value goes through esc(). Each builder also returns a
 // real plain-text version.
 // Future consumers to add here: weekly digest, price-hike alerts (both
 // with an unsubscribeTopic), margin-slip warnings, count reminders.
 
 const APP_URL = (process.env.APP_URL || "https://app.teremu.com").replace(/\/+$/, "");
+/** app/public/email/logo-mark.png (scripts/brand-assets.mjs), served by Hosting. */
+const LOGO_URL = `${APP_URL}/email/logo-mark.png`;
 
 type MailContent = Pick<SendMailInput, "subject" | "text" | "html">;
 
@@ -211,7 +214,7 @@ function layout(locale: Locale, bodyHtml: string, footer: string): string {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f2ee">
 <tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:8px">
-<tr><td style="padding:24px 28px 8px;font-family:Helvetica,Arial,sans-serif;font-size:20px;font-weight:bold;color:#2b2420">Teremu</td></tr>
+<tr><td style="padding:24px 28px 8px;font-family:Helvetica,Arial,sans-serif;font-size:20px;font-weight:bold;color:#2b2420"><img src="${LOGO_URL}" width="40" height="40" alt="" style="display:inline-block;vertical-align:middle;margin-right:10px;border:0;outline:none">Teremu</td></tr>
 <tr><td style="padding:8px 28px 24px;font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#2b2420">${bodyHtml}</td></tr>
 </table>
 <p style="max-width:600px;margin:12px auto 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#7a6f66">${footer}<br>${esc(POSTAL_ADDRESS)}</p>
