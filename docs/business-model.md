@@ -148,6 +148,29 @@ Extraction is priced as if every document were read as an image. Digital PDFs (r
 
 **No change to prices or quotas.** Pro's typical serving cost goes from ~$1.50 to ~$1.70. For Free, see §9.
 
+### Bank feeds (Plaid) — reference, not built
+
+Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feeds.md`). **Decision 2026-11-05: Phase 1 is a monthly statement upload instead** (Norma 43 / CSV / Excel / OFX / PDF), which has no provider cost. Parsed formats are $0. A PDF statement read through `llm.ts` costs about the same as a multi-page scan, **~$0.003–0.01 per statement**, so about a cent per account per month.
+
+**Plaid pay-as-you-go prices (quoted by Luis, 2026-11-05):** Transactions **$0.30 per Item per month**, where an Item is one connected bank login, usually one account for a single restaurant. `/transactions/refresh` (forcing an on-demand pull) is **$0.12 per successful call**. The regular `/transactions/sync` cursor reads are covered by the monthly Item fee, so the refresh charge only applies if we choose to call refresh. These are US pay-as-you-go prices. EU (Spain) pricing and coverage need their own quote (`docs/bank-feeds.md` Phase 0).
+
+**Per connected restaurant, per month:**
+
+| Scenario | Items | Refresh calls | Plaid cost | Share of Pro's $39 | Share of Max's $59 |
+|---|---|---|---|---|---|
+| One account, sync only (Plaid's own update cadence) | 1 | 0 | **$0.30** | 0.8% | 0.5% |
+| Two accounts, sync only | 2 | 0 | **$0.60** | 1.5% | 1.0% |
+| One account + an owner "Actualizar" button (~5/month) | 1 | 5 | **$0.90** | 2.3% | 1.5% |
+| One account, weekly forced refresh | 1 | ~4 | **$0.78** | 2.0% | 1.3% |
+| One account, daily forced refresh | 1 | ~30 | **$3.90** | 10% | 6.6% |
+| Worst plausible: two accounts, daily refresh | 2 | ~60 | **$7.80** | 20% | 13% |
+
+**Margin reading.**
+- **Sync only (no refresh): affordable on paid plans.** Typical Pro serving cost goes from ~$1.70 to ~$2.00–2.30, and gross margin stays around 94% before payment fees.
+- **The refresh fee is the risk.** A scheduled daily refresh turns a rounding error into 10–20% of the subscription. If Plaid ships, refresh is only called when the owner taps it, capped per day (`helpers/dailyCap.ts`), and never on a schedule.
+- **Plaid must not reach Free.** $0.30 per connected free restaurant is more than the whole blended free-user cost in §9 (~$0.20), so it would roughly halve the free-rider ceiling. The statement upload has no such cost and can be offered more widely.
+- **Plaid's own per-Item minimum or monthly commitment** (if the custom quote has one) is a fixed cost like CASA above. Price it against Pro contributions (~$25 each, §9) before signing.
+
 ### From scenarios to measured distributions
 
 Low/avg/worst is the right *planning prior*, but it is not how AI COGS is modeled operationally. LLM cost distributions are **right-skewed**: most calls are cheap, a small fraction are expensive, and the arithmetic mean is systematically misleading — industry practice (the discipline is being called *TokenOps*, FinOps applied to tokens) is to track **percentiles**. The scenarios above should be retired the month real telemetry exists. What replaces them:
