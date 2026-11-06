@@ -3,13 +3,15 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { foldName, suggestIngredients } from '../lib/domain'
+import type { ComponentEntry } from '../lib/recipeDraft'
 import type { Category, Ingredient, MenuItem } from '../lib/types'
 import AppIcon from './AppIcon.vue'
 
 /**
  * Pick a live pantry ingredient: "Sugerencias" (closest names to `name`,
  * same category first) above "Todos", or a search across everything.
- * Shared by the triage line link, the pantry merge and the recipe editor.
+ * Shared by the triage line link, the pantry merge, the recipe editor's
+ * picker and the dish page's recipe builder.
  * Labels come from `{i18n}.{search,suggestions,all,none}` (plus
  * `{i18n}.{preps,dishes}` when `subs` is passed).
  *
@@ -17,8 +19,15 @@ import AppIcon from './AppIcon.vue'
  * first, then dishes — docs/prep-recipes.md), passes its own `suggested`
  * list, marks several rows at once (`selectedKeys`, keys `ing:<id>` /
  * `sub:<id>`, `multiple` draws a check per row) and fills the sheet
- * (`fill`). The `create` slot shows under a search with no exact match
+ * (`fill`). `prices` shows an ingredient's last unit price, a sub-recipe
+ * its yield. The `create` slot shows under a search with no exact match
  * and in the empty state.
+ *
+ * The dish page's builder (RecipeBuilder) passes one `ranked` list instead
+ * of the groups, lets it flow in the page (`flow`), shows the first
+ * `limit` rows until "show all" (`{i18n}.showAll`), and gets each row's
+ * key in the `line` slot (its qty, under any row). Picked rows stay on
+ * screen whatever the search says.
  */
 const props = defineProps<{
   name: string
@@ -34,10 +43,18 @@ const props = defineProps<{
   suggested?: Ingredient[]
   /** Menu items offered as sub-recipes, each group above the ingredients. */
   subs?: { preps: MenuItem[]; dishes: MenuItem[] }
+  /** One unlabelled list in this order instead of the groups. */
+  ranked?: ComponentEntry[]
+  /** With `ranked`: rows shown before "show all". */
+  limit?: number
   /** Tap toggles: each row shows a check. */
   multiple?: boolean
+  /** Ingredient rows show the last unit price, sub-recipes their yield. */
+  prices?: boolean
   /** Let the list grow into a flex-column parent instead of a fixed height. */
   fill?: boolean
+  /** No scroll box at all: the rows flow in the page. */
+  flow?: boolean
   i18n: string
 }>()
 const emit = defineEmits<{ pick: [ingredient: Ingredient]; pickSub: [item: MenuItem] }>()
@@ -45,19 +62,21 @@ defineSlots<{
   row(props: { ingredient: Ingredient }): unknown
   below(props: { ingredient: Ingredient }): unknown
   sub(props: { item: MenuItem }): unknown
+  line(props: { entryKey: string; label: string }): unknown
   create(props: { query: string }): unknown
 }>()
 
-const { t } = useI18n()
+const { t, n } = useI18n()
 const kitchen = useKitchenStore()
 
 const search = ref('')
+const expanded = ref(false)
 watch(
   () => props.name,
   () => (search.value = ''),
 )
 
-type Entry = { key: string; name: string } & ({ ingredient: Ingredient; item?: never } | { item: MenuItem; ingredient?: never })
+type Entry = ComponentEntry
 const ingEntry = (i: Ingredient): Entry => ({ key: 'ing:' + i.id, name: i.name, ingredient: i })
 const subEntry = (m: MenuItem): Entry => ({ key: 'sub:' + m.id, name: m.name, item: m })
 
@@ -77,7 +96,17 @@ const suggestions = computed(() =>
     .map(ingEntry)
     .filter(keep),
 )
+/** `ranked`: the rows to show, and how many "show all" would add. */
+const rankedRows = computed(() => {
+  const all = (props.ranked ?? []).filter(keep)
+  const q = foldName(search.value)
+  if (q) return { items: all.filter((e) => isOn(e) || foldName(e.name).includes(q)), hidden: 0 }
+  if (expanded.value || !props.limit) return { items: all, hidden: 0 }
+  const items = all.filter((e, i) => i < props.limit! || isOn(e))
+  return { items, hidden: all.length - items.length }
+})
 const groups = computed(() => {
+  if (props.ranked) return rankedRows.value.items.length ? [{ key: 'ranked' as const, items: rankedRows.value.items }] : []
   const q = foldName(search.value)
   if (q) {
     const hit = (e: Entry) => foldName(e.name).includes(q)
@@ -101,7 +130,9 @@ const query = computed(() => search.value.trim())
 const exactHit = computed(() => {
   const q = foldName(query.value)
   if (!q) return false
-  const names = [...kitchen.pantry, ...(props.subs?.preps ?? []), ...(props.subs?.dishes ?? [])].map((x) => x.name)
+  const names = props.ranked
+    ? props.ranked.map((e) => e.name)
+    : [...kitchen.pantry, ...(props.subs?.preps ?? []), ...(props.subs?.dishes ?? [])].map((x) => x.name)
   return names.some((name) => foldName(name) === q)
 })
 
@@ -112,19 +143,25 @@ function tap(e: Entry): void {
   if (e.ingredient) emit('pick', e.ingredient)
   else emit('pickSub', e.item)
 }
+const priceLabel = (ing: Ingredient) =>
+  ing.lastUnitPrice != null
+    ? t('menu.picker.unitPrice', { price: n(ing.lastUnitPrice, 'currency'), unit: t('common.unit.' + ing.unit) })
+    : t('common.unit.' + ing.unit)
+// With a `line` slot the border wraps the row AND its line (qty under the name).
+const boxed = (e: Entry) => ['border', isOn(e) ? 'border-ember bg-ember-50' : 'border-gray-100 hover:border-ember/40']
 </script>
 
 <template>
   <input v-model="search" class="input" :placeholder="t(i18n + '.search')" :aria-label="t(i18n + '.search')" />
 
-  <div class="space-y-3 overflow-auto" :class="fill ? 'min-h-0 flex-1 overscroll-contain' : 'max-h-72'">
+  <div class="space-y-3" :class="flow ? '' : fill ? 'min-h-0 flex-1 overflow-auto overscroll-contain' : 'max-h-72 overflow-auto'">
     <p v-if="groups.length === 0" class="py-4 text-center text-sm text-smoke">{{ t(i18n + '.none') }}</p>
     <div v-for="g in groups" :key="g.key" class="space-y-1">
-      <div class="text-xs font-semibold text-smoke">{{ t(i18n + '.' + g.key) }}</div>
-      <div v-for="e in g.items" :key="e.key" class="space-y-1">
+      <div v-if="g.key !== 'ranked'" class="text-xs font-semibold text-smoke">{{ t(i18n + '.' + g.key) }}</div>
+      <div v-for="e in g.items" :key="e.key" class="space-y-1" :class="$slots.line ? ['rounded-xl', ...boxed(e)] : ''">
         <button
-          class="flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm"
-          :class="[isOn(e) ? 'border-ember bg-ember-50' : 'border-gray-100 hover:border-ember/40', multiple ? 'min-h-12' : '']"
+          class="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-sm"
+          :class="[$slots.line ? '' : boxed(e), multiple ? 'min-h-12' : '']"
           :aria-pressed="isOn(e)"
           @click="tap(e)"
         >
@@ -140,13 +177,25 @@ function tap(e: Entry): void {
             <span class="truncate font-medium">{{ e.name }}</span>
           </span>
           <slot v-if="e.ingredient" name="row" :ingredient="e.ingredient">
-            <span class="shrink-0 text-xs text-smoke">{{ t('common.unit.' + e.ingredient.unit) }}</span>
+            <span class="shrink-0 text-xs text-smoke">{{ prices ? priceLabel(e.ingredient) : t('common.unit.' + e.ingredient.unit) }}</span>
           </slot>
-          <slot v-else name="sub" :item="e.item" />
+          <slot v-else name="sub" :item="e.item">
+            <span v-if="prices" class="shrink-0 text-xs text-smoke">
+              {{ e.item.yield ? t('menu.prep.yields', { qty: n(e.item.yield.qty), unit: t('common.unit.' + e.item.yield.unit) }) : t('menu.editor.portions') }}
+            </span>
+          </slot>
         </button>
         <slot v-if="e.ingredient" name="below" :ingredient="e.ingredient" />
+        <slot name="line" :entryKey="e.key" :label="e.name" />
       </div>
     </div>
+    <button
+      v-if="rankedRows.hidden > 0"
+      class="text-xs font-semibold text-ember-700 hover:underline"
+      @click="expanded = true"
+    >
+      {{ t(i18n + '.showAll', { n: ranked!.length }) }} <AppIcon name="chevron-down" class="icon-inline" />
+    </button>
     <div v-if="$slots.create && (groups.length === 0 || (query && !exactHit))">
       <slot name="create" :query="query" />
     </div>

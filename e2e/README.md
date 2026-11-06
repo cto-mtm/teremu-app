@@ -58,7 +58,7 @@ e2e/
     ├── auth.setup.ts        # sign in → skip "find your restaurant" → first-login tour → saves storageState
     ├── auth/login.spec.ts   # signed-OUT: login page + route guard
     ├── menu/                # dish costing, target-margin flagging, prep recipes, archive → restore,
-    │                        #   a dish with no recipe → add ingredients from its own page
+    │                        #   a dish with no recipe → AI suggestion / tap-to-add on its own page
     ├── pantry/              # manual ingredient creation, physical count, archive → restore,
     │                        #   possible duplicates → merge
     ├── pulse/               # revenue entry → pantry depletion; bank statements (Norma 43 via the

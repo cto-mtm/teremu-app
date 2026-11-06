@@ -10,6 +10,7 @@ import { useRange } from '../composables/useRange'
 import BaseButton from '../components/BaseButton.vue'
 import MiniBars from '../components/MiniBars.vue'
 import RangeTabs from '../components/RangeTabs.vue'
+import RecipeBuilder from '../components/RecipeBuilder.vue'
 import AppIcon from '../components/AppIcon.vue'
 
 /**
@@ -57,13 +58,11 @@ const noRecipe = computed(() => !!dish.value && dish.value.recipe.length === 0)
 /** Nothing at all to cost (no recipe, no labor): a dash, not 0,00 €. */
 const costUnknown = computed(() => noRecipe.value && margin.value.laborCost === 0)
 const canEdit = computed(() => auth.can('menu', 'edit') && !!dish.value?.active)
-/**
- * The recipe editor on /menu (from=dish brings the user back here when it
- * closes); `add` also opens its tap-to-add ingredient picker on arrival.
- */
-function editRecipe(add = false): void {
+/** The recipe editor on /menu (from=dish brings the user back here when it
+ * closes). With no recipe yet the page builds one itself (RecipeBuilder). */
+function editRecipe(): void {
   if (!dish.value) return
-  void router.push({ path: '/menu', query: { edit: dish.value.id, from: 'dish', ...(add ? { add: '1' } : {}) } })
+  void router.push({ path: '/menu', query: { edit: dish.value.id, from: 'dish' } })
 }
 // ── Archive: an old menu item leaves the carta, its history stays ──
 const archiveBusy = ref(false)
@@ -117,13 +116,11 @@ async function setActive(active: boolean): Promise<void> {
       </BaseButton>
     </div>
 
-    <!-- No recipe yet: up top (not under the sales chart), with the way to fix it -->
+    <!-- No recipe yet: up top (not under the sales chart), built right here -->
     <div v-if="noRecipe" class="card space-y-3" data-testid="dish-no-recipe">
       <div class="text-sm font-semibold">{{ t('menu.detail.breakdownTitle') }}</div>
       <p class="text-sm text-smoke">{{ t(isPrep ? 'menu.detail.noRecipePrep' : 'menu.detail.noRecipe') }}</p>
-      <BaseButton v-if="canEdit" data-testid="dish-add-ingredients" @click="editRecipe(true)">
-        <AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('menu.editor.addIngredient') }}
-      </BaseButton>
+      <RecipeBuilder v-if="canEdit" :key="dish.id" :item="dish" />
     </div>
 
     <template v-if="isPrep">

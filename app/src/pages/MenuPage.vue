@@ -5,14 +5,14 @@ import { useI18n } from 'vue-i18n'
 import { useAssistant } from '@mtmcya/assistant/vue'
 import { armHero, heroStyle } from '../composables/useHero'
 import { useQueryAction } from '../composables/useQueryAction'
+import { useRecipeDraft } from '../composables/useRecipeDraft'
 import { currencySymbol } from '../i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
 import { useListingStore } from '../stores/listing'
 import { useSettingsStore } from '../stores/settings'
 import { actualMarginPct, recipesUsing } from '../lib/domain'
-import { compatibleUnits } from '../lib/units'
-import type { MenuItem, RecipeLine, Unit } from '../lib/types'
+import type { MenuItem, Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import MenuScanWizard from '../components/MenuScanWizard.vue'
 import PageLoader from '../components/PageLoader.vue'
@@ -125,9 +125,21 @@ const name = ref('')
 const price = ref('')
 const target = ref('70')
 const prepMin = ref('')
-/** A line being edited: qty stays blank ('') until typed. */
-type DraftLine = Omit<RecipeLine, 'qty'> & { qty: number | '' }
-const recipe = ref<DraftLine[]>([])
+// The recipe lines: state, units and the qty rule shared with the dish
+// page's inline builder (composables/useRecipeDraft.ts).
+const {
+  lines: recipe,
+  lineKey,
+  lineName,
+  lineInvalid,
+  missingQty,
+  unitChoices,
+  applyKey,
+  addKeys,
+  remove: removeLine,
+  load: loadRecipe,
+  toRecipe,
+} = useRecipeDraft({ ingredients: () => kitchen.ingredientMap, menuItems: () => menuMap.value })
 const busy = ref(false)
 // The component picker over the editor (declared before the deep-link
 // watch below opens the editor during setup).
@@ -188,10 +200,6 @@ const archivedRows = computed(() =>
 )
 const showArchived = ref(false)
 
-/** The item a sub-recipe line points at. */
-const subOf = (line: { subItemId?: string }): MenuItem | undefined =>
-  line.subItemId ? menuMap.value.get(line.subItemId) : undefined
-
 const settings = useSettingsStore()
 
 // ── Component picker (RecipePickerSheet) ────────────────────────
@@ -200,11 +208,6 @@ const settings = useSettingsStore()
 const pickerMode = ref<'add' | 'change'>('add')
 const changing = ref<number | null>(null)
 
-/** A line's component as a picker key: ing:<id> / sub:<id>. */
-const lineKey = (line: DraftLine): string =>
-  line.subItemId ? 'sub:' + line.subItemId : line.ingredientId ? 'ing:' + line.ingredientId : ''
-const lineName = (line: DraftLine): string =>
-  (line.subItemId ? subOf(line)?.name : line.ingredientId ? kitchen.ingredientMap.get(line.ingredientId)?.name : '') ?? ''
 const currentKey = computed(() => (changing.value !== null && recipe.value[changing.value] ? lineKey(recipe.value[changing.value]!) : ''))
 const pickerExclude = computed(() => recipe.value.map(lineKey).filter((k) => k && k !== currentKey.value))
 
@@ -232,34 +235,10 @@ watch(pickerOpen, async (isOpen) => {
   lineButtons[i]?.focus()
 })
 
-/** A line with a component but no usable quantity — would be dropped on save. */
-const lineInvalid = (line: DraftLine): boolean => !!lineKey(line) && !(Number(line.qty) > 0)
-const missingQty = computed(() => recipe.value.some(lineInvalid))
-
-/** Point a line at a picked component, with its natural unit. */
-function applyKey(line: DraftLine, key: string): void {
-  if (key.startsWith('sub:')) {
-    line.subItemId = key.slice(4)
-    line.ingredientId = undefined
-    // A prep is used by an amount of its yield (ml of a stock); anything
-    // without a yield by portions.
-    line.unit = subOf(line)?.yield?.unit
-    return
-  }
-  line.ingredientId = key.slice(4)
-  line.subItemId = undefined
-  line.unit = kitchen.ingredientMap.get(line.ingredientId)?.unit // the stock unit
-}
-
 // Each line's qty input, so Continue can focus the first new one.
 const qtyInputs: (HTMLInputElement | null)[] = []
 async function addLines(keys: string[]): Promise<void> {
-  const first = recipe.value.length
-  for (const key of keys) {
-    const line: DraftLine = { qty: '' }
-    applyKey(line, key)
-    recipe.value.push(line)
-  }
+  const first = addKeys(keys)
   await nextTick()
   qtyInputs[first]?.focus()
 }
@@ -280,7 +259,7 @@ function openEditor(item: MenuItem | 'new'): void {
     price.value = ''
     target.value = '70'
     prepMin.value = ''
-    recipe.value = []
+    loadRecipe([])
   } else {
     kind.value = item.kind ?? 'dish'
     yieldQty.value = item.yield ? String(item.yield.qty) : ''
@@ -289,12 +268,7 @@ function openEditor(item: MenuItem | 'new'): void {
     price.value = String(item.price)
     target.value = String(item.targetMarginPct)
     prepMin.value = item.prepMinutes ? String(item.prepMinutes) : ''
-    // Legacy ingredient lines have no unit — default to the stock unit
-    // so the unit select isn't blank. Sub-recipe lines carry none.
-    recipe.value = item.recipe.map((r) => ({
-      ...r,
-      unit: r.unit ?? (r.ingredientId ? kitchen.ingredientMap.get(r.ingredientId)?.unit : undefined),
-    }))
+    loadRecipe(item.recipe)
   }
 }
 
@@ -316,15 +290,7 @@ async function save(): Promise<void> {
       targetMarginPct: isPrep.value ? 0 : Number(target.value) || 0,
       // Omitted when blank/0 — PUT replaces the doc, so the field clears.
       ...(Number(prepMin.value) > 0 ? { prepMinutes: Number(prepMin.value) } : {}),
-      recipe: recipe.value
-        .filter((r) => (r.ingredientId || r.subItemId) && Number(r.qty) > 0)
-        .map((r) => ({
-          ...(r.ingredientId ? { ingredientId: r.ingredientId } : {}),
-          ...(r.subItemId ? { subItemId: r.subItemId } : {}),
-          qty: Number(r.qty),
-          // A sub line keeps its unit only when the sub has a yield to measure.
-          ...(r.unit && (r.ingredientId || subOf(r)?.yield) ? { unit: r.unit } : {}),
-        })),
+      recipe: toRecipe(),
       active: true,
     },
     editing.value === 'new' ? undefined : editing.value?.id,
@@ -631,30 +597,16 @@ async function save(): Promise<void> {
                 :placeholder="t('menu.editor.qtyPlaceholder')"
                 :aria-label="t('menu.editor.qtyLabel')"
               />
-              <!-- Recipe unit: anything convertible to the stock unit
-                   (g for an ingredient bought in kg, ml for L, …) -->
+              <!-- Recipe unit: anything convertible to the stock unit (g for
+                   an ingredient bought in kg), or a prep's yield dimension
+                   (ml of a stock in L) — useRecipeDraft unitChoices -->
               <select
-                v-if="line.ingredientId && kitchen.ingredientMap.get(line.ingredientId)"
+                v-if="unitChoices(line)"
                 v-model="line.unit"
                 class="input w-24"
                 :aria-label="t('common.label.unit')"
               >
-                <option
-                  v-for="u in compatibleUnits(kitchen.ingredientMap.get(line.ingredientId)!.unit)"
-                  :key="u"
-                  :value="u"
-                >
-                  {{ t('common.unit.' + u) }}
-                </option>
-              </select>
-              <!-- A prep is measured in its yield's dimension (ml of a stock in L) -->
-              <select
-                v-else-if="subOf(line)?.yield && line.unit"
-                v-model="line.unit"
-                class="input w-24"
-                :aria-label="t('common.label.unit')"
-              >
-                <option v-for="u in compatibleUnits(subOf(line)!.yield!.unit)" :key="u" :value="u">
+                <option v-for="u in unitChoices(line)!" :key="u" :value="u">
                   {{ t('common.unit.' + u) }}
                 </option>
               </select>
@@ -664,7 +616,7 @@ async function save(): Promise<void> {
               <button
                 class="flex h-9 w-7 shrink-0 items-center justify-center text-smoke hover:text-coral-600"
                 :aria-label="t('menu.editor.removeLine', { name: lineName(line) || t('menu.editor.selectIngredient') })"
-                @click="recipe.splice(i, 1)"
+                @click="removeLine(i)"
               >
                 <AppIcon name="x" class="h-4 w-4 shrink-0" />
               </button>

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { isDish, vendorKey } from '@teremu/shared'
 import { unusedIngredients } from '../lib/domain'
+import { forgetSuggestion, readSuggestion, writeSuggestion } from '../lib/recipeDraft'
 import { apiFetch, writeEpoch } from '../lib/api'
 import { replaceById } from '../lib/collections'
 import { fetchWindow } from '../lib/windowFetch'
@@ -12,6 +13,7 @@ import {
   ingredientSchema,
   menuItemListSchema,
   menuItemSchema,
+  recipeDraftsResponseSchema,
   revenueEntrySchema,
   revenueListSchema,
   vendorContactListSchema,
@@ -19,6 +21,7 @@ import {
 } from '../lib/schemas'
 import type {
   Category,
+  DraftLine,
   ExpenseEntry,
   Ingredient,
   MenuItem,
@@ -463,6 +466,56 @@ export const useKitchenStore = defineStore('kitchen', () => {
     return res.ok
   }
 
+  // ── AI recipe suggestions (the dish page's RecipeBuilder) ─────────
+  /**
+   * Per menu item: the AI's drafted lines, 'loading' while asked, null
+   * when there is nothing to offer (capped, failed). Session state here
+   * (every view of the dish shares it, a remount never asks again),
+   * backed by the device copy in lib/recipeDraft.ts (a reload never asks
+   * again either).
+   */
+  const recipeSuggestions = ref<Record<string, DraftLine[] | 'loading' | null>>({})
+
+  /**
+   * Draft a recipe for this item once: POST /menu/draft-recipes — the menu
+   * wizard's route, under its per-member 5 s cooldown and the daily
+   * menu-AI cap (helpers/dailyCap.ts). The cooldown (another menu-AI call
+   * a moment ago) is waited out, twice at most; the daily cap or any other
+   * failure leaves null — the page shows its list, nothing scary.
+   */
+  async function suggestRecipe(rid: string, item: MenuItem): Promise<void> {
+    if (item.id in recipeSuggestions.value) return
+    const set = (v: DraftLine[] | 'loading' | null) => (recipeSuggestions.value = { ...recipeSuggestions.value, [item.id]: v })
+    const cached = readSuggestion(rid, item.id, item.name)
+    if (cached) return void set(cached)
+    set('loading')
+    const gen = generation
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await apiFetch(
+        '/menu/draft-recipes',
+        { method: 'POST', body: JSON.stringify({ dishes: [item.name] }) },
+        recipeDraftsResponseSchema,
+      )
+      if (gen !== generation) return // location switched meanwhile
+      if (res.ok) {
+        const lines = res.data.drafts[0]?.lines ?? []
+        writeSuggestion(rid, item.id, item.name, lines)
+        return void set(lines)
+      }
+      if (res.status !== 429 || res.error.includes('menu_ai_limit')) break
+      await new Promise((resolve) => setTimeout(resolve, 5_500))
+      if (gen !== generation) return
+    }
+    set(null)
+  }
+
+  /** The item got its recipe: the suggestion is spent. */
+  function dropSuggestion(rid: string, id: string): void {
+    const { [id]: _spent, ...rest } = recipeSuggestions.value
+    recipeSuggestions.value = rest
+    forgetSuggestion(rid, id)
+  }
+
   /** Clear all location-scoped data — called on switchLocation before
    * the refetch lands, so nothing from the previous restaurant flashes
    * on screen (see docs/multi-location-plan.md). */
@@ -479,6 +532,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     error.value = null
     lastFlags = { ingredients: true, menu: true, revenue: true, expenses: true, contacts: true }
     partial.value = false
+    recipeSuggestions.value = {}
   }
 
   return {
@@ -519,5 +573,8 @@ export const useKitchenStore = defineStore('kitchen', () => {
     setAliases,
     setMenuItemActive,
     trueUp,
+    recipeSuggestions,
+    suggestRecipe,
+    dropSuggestion,
   }
 })

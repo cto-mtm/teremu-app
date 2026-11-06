@@ -253,3 +253,25 @@
     transition: none;
   }
 }
+
+/* Recipe 10 — the dish page's recipe builder (RecipeBuilder): the AI
+   suggestion, a picked row's qty line and the sticky Guardar rise in
+   a few px and fade. Reduced motion: they simply appear. */
+.recipe-reveal-enter-active,
+.recipe-reveal-leave-active {
+  transition:
+    transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 220ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.recipe-reveal-enter-from,
+.recipe-reveal-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recipe-reveal-enter-active,
+  .recipe-reveal-leave-active {
+    transition: none;
+  }
+}

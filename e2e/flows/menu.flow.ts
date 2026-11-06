@@ -86,9 +86,9 @@ export async function fillRecipe(page: Page, recipe: RecipeLine[]): Promise<void
 }
 
 /**
- * The picker part of fillRecipe, for when it is already open (the dish
- * page's empty state opens it on arrival): tap each component, Continue,
- * then type each row's qty (and unit).
+ * The picker part of fillRecipe, for when it is already open (e.g. via
+ * /menu?edit=<id>&add=1): tap each component, Continue, then type each
+ * row's qty (and unit).
  */
 export async function pickRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
   const picker = page.getByRole('dialog', { name: 'Añadir ingredientes' })

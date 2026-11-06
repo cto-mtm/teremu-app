@@ -2,10 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useKitchenStore } from '../stores/kitchen'
-import { useSettingsStore } from '../stores/settings'
 import { recipeDependents, recipeSuggestions } from '../lib/domain'
-import { CATEGORIES, type Category, type Ingredient, type MenuItem, type Unit } from '../lib/types'
+import type { MenuItem } from '../lib/types'
 import BaseButton from './BaseButton.vue'
+import IngredientCreateInline from './IngredientCreateInline.vue'
 import IngredientPicker from './IngredientPicker.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -31,9 +31,8 @@ const props = defineProps<{
 const open = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ add: [keys: string[]]; pick: [key: string] }>()
 
-const { t, n } = useI18n()
+const { t } = useI18n()
 const kitchen = useKitchenStore()
-const settings = useSettingsStore()
 
 const chosen = ref<string[]>([])
 const panel = ref<HTMLElement | null>(null)
@@ -46,7 +45,6 @@ watch(open, (isOpen) => {
   if (!isOpen) return window.removeEventListener('keydown', onKey)
   window.addEventListener('keydown', onKey)
   chosen.value = []
-  creating.value = false
   void nextTick(() => panel.value?.focus())
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -81,36 +79,6 @@ function finish(): void {
   emit('add', [...chosen.value])
   open.value = false
 }
-
-// ── Create a pantry ingredient without leaving the picker ──────────
-const creating = ref(false)
-const newName = ref('')
-const newUnit = ref<Unit>('kg')
-const newCategory = ref<Category>('other')
-const newBusy = ref(false)
-
-function startCreate(query: string): void {
-  newName.value = query
-  creating.value = true
-}
-
-async function confirmCreate(): Promise<void> {
-  newBusy.value = true
-  const created = await kitchen.addIngredient(newName.value.trim(), newUnit.value, newCategory.value)
-  newBusy.value = false
-  if (!created) {
-    alert(kitchen.error?.includes('exists') ? t('menu.editor.ingredientExists') : t('menu.editor.ingredientFailed'))
-    return
-  }
-  creating.value = false
-  newName.value = ''
-  choose('ing:' + created.id)
-}
-
-const price = (ing: Ingredient) =>
-  ing.lastUnitPrice != null
-    ? t('menu.picker.unitPrice', { price: n(ing.lastUnitPrice, 'currency'), unit: t('common.unit.' + ing.unit) })
-    : t('common.unit.' + ing.unit)
 </script>
 
 <template>
@@ -148,42 +116,14 @@ const price = (ing: Ingredient) =>
             :exclude-keys="excludeKeys"
             :selected-keys="selectedKeys"
             :multiple="mode === 'add'"
+            prices
             fill
             i18n="menu.picker"
             @pick="choose('ing:' + $event.id)"
             @pick-sub="choose('sub:' + $event.id)"
           >
-            <template #row="{ ingredient: ing }">
-              <span class="shrink-0 text-xs text-smoke">{{ price(ing) }}</span>
-            </template>
-            <template #sub="{ item }">
-              <span class="shrink-0 text-xs text-smoke">
-                {{ item.yield ? t('menu.prep.yields', { qty: n(item.yield.qty), unit: t('common.unit.' + item.yield.unit) }) : t('menu.editor.portions') }}
-              </span>
-            </template>
             <template #create="{ query }">
-              <div v-if="creating" class="flex flex-wrap items-center gap-2 rounded-xl bg-ember-50 p-2">
-                <input v-model="newName" class="input min-w-32 flex-1" :placeholder="t('common.label.ingredientName')" />
-                <select v-model="newUnit" class="input w-auto" :aria-label="t('common.label.unit')">
-                  <option v-for="u in settings.unitChoices" :key="u" :value="u">{{ t('common.unit.' + u) }}</option>
-                </select>
-                <select v-model="newCategory" class="input w-auto" :aria-label="t('common.filter.allCategories')">
-                  <option v-for="c in CATEGORIES" :key="c" :value="c">{{ t('common.category.' + c) }}</option>
-                </select>
-                <button class="btn-herb px-3 py-2 text-xs" :disabled="newBusy || !newName.trim()" @click="confirmCreate">
-                  {{ newBusy ? t('common.action.saving') : t('menu.editor.createConfirm') }}
-                </button>
-                <button class="text-xs text-smoke hover:text-ink" @click="creating = false">
-                  {{ t('common.action.cancel') }}
-                </button>
-              </div>
-              <button
-                v-else
-                class="w-full rounded-xl border border-dashed border-ember/40 px-3 py-2 text-left text-sm font-medium text-ember-700 hover:bg-ember-50"
-                @click="startCreate(query)"
-              >
-                <AppIcon name="plus" class="icon-inline" /> {{ query ? t('menu.picker.createNamed', { name: query }) : t('menu.picker.createNew') }}
-              </button>
+              <IngredientCreateInline :query="query" @created="choose('ing:' + $event.id)" />
               <p v-if="!kitchen.pantry.length" class="pt-2 text-xs text-smoke">{{ t('menu.editor.noIngredientsHint') }}</p>
             </template>
           </IngredientPicker>

@@ -94,11 +94,30 @@ this ingredient"), preps are included — that is the point.
   (linked), and the cost breakdown. No price, margin or sales cards.
 - **No recipe yet** (dish or prep): the list rows carry a quiet "sin ingredientes" tag and
   a dish shows no margin (the cost is unknown, not zero). On the detail page the
-  breakdown card says so and, for `menu: edit` members, offers "Añadir ingredientes":
-  it opens the editor on /menu with the picker already up
-  (`/menu?edit=<id>&add=1&from=dish`); `from=dish` sends the editor back to the detail
-  page when it closes, so saving shows the new breakdown there. With a recipe, the card
-  header carries "Editar receta" (same deep link, no `add`).
+  breakdown card says so, right under the header, and for `menu: edit` members builds
+  the recipe in place (`RecipeBuilder.vue`, 2026-11-06):
+  - **Sugerencia**: a recipe drafted by `POST /menu/draft-recipes` (the menu wizard's
+    route — its per-member 5 s cooldown, waited out twice at most, and the daily
+    `menuAi` cap), only lines matched to a live pantry ingredient (others are named in
+    a quiet line, never created), each qty / unit editable or removable, with the live
+    plate cost and margin; **Usar esta receta** saves it. Asked once per dish: the reply
+    is kept by the kitchen store for the session and on the device
+    (`lib/recipeDraft.ts`, `teremu-recipe-suggestion:<rid>:<id>`, dropped on rename or
+    once the dish has a recipe) — a throwaway hint, so no field on the dish doc.
+    Capped, failed or an empty pantry: no block, just the list.
+  - **The pantry list** (`IngredientPicker` with `ranked`): ingredients and preps,
+    never the item or anything using it; name matches and the most used first, then
+    preps, then the rest last-bought first (`rankRecipeComponents`); 8 rows until
+    "Ver todos", a search, "Crear «…»" under it. Tapping a row adds a line with the
+    stock / yield unit and focuses its qty; tapping again or × removes it. A sticky
+    **Guardar · N ingredientes · cost** saves (a picked row without qty blocks it).
+  - Both save through `kitchen.saveMenuItem`; the lines are `useRecipeDraft`
+    (`app/src/composables/`), the same state, units, qty rule and saved shape as the
+    Menu editor. Once saved the page shows the breakdown and margin in place.
+  An empty pantry gets a short line, "Crear ingrediente" and links to the pantry and
+  the scanner. With a recipe, the card header carries "Editar receta"
+  (`/menu?edit=<id>&from=dish`; `from=dish` sends the editor back to the detail page when
+  it closes; `add=1` also opens the picker on arrival, for any other caller).
 
 ## Migration
 
