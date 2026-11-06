@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useBankStore } from '../stores/bank'
+import { DEFAULT_CURRENCY } from '../lib/schemas'
 import AppIcon from './AppIcon.vue'
 
 /**
@@ -23,7 +24,8 @@ onMounted(() => {
 
 const recon = computed(() => bank.recon)
 const month = computed(() => (recon.value ? d(new Date(`${recon.value.month}-15T12:00:00`), 'monthYear') : ''))
-const money = (minor: number) => n(minor / 100, { key: 'currency', currency: auth.profile?.currency ?? 'EUR' })
+// The counts' totals are in the restaurant's base currency (the view says which).
+const money = (minor: number) => n(minor / 100, { key: 'currency', currency: recon.value?.base ?? auth.profile?.currency ?? DEFAULT_CURRENCY })
 </script>
 
 <template>

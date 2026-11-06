@@ -21,6 +21,7 @@ import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
 import { isPayslipPeriod, payslipAmount, STAFF_TAG, type Locale, type PayslipFigures } from '@teremu/shared'
 import { payrollTitle } from '../lib/payroll'
+import { failedMessageKey, isRoutedStatement } from '../lib/invoiceErrors'
 import AppIcon from '../components/AppIcon.vue'
 
 /**
@@ -512,9 +513,9 @@ onUnmounted(() => {
 })
 
 /** Re-run OCR on a failed/stuck invoice, then repopulate the editor. */
-async function retry(): Promise<void> {
+async function retry(asInvoice = false): Promise<void> {
   retrying.value = true
-  const ok = await store.reprocess(invoiceId.value)
+  const ok = await store.reprocess(invoiceId.value, asInvoice)
   retrying.value = false
   if (!ok) {
     alert(t('triage.failedProcessing'))
@@ -751,28 +752,22 @@ async function approve(): Promise<void> {
       class="card flex items-center justify-between gap-3 border-coral-100 bg-coral-50 p-3 text-sm"
     >
       <span class="text-coral-600">
-        {{
-          invoice.error === 'unreadable'
-            ? t('triage.failedUnreadable')
-            : invoice.error === 'not_a_document'
-              ? t('triage.failedNotDocument')
-              : invoice.error === 'fetch_failed'
-                ? t('triage.failedFetch')
-                : invoice.error === 'bank_statement'
-                  ? t('triage.failedBankStatement')
-                  : invoice.error === 'bank_statement_limit'
-                    ? t('triage.failedBankStatementLimit')
-                    : t('triage.failedProcessing')
-        }}
+        {{ t(failedMessageKey(invoice.error)) }}
       </span>
-      <!-- A bank statement lives on /bank (docs/bank-feeds.md), not in Triage. -->
-      <BaseButton v-if="invoice.error === 'bank_statement' && auth.can('finance')" variant="ghost" data-testid="triage-open-bank" @click="router.push('/bank')">
-        {{ t('triage.openBank') }}
-      </BaseButton>
-      <!-- An emailed file that was never stored has nothing to re-read. -->
-      <BaseButton v-else-if="canEdit && rereadable" variant="ghost" :disabled="retrying" @click="retry">
-        {{ retrying ? t('common.loading') : t('common.action.retry') }}
-      </BaseButton>
+      <div class="flex flex-wrap justify-end gap-2">
+        <!-- A bank statement lives on /bank (docs/bank-feeds.md), not in Triage. -->
+        <BaseButton v-if="invoice.error === 'bank_statement' && auth.can('finance')" variant="ghost" data-testid="triage-open-bank" @click="router.push('/bank')">
+          {{ t('triage.openBank') }}
+        </BaseButton>
+        <!-- The classifier can be wrong: the owner says it's an invoice, and it's never routed again. -->
+        <BaseButton v-if="canEdit && rereadable && isRoutedStatement(invoice.error)" variant="ghost" :disabled="retrying" data-testid="triage-read-as-invoice" @click="retry(true)">
+          {{ t('triage.readAsInvoice') }}
+        </BaseButton>
+        <!-- An emailed file that was never stored has nothing to re-read. -->
+        <BaseButton v-if="canEdit && rereadable" variant="ghost" :disabled="retrying" @click="retry()">
+          {{ retrying ? t('common.loading') : t('common.action.retry') }}
+        </BaseButton>
+      </div>
     </div>
 
     <!-- Still processing: live status, and a retry once it's overdue -->

@@ -180,6 +180,7 @@ export const invoiceSchema = z.object({
   // Bank reconciliation (docs/bank-feeds.md): the statement a document the
   // classifier routed became, and "paid another way".
   bankStatementId: z.string().optional().catch(undefined),
+  notBankStatement: z.boolean().optional().catch(undefined),
   payment: z.object({ method: invoicePaymentMethodSchema }).optional().catch(undefined),
   error: z.string().nullable(),
   createdAt: z.number(), // ms epoch — plain JSON over the API
@@ -859,8 +860,11 @@ export const bankStatementSchema = z.object({
   integrity: bankIntegritySchema.catch('unverified'),
   warnings: z.array(bankWarningSchema).catch([]),
   counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
-  // preview: read by a model, awaiting the owner; review: its balances break.
-  status: z.enum(['reading', 'preview', 'review', 'confirmed']).catch('preview'),
+  // reading: queued, read in the background; preview: read, awaiting the
+  // owner; review: its balances break; failed: the read could not finish.
+  status: z.enum(['reading', 'preview', 'review', 'confirmed', 'failed']).catch('preview'),
+  // Why a read failed (`failed` only), as an API error code.
+  error: z.string().nullable().optional().catch(null),
   pages: z.number().nullable().catch(null),
   pendingRows: z.number().catch(0),
   // A photo or scan the classifier routed here (no file name of its own).
@@ -921,6 +925,8 @@ export const bankTxSchema = z.object({
 export const bankReconciliationSchema = z
   .object({
     month: z.string(),
+    // The restaurant's base currency: the counts' amounts are in it.
+    base: currencySchema.catch(DEFAULT_CURRENCY),
     months: z.array(z.string()).catch([]),
     accounts: z.array(z.object({ id: z.string(), label: z.string(), currency: currencySchema.catch(DEFAULT_CURRENCY), coveredThrough: z.string().nullable().catch(null) })).catch([]),
     counts: z.object({

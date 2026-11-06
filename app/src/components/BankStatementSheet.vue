@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { bankNameForCode, type BankIntegrity, type StatementWarning } from '@teremu/shared'
-import { CURRENCIES } from '../lib/schemas'
+import { CURRENCIES, DEFAULT_CURRENCY } from '../lib/schemas'
 import type { Currency } from '../lib/types'
 import { useAuthStore } from '../stores/auth'
 import { useBankStore, type AccountChoice } from '../stores/bank'
@@ -38,7 +38,7 @@ const open = computed({
 const accountPick = ref<string>('new')
 const label = ref('')
 const last4 = ref('')
-const currencyPick = ref<Currency>('EUR')
+const currencyPick = ref<Currency>(DEFAULT_CURRENCY)
 const busy = ref(false)
 const error = ref<string | null>(null)
 
@@ -103,7 +103,7 @@ watch(
     accountPick.value = known?.id ?? (view.value?.last4 ? 'new' : (bank.activeAccounts[0]?.id ?? 'new'))
     label.value = ''
     last4.value = ''
-    currencyPick.value = view.value?.fileCurrency ?? auth.profile?.currency ?? 'EUR'
+    currencyPick.value = view.value?.fileCurrency ?? auth.profile?.currency ?? DEFAULT_CURRENCY
   },
   { immediate: true },
 )

@@ -7,6 +7,7 @@ import { useAuthStore } from '../stores/auth'
 import { useBankStore } from '../stores/bank'
 import { useKitchenStore } from '../stores/kitchen'
 import type { BankDoc, BankStatement, BankTx } from '../lib/types'
+import { DEFAULT_CURRENCY } from '../lib/schemas'
 import BaseButton from '../components/BaseButton.vue'
 import BottomSheet from '../components/BottomSheet.vue'
 import PageLoader from '../components/PageLoader.vue'
@@ -42,8 +43,10 @@ const month = computed({
 const monthLabel = (m: string) => d(new Date(`${m}-15T12:00:00`), 'monthYear')
 const accountLabel = (id: string | null) => bank.accounts.find((a) => a.id === id)?.label ?? ''
 const day = (iso: string | null) => (iso ? d(new Date(`${iso}T12:00:00`), 'short') : '')
+/** The restaurant's base currency: the counts' totals are in it. */
+const base = computed(() => recon.value?.base ?? auth.profile?.currency ?? DEFAULT_CURRENCY)
 const money = (minor: number | null, currency?: string | null) =>
-  minor === null ? '' : n(Math.abs(minor) / 100, { key: 'currency', currency: currency ?? auth.profile?.currency ?? 'EUR' })
+  minor === null ? '' : n(Math.abs(minor) / 100, { key: 'currency', currency: currency ?? base.value })
 const docTitle = (doc: BankDoc) => doc.vendorName || t(`bank.recon.kind.${doc.label}`)
 
 async function act(p: Promise<boolean>) {
@@ -358,20 +361,32 @@ async function remove(s: BankStatement) {
           <div class="text-sm font-semibold">{{ t('bank.recon.expenseTitle') }}</div>
           <p class="text-xs text-smoke">{{ day(expenseFor.bookedOn) }} · {{ money(expenseFor.amountMinor, expenseFor.currency) }}</p>
         </div>
-        <label class="block text-xs font-semibold">
+        <!-- Expenses are in base: a foreign account's payment needs a rate (Triage's step), not this sheet -->
+        <p v-if="expenseFor.currency !== base" class="rounded-xl bg-ember-50 px-3 py-2 text-xs" data-testid="bank-expense-foreign">
+          {{ t('bank.recon.expenseForeign', { currency: expenseFor.currency }) }}
+        </p>
+        <label v-else class="block text-xs font-semibold">
           {{ t('bank.recon.expenseTag') }}
           <input v-model="expTag" class="input mt-1" list="bank-expense-tags" maxlength="40" data-testid="bank-expense-tag" />
           <datalist id="bank-expense-tags">
             <option v-for="tag in kitchen.expenseTags" :key="tag" :value="tag" />
           </datalist>
         </label>
-        <label class="block text-xs font-semibold">
+        <label v-if="expenseFor.currency === base" class="block text-xs font-semibold">
           {{ t('bank.recon.expenseVendor') }}
           <input v-model="expVendor" class="input mt-1" maxlength="80" />
         </label>
         <!-- Full-width, stacked: the phone's floating menu button sits over the bottom-right corner -->
         <div class="flex flex-col gap-2 sm:flex-row-reverse">
-          <BaseButton class="w-full sm:w-auto" :disabled="expBusy || !expTag.trim()" data-testid="bank-expense-save" @click="saveExpense">{{ t('bank.recon.save') }}</BaseButton>
+          <BaseButton
+            v-if="expenseFor.currency === base"
+            class="w-full sm:w-auto"
+            :disabled="expBusy || !expTag.trim()"
+            data-testid="bank-expense-save"
+            @click="saveExpense"
+          >
+            {{ t('bank.recon.save') }}
+          </BaseButton>
           <BaseButton class="w-full sm:w-auto" variant="ghost" @click="expenseFor = null">{{ t('bank.recon.cancel') }}</BaseButton>
         </div>
       </div>

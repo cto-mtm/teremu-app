@@ -313,8 +313,13 @@ export const useInvoicesStore = defineStore('invoices', () => {
     return res.ok
   }
 
-  async function reprocess(id: string): Promise<boolean> {
-    const res = await apiFetch<Invoice>(`/invoices/${id}/reprocess`, { method: 'POST' }, invoiceSchema)
+  /** Read a document again; `asInvoice`: the owner says the bank statement the classifier saw is not one. */
+  async function reprocess(id: string, asInvoice = false): Promise<boolean> {
+    const res = await apiFetch<Invoice>(
+      `/invoices/${id}/reprocess`,
+      { method: 'POST', ...(asInvoice ? { body: JSON.stringify({ asInvoice: true }) } : {}) },
+      invoiceSchema,
+    )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
     else error.value = res.error
     return res.ok

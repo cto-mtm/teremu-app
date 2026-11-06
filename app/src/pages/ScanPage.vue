@@ -5,8 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { useInvoicesStore } from '../stores/invoices'
 import { useAuthStore } from '../stores/auth'
 import { PDF_MAX_PAGES, isPdf, pdfFirstPageText, renderPdfPages, type RenderedPdf } from '../lib/pdf'
-import { BANK_FILE_ACCEPT, looksLikeBankStatementText } from '@teremu/shared'
-import { useBankStore } from '../stores/bank'
+import { BANK_FILE_ACCEPT, looksLikeBankStatementText, readBankFile } from '@teremu/shared'
+import { READ_AS_DOCUMENT, useBankStore } from '../stores/bank'
 import { pendingShare, releaseShared } from '../lib/shareTarget'
 import { fileHash } from '../lib/batchImport'
 import logoWhite from '../assets/logo-white.svg'
@@ -232,14 +232,20 @@ function enqueuePdf(file: File): void {
 
 async function sendPdf(file: File): Promise<void> {
   // A digital bank statement goes to the statement reader, not the invoice
-  // OCR: it spends the PDF statement allowance, never a scan
-  // (docs/bank-feeds.md §Plan gating). Only for who may file one.
+  // OCR: it spends the statements' AI allowance, never a scan
+  // (docs/bank-feeds.md §Plan gating). Only for who may file one. When it
+  // can't be read as a statement (no movements, too long or large, the
+  // allowance spent), it is read as a document instead, and they're told.
   if (auth.can('finance', 'edit') && !multiPage.value && looksLikeBankStatementText(await pdfFirstPageText(file))) {
     uploading.value += 1
     const err = await bank.uploadPdf(file)
     uploading.value -= 1
-    if (err) showError(t(`bank.error.${err}`))
-    return
+    if (!err) return
+    if (!READ_AS_DOCUMENT.has(err)) {
+      showError(t(`bank.error.${err}`))
+      return
+    }
+    showError(t('bank.readAsDocument'))
   }
   uploading.value += 1 // rendering counts as "in flight" — the spinner shows
   let rendered: RenderedPdf
@@ -304,11 +310,13 @@ function onFiles(event: Event): void {
  */
 async function ingest(picked: File[]): Promise<void> {
   const pdfs = picked.filter(isPdf)
-  const images = picked.filter((f) => !isPdf(f) && isImage(f))
-  // Anything else is read on the device as a bank statement (Norma 43,
-  // CSV, Excel, OFX): its preview opens here, and nothing is uploaded
-  // until it is confirmed (docs/bank-feeds.md §The monthly loop, step 2).
-  const statements = Promise.all(picked.filter((f) => !isPdf(f) && !isImage(f)).map(stageStatement))
+  // Bank statement files (Norma 43, CSV, Excel, OFX) are read on the device:
+  // their preview opens here, and nothing is uploaded until it is confirmed
+  // (docs/bank-feeds.md §The monthly loop, step 2). Everything else that is
+  // not a PDF stays on the photo path.
+  const kinds = await Promise.all(picked.filter((f) => !isPdf(f)).map(async (f) => ({ f, bank: await isBankFile(f) })))
+  const images = kinds.filter((k) => !k.bank).map((k) => k.f)
+  const statements = Promise.all(kinds.filter((k) => k.bank).map((k) => stageStatement(k.f)))
   if (images.length > 0) {
     // A PDF can't be an <img>; its thumbnail comes from the rendered page.
     releaseThumb()
@@ -328,9 +336,25 @@ async function ingest(picked: File[]): Promise<void> {
 /** A photo by type, or by extension when the picker gave none (HEIC on some Androids). */
 const isImage = (f: File): boolean => f.type.startsWith('image/') || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name)
 
+const BANK_EXT = new RegExp(`(${BANK_FILE_ACCEPT.split(',').map((e) => e.replace('.', '\\.')).join('|')})$`, 'i')
+const BANK_MIME = /^(text\/(csv|plain|tab-separated-values|html)|application\/(vnd\.ms-excel|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|x-ofx|ofx))/
+
+/**
+ * A statement file: by its extension or type; with neither (some share
+ * sheets and pickers give none), only when the content positively reads
+ * as Norma 43 or OFX — anything unclear stays a photo.
+ */
+async function isBankFile(f: File): Promise<boolean> {
+  if (isImage(f)) return false
+  if (BANK_EXT.test(f.name) || BANK_MIME.test(f.type)) return true
+  if (f.type) return false
+  return (await readBankFile(f.name, f)).kind === 'statements'
+}
+
 async function stageStatement(file: File): Promise<void> {
+  // Bank statements are finance's: anyone else is told only that the file can't be scanned.
   if (!auth.can('finance', 'edit')) {
-    showError(t('bank.error.unreadable'))
+    showError(t('scan.unsupportedFile'))
     return
   }
   const err = await bank.stageFile(file)

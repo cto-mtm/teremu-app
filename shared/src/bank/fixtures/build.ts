@@ -228,3 +228,34 @@ export function buildHtmlXls(header: string[], rows: string[][], preamble: strin
   const tr = (cells: string[], tag: "td" | "th") => `<tr>${cells.map((c) => `<${tag}>${c.replace(/&/g, "&amp;")}</${tag}>`).join("")}</tr>`;
   return `<html><head><meta charset="utf-8"></head><body><table>${preamble.map((p) => tr([p], "td")).join("")}${tr(header, "th")}${rows.map((r) => tr(r, "td")).join("")}</table></body></html>`;
 }
+
+/**
+ * A one-page digital PDF whose text layer is these rows (cells at fixed
+ * columns, Helvetica) — the same shape as the functions' email fixture
+ * (firebase/functions/src/email/fake.ts textPdf), kept here dependency-free
+ * so the e2e specs can build statement PDFs too.
+ */
+export function buildTextPdf(rows: string[][]): Uint8Array {
+  const columns = [50, 300, 380, 470];
+  const esc = (s: string) => s.replace(/[\()]/g, (c) => `\${c}`);
+  const content = rows.flatMap((cells, r) => cells.map((cell, c) => `BT /F1 10 Tf 1 0 0 1 ${columns[c]} ${780 - r * 16} Tm (${esc(cell)}) Tj ET`)).join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const o of offsets) out += `${String(o).padStart(10, "0")} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  // ASCII-only content: one byte per character.
+  return Uint8Array.from(out, (ch) => ch.charCodeAt(0) & 0xff);
+}

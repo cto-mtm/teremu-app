@@ -13,7 +13,7 @@
  */
 import { test, expect } from '../../fixtures'
 import { setPlanEverywhere } from '../../flows/plan.flow'
-import { buildCsv, buildN43, type N43Options } from '../../../shared/src/bank/fixtures/build'
+import { buildCsv, buildN43, buildTextPdf, type N43Options } from '../../../shared/src/bank/fixtures/build'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 /** The first and last day of the month `back` months before this one (UTC). */
@@ -142,5 +142,25 @@ test.describe('Bank statements', () => {
     await expect(card).toBeVisible()
     await card.click()
     await expect(page).toHaveURL(/\/bank$/)
+  })
+
+  test('a PDF that reads like a statement but has no movements is read as a document instead', async ({ page }, testInfo) => {
+    await setPlanEverywhere('max')
+    // Two statement hints on the first page (the device's sniff), no movement
+    // line (the reader finds none): the scanner falls back to the invoice path.
+    const pdf = buildTextPdf([
+      ['EXTRACTO DE MOVIMIENTOS DE LA CUENTA'],
+      ['Saldo anterior', '', '', '1.000,00'],
+      ['Saldo final', '', '', '1.000,00'],
+      [`Sin movimientos en este periodo (${testInfo.project.name} ${Date.now()})`],
+      ['Este documento resume la cuenta del periodo y no contiene operaciones registradas'],
+      ['Informacion facilitada por la entidad a peticion del titular de la cuenta'],
+    ])
+    await page.goto('/scan')
+    const invoiceUpload = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/invoices') && r.request().method() === 'POST')
+    await page.getByTestId('scan-file-input').setInputFiles({ name: 'resumen.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) })
+    await expect(page.getByText('No lo hemos podido leer como extracto bancario')).toBeVisible({ timeout: 30_000 })
+    expect((await invoiceUpload).status()).toBe(201)
+    await expect(page.getByTestId('bank-sheet')).toHaveCount(0)
   })
 })

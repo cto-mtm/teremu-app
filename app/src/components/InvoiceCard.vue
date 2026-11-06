@@ -9,6 +9,7 @@ import { useInvoicesStore } from '../stores/invoices'
 import { DEFAULT_CURRENCY, isRateTaxKind } from '../lib/schemas'
 import type { Invoice } from '../lib/types'
 import { payrollTitle } from '../lib/payroll'
+import { failedMessageKey } from '../lib/invoiceErrors'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{ invoice: Invoice; canDismiss?: boolean }>()
@@ -178,19 +179,7 @@ const clickable = computed(
           <span v-if="taxed" class="ml-0.5">({{ t('triage.taxIncl.' + taxKind) }})</span>
         </template>
         <template v-else-if="invoice.status === 'failed'">
-          {{
-            invoice.error === 'unreadable'
-              ? t('triage.failedUnreadable')
-              : invoice.error === 'not_a_document'
-                ? t('triage.failedNotDocument')
-                : invoice.error === 'fetch_failed'
-                  ? t('triage.failedFetch')
-                  : invoice.error === 'bank_statement'
-                    ? t('triage.failedBankStatement')
-                    : invoice.error === 'bank_statement_limit'
-                      ? t('triage.failedBankStatementLimit')
-                      : t('triage.failedProcessing')
-          }}
+          {{ t(failedMessageKey(invoice.error)) }}
         </template>
       </div>
     </div>

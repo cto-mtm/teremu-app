@@ -64,6 +64,18 @@ export type Staged =
 /** A failed call's error code (`"duplicate_statement"` → duplicate_statement). */
 const codeOf = (error: string): string => error.replace(/^"|"$/g, '')
 
+/**
+ * Why a PDF the scanner took for a statement was not read as one: for these
+ * it is read as a document instead (the invoice path), with a note
+ * (docs/bank-feeds.md §The monthly loop, step 2).
+ */
+export const READ_AS_DOCUMENT = new Set(['noRows', 'aiLimit', 'pdfTooLong', 'pdfTooLarge', 'readerUnavailable'])
+
+/** A queued read is polled this often, this many times (≈ 5 minutes). */
+const POLL_MS = 2000
+const POLL_TRIES = 150
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 export const useBankStore = defineStore('bank', () => {
   const auth = useAuthStore()
   const accounts = ref<BankAccount[]>([])
@@ -151,14 +163,39 @@ export const useBankStore = defineStore('bank', () => {
     return readStatementTable(s.table, s, s.mapping, s.format, conventions())
   }
 
-  /** A PDF statement: the server reads it and it comes back for the preview. */
+  /**
+   * A queued read, until it is read (or fails): the server reads in the
+   * background, so the answer is polled. Returns the statement with its
+   * rows, or an error key.
+   */
+  async function untilRead(first: BankStatement): Promise<BankStatement | string> {
+    let s = first
+    for (let i = 0; s.status === 'reading' && i < POLL_TRIES; i += 1) {
+      await sleep(POLL_MS)
+      const res = await apiFetch(`/bank/statements/${s.id}`, undefined, bankStatementSchema)
+      if (!res.ok) return errorKey(res.error)
+      s = res.data
+    }
+    if (s.status === 'failed') return errorKey(s.error ?? '')
+    if (s.status === 'reading') return 'stillReading'
+    if (!s.pending) {
+      const res = await apiFetch(`/bank/statements/${s.id}`, undefined, bankStatementSchema)
+      if (!res.ok) return errorKey(res.error)
+      s = res.data
+    }
+    return s
+  }
+
+  /** A PDF statement: the server reads it in the background; it comes back for the preview. */
   async function uploadPdf(file: File): Promise<string | null> {
     const res = await apiUpload('/bank/statements/pdf', file, bankStatementSchema, {
       'Content-Type': 'application/pdf',
       'X-File-Name': encodeURIComponent(file.name),
     })
     if (!res.ok) return errorKey(res.error)
-    staged.value.push({ kind: 'read', key: nextKey++, statement: res.data })
+    const read = await untilRead(res.data)
+    if (typeof read === 'string') return read
+    staged.value.push({ kind: 'read', key: nextKey++, statement: read })
     return null
   }
 
@@ -166,7 +203,9 @@ export const useBankStore = defineStore('bank', () => {
   async function review(id: string): Promise<string | null> {
     const res = await apiFetch(`/bank/statements/${id}`, undefined, bankStatementSchema)
     if (!res.ok) return errorKey(res.error)
-    staged.value.push({ kind: 'read', key: nextKey++, statement: res.data })
+    const read = await untilRead(res.data)
+    if (typeof read === 'string') return read
+    staged.value.push({ kind: 'read', key: nextKey++, statement: read })
     return null
   }
 
@@ -315,7 +354,11 @@ function errorKey(error: string): string {
     pdf_unreadable: 'pdfUnreadable',
     statement_unreadable: 'noRows',
     pdf_too_long: 'pdfTooLong',
+    pdf_too_large: 'pdfTooLarge',
     mapping_failed: 'mappingFailed',
+    statement_read_failed: 'readFailed',
+    statement_read_timeout: 'readFailed',
+    statement_reader_unavailable: 'readerUnavailable',
   }
   return known[code] ?? 'failed'
 }
