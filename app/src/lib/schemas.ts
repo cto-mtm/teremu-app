@@ -532,6 +532,9 @@ export const emailSyncResultSchema = z.object({
   paused: z.boolean().catch(false),
   // Held messages let go this round (waited past 31 days).
   expired: z.number().catch(0),
+  // The mail provider said "not now" (a rate limit) and the round stopped
+  // early — progress is kept; wait and check again.
+  interrupted: z.boolean().catch(false),
 })
 
 /** POST /email/oauth — outcome of finishing a connect flow. */

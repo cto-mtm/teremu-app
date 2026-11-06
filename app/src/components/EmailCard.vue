@@ -73,6 +73,11 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Rounds of "check now" one run may make — a 31-day backfill of a busy
  * inbox is a few dozen; past that the hourly job finishes it. */
 const MAX_ROUNDS = 60
+/** Rounds in a row the provider may cut short (its rate limit) before the
+ * card stops waiting and leaves the rest to the hourly job. */
+const MAX_INTERRUPTED = 4
+/** Wait before the next round after an interrupted one: 5 s, 10 s, 20 s. */
+const backoff = (n: number) => Math.min(5_000 * 2 ** (n - 1), 30_000)
 
 /**
  * Check an inbox until there is nothing left to do (`working` false), so
@@ -90,6 +95,7 @@ async function runSync(id: string, manual: boolean): Promise<{ ingested: number;
   let finished = false
   let ingested = 0
   let paused = false
+  let interrupted = 0
   try {
     for (let round = 0; round < MAX_ROUNDS && mounted; round += 1) {
       const res = await apiFetch(`/email/inboxes/${encodeURIComponent(id)}/sync`, { method: 'POST' }, emailSyncResultSchema)
@@ -109,6 +115,15 @@ async function runSync(id: string, manual: boolean): Promise<{ ingested: number;
         // New invoices belong to the invoices store (Triage, its badge):
         // tell it, rather than keep a second copy of them here.
         if (res.data.ingested > 0 && auth.can('triage')) void invoices.refresh()
+        // Gmail asked us to slow down: not an error. Wait and go on; if it
+        // keeps saying so, the hourly job finishes the rest.
+        interrupted = res.data.interrupted ? interrupted + 1 : 0
+        if (interrupted >= MAX_INTERRUPTED) {
+          message.value = { ok: true, text: t('email.slowedDown') }
+          await load()
+          break
+        }
+        if (interrupted > 0) await pause(backoff(interrupted))
       }
       await load()
       if (!current(id)?.working) {

@@ -147,7 +147,13 @@ export interface SyncResult {
   expired: number;
   /** Documents the provider would not hand over this run — in Triage as failed. */
   failed: number;
+  /** The provider refused for now (a rate limit, a 5xx) and the run
+   * stopped early. What it got through is kept and the inbox stays due
+   * and `working`, so the next check carries on — not an error. */
+  interrupted: boolean;
 }
+
+const emptyResult = (): SyncResult => ({ listed: 0, waiting: 0, classified: 0, accepted: 0, ingested: 0, backfillDone: false, paused: false, expired: 0, failed: 0, interrupted: false });
 
 /** Take the inbox for one sync, or refuse (409) if another holds it.
  * Returns the lease value — only its holder releases it. */
@@ -190,8 +196,23 @@ export async function syncInbox(
 ): Promise<SyncResult> {
   const now = opts.now ?? Date.now();
   const lease = await acquireLease(connId, now);
+  const result = emptyResult();
+  let epoch: number | null = null;
   try {
-    return await withAccess(connId, (access, adapter, conn) => runSync(connId, conn, access, adapter, limits, opts.budget ?? TICK_BUDGET, opts.ingestDocs ?? INGEST_PER_TICK, now));
+    return await withAccess(connId, (access, adapter, conn) => {
+      epoch = conn.epoch;
+      return runSync(connId, conn, access, adapter, limits, opts.budget ?? TICK_BUDGET, opts.ingestDocs ?? INGEST_PER_TICK, now, result);
+    });
+  } catch (err) {
+    // Gmail said "not now" (its per-user rate limit is the usual one, hit
+    // by a fresh inbox's first read). Each step already recorded what it
+    // finished, so end the pass here instead of failing the request: keep
+    // the inbox due and `working` (ingestPending), and the card's next
+    // round — or the next hourly tick — picks up where this one stopped.
+    if (!(err instanceof MailFetchError && err.transient) || epoch === null) throw err;
+    logger.warn("Email sync interrupted; resumes next check", { connId, status: err.status, reason: err.reason });
+    await saveSync(connId, epoch, { ingestPending: true }).catch(() => undefined);
+    return { ...result, interrupted: true };
   } finally {
     await releaseLease(connId, lease).catch(() => undefined);
   }
@@ -233,10 +254,11 @@ async function runSync(
   budget: number,
   ingestDocs: number,
   now: number,
+  /** Filled in as the run goes, so an interrupted run still reports what it did. */
+  result: SyncResult,
 ): Promise<SyncResult> {
   const rid = conn.rid!;
   const epoch = conn.epoch;
-  const result: SyncResult = { listed: 0, waiting: 0, classified: 0, accepted: 0, ingested: 0, backfillDone: false, paused: false, expired: 0, failed: 0 };
   let sync: SyncState = conn.sync ?? {
     backfillFrom: now - BACKFILL_DAYS * DAY_MS,
     backfillCursor: null,

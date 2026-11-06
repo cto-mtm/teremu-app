@@ -502,10 +502,41 @@ describe("email ingest: what the mailbox won't hand over (docs/email-ingestion.m
   it("stage 1: a transient failure ends the tick and gives back the day's unused classify reservation", async () => {
     await connect(o);
     failBody("006", transient);
-    await expect(tick()).rejects.toBeInstanceOf(MailFetchError);
+    expect(await tick()).toMatchObject({ interrupted: true });
     expect((await ingest(o.rid, "006").get()).get("verdict")).toBe("candidate");
+    expect((await inbox().get()).get("ingestPending")).toBe(true);
     const day = new Date().toISOString().slice(0, 10);
     const used = (await db().doc(`restaurants/${o.rid}/dailyUsage/${day}`).get()).get("emailClassify") as number | undefined;
     expect(used ?? 0).toBe(0);
+  });
+
+  // Production, 2026-11-03: Gmail rate-limited a fresh inbox's first read
+  // while listing headers, and "check now" answered 500.
+  it("stage 0: a rate limit ends the pass early instead of failing it, and the next check carries on", async () => {
+    await connect(o);
+    const realMeta = fakeMailAdapter.getMessageMeta.bind(fakeMailAdapter);
+    const spy = vi.spyOn(fakeMailAdapter, "getMessageMeta").mockImplementation(async (access, id) => {
+      if (id === "fake-msg-007") throw rateLimited();
+      return realMeta(access, id);
+    });
+    const first = await tick();
+    expect(first).toMatchObject({ interrupted: true, backfillDone: false });
+    // Newest first: what came before the refusal is recorded, the rest is not yet.
+    expect((await ingest(o.rid, "012").get()).get("verdict")).toBe("skipped_prefilter");
+    expect((await ingest(o.rid, "007").get()).exists).toBe(false);
+    const conn = (await inbox().get()).data()!;
+    expect(conn.ingestPending).toBe(true);
+    expect(conn.syncLeaseUntil).toBeUndefined();
+
+    spy.mockRestore();
+    expect(await tick()).toMatchObject({ interrupted: false, backfillDone: true });
+    expect((await ingest(o.rid, "007").get()).get("verdict")).toBe("classified_no");
+    expect((await ingest(o.rid, "002").get()).get("verdict")).toBe("ingested");
+  });
+
+  it("a failure that is not the provider's still fails the check", async () => {
+    await connect(o);
+    vi.spyOn(fakeMailAdapter, "getMessageMeta").mockRejectedValue(new Error("boom"));
+    await expect(tick()).rejects.toThrow("boom");
   });
 });
