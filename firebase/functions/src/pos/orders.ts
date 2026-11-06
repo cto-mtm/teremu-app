@@ -1,8 +1,15 @@
 import { logger } from "firebase-functions/v2";
-import { DEFAULT_TIMEZONE } from "@teremu/shared";
+import {
+  DEFAULT_TIMEZONE,
+  manualSyncRetryAt,
+  manualSyncsUsed,
+  nextDailySalesSyncAt,
+  salesPollDue,
+  type PosSalesSync,
+} from "@teremu/shared";
 import type { PosProvider } from "../models.js";
 import { DEFAULT_CURRENCY } from "../models.js";
-import type { PlanLimits } from "../plan.js";
+import { packFor } from "../countries/index.js";
 import { linkIdFor, linksCol, syncCatalog } from "./catalog.js";
 import { businessDay, DAY_MS, DEFAULT_CUTOFF, markDayDirtyInTx } from "./days.js";
 import {
@@ -52,10 +59,23 @@ export interface DayContext {
   currency: string;
 }
 
+/** The restaurant's zone for POS days: its own setting, else the POS
+ * location's (Square reports one), else its country pack's, UTC last — so a
+ * restaurant with no zone set doesn't get its "morning" sync the evening
+ * before. */
+export function posTimeZone(rest: FirebaseFirestore.DocumentSnapshot, integ: Pick<IntegrationDoc, "locationTimezone">): string {
+  return (
+    (rest.get("timezone") as string | undefined) ||
+    integ.locationTimezone ||
+    packFor((rest.get("country") as string | undefined) ?? null).defaultTimezone ||
+    DEFAULT_TIMEZONE
+  );
+}
+
 export async function dayContext(rid: string, integ: IntegrationDoc): Promise<DayContext> {
   const rest = await db().doc(`restaurants/${rid}`).get();
   return {
-    timeZone: (rest.get("timezone") as string | undefined) || DEFAULT_TIMEZONE,
+    timeZone: posTimeZone(rest, integ),
     cutoff: integ.settings?.businessDayCutoff || DEFAULT_CUTOFF,
     currency: (rest.get("currency") as string | undefined) || DEFAULT_CURRENCY,
   };
@@ -130,6 +150,9 @@ export interface OrderSyncResult {
   caughtUp: boolean;
   /** When the scheduler will poll this restaurant next. */
   nextPollAt: number;
+  /** False when nothing was asked of the provider (not bound, not active):
+   * a manual sync that paid for it gets its allowance back. */
+  ran: boolean;
 }
 
 // ── Smart poll (docs/pos.md §Order ingestion) ─────────────────────────
@@ -137,7 +160,8 @@ export interface OrderSyncResult {
 // is only polled when its own `nextPollAt` is due. A pass that finds new
 // sales keeps the cadence tight; every quiet pass doubles the wait up to
 // POLL_MAX — so a restaurant in service is ≤5 min behind and a closed
-// one costs two calls an hour.
+// one costs two calls an hour. That is the live plans' cadence; Free
+// ("daily") is polled once each morning, after the business day closed.
 
 export const POLL_MIN_MS = 5 * 60_000;
 export const POLL_MAX_MS = 30 * 60_000;
@@ -149,28 +173,56 @@ const DEEP_EVERY_MS = DAY_MS;
  * catalog, but no more often than this. */
 const CATALOG_REFRESH_MIN_MS = 60 * 60_000;
 
-/** The plan's poll floor in ms (docs/pos.md §Plan gating): Free 60 min,
- * Pro/Max 5. Callers already hold the plan, so it is passed in rather
- * than re-read here. */
-export const pollFloorMs = (limits: Pick<PlanLimits, "posPollMinutes">): number => limits.posPollMinutes * 60_000;
+/** Pure: the live plans' wait after `idleStreak` quiet passes in a row. */
+export const nextPollDelay = (idleStreak: number): number =>
+  Math.min(POLL_MAX_MS, POLL_MIN_MS * 2 ** Math.max(0, idleStreak));
 
-/** Pure: the wait after `idleStreak` quiet passes in a row. `minMs` is
- * the plan's floor (Free polls hourly); a floor above POLL_MAX is flat. */
-export const nextPollDelay = (idleStreak: number, minMs = POLL_MIN_MS): number =>
-  Math.min(Math.max(POLL_MAX_MS, minMs), minMs * 2 ** Math.max(0, idleStreak));
+/** Pure: whether the scheduler should poll this integration now — see
+ * `salesPollDue` (a live plan never waits out a daily schedule). */
+export const pollDue = (integ: Pick<IntegrationDoc, "orderSync">, now: number, sales: PosSalesSync): boolean =>
+  salesPollDue(integ.orderSync?.nextPollAt, now, sales, POLL_MAX_MS);
 
-/** Pure: when "sync now" may run again under the plan's floor — the floor
- * after the latest pass activity, whether that pass finished (`lastSyncAt`)
- * or is still in flight (`orderSync.passStartedAt`; the scheduler is
- * already working through it). Plans at the 5-min floor are never held. */
-export const syncNowRetryAt = (
-  integ: Pick<IntegrationDoc, "lastSyncAt" | "orderSync"> | undefined,
-  floorMs: number,
-): number => (floorMs > POLL_MIN_MS ? Math.max(integ?.lastSyncAt ?? 0, integ?.orderSync?.passStartedAt ?? 0) + floorMs : 0);
+/** When "sync now" may run again under the plan's daily allowance; 0 =
+ * now. Counted per business day in the restaurant's zone. */
+export const manualSyncHeldUntil = (
+  integ: Pick<IntegrationDoc, "manualSync"> | undefined,
+  perDay: number,
+  ctx: Pick<DayContext, "timeZone" | "cutoff">,
+  now = Date.now(),
+): number => manualSyncRetryAt({ state: integ?.manualSync, perDay, now, timeZone: ctx.timeZone, cutoff: ctx.cutoff });
 
-/** Pure: whether the scheduler should poll this integration now. */
-export const pollDue = (integ: Pick<IntegrationDoc, "orderSync">, now: number): boolean =>
-  (integ.orderSync?.nextPollAt ?? 0) <= now;
+/**
+ * Spend one of today's manual syncs, atomically (two taps can't both get
+ * the last one). Returns 0 when claimed, else when the next one is
+ * allowed — what `429 pos_sync_throttled { retryAt }` carries.
+ */
+export async function claimManualSync(rid: string, provider: PosProvider, perDay: number): Promise<number> {
+  if (!Number.isFinite(perDay)) return 0;
+  const ref = integrationRef(rid, provider);
+  const restRef = db().doc(`restaurants/${rid}`);
+  return db().runTransaction(async (tx) => {
+    const [snap, rest] = await Promise.all([tx.get(ref), tx.get(restRef)]);
+    const integ = snap.data() as IntegrationDoc | undefined;
+    if (!integ) return 0; // not connected: syncOrders answers that
+    const now = Date.now();
+    const ctx = { timeZone: posTimeZone(rest, integ), cutoff: integ.settings?.businessDayCutoff || DEFAULT_CUTOFF };
+    const retryAt = manualSyncHeldUntil(integ, perDay, ctx, now);
+    if (retryAt > 0) return retryAt;
+    const day = businessDay(now, ctx.timeZone, ctx.cutoff);
+    tx.update(ref, { manualSync: { day, count: manualSyncsUsed(integ.manualSync, day) + 1 } });
+    return 0;
+  });
+}
+
+/** Give a claimed manual sync back — the pass it paid for failed (the
+ * provider was down), so the owner may try again today. */
+export async function releaseManualSync(rid: string, provider: PosProvider): Promise<void> {
+  const ref = integrationRef(rid, provider);
+  await db().runTransaction(async (tx) => {
+    const manual = (await tx.get(ref)).get("manualSync") as IntegrationDoc["manualSync"];
+    if (manual && manual.count > 0) tx.update(ref, { manualSync: { ...manual, count: manual.count - 1 } });
+  });
+}
 
 /**
  * Pull orders from the provider, a few pages per call. The first call
@@ -181,21 +233,23 @@ export const pollDue = (integ: Pick<IntegrationDoc, "orderSync">, now: number): 
  * Progress is checkpointed after every page; the revision guard makes
  * re-reading an order harmless.
  *
- * `pollFloorMs` is the plan's floor (`pollFloorMs(limits)`). It governs
- * the wait once a pass is complete; a pass still in flight resumes on the
- * next tick on every plan, so the initial import finishes in hours, not
- * days, and the cap is on freshness rather than on seeing one's own data.
+ * `sales` is the plan's cadence (`PLAN_LIMITS.posSalesSync`). It governs
+ * the wait once a pass is complete — live: 5–30 min adaptive; daily: the
+ * next morning after the business-day cutoff. A pass still in flight
+ * resumes on the next tick on every plan, so the initial import finishes
+ * in hours, not days, and the cap is on freshness rather than on seeing
+ * one's own data.
  */
 export async function syncOrders(
   rid: string,
   provider: PosProvider,
-  opts: { maxPages?: number; pollFloorMs: number },
+  opts: { maxPages?: number; sales: PosSalesSync },
 ): Promise<OrderSyncResult> {
   const maxPages = opts.maxPages ?? 5;
   const integ = await connectedIntegration(rid, provider);
   const location = integ.locationExternalId;
   const now = Date.now();
-  if (integ.status !== "active" || !location) return { pages: 0, orders: 0, stored: 0, caughtUp: true, nextPollAt: 0 };
+  if (integ.status !== "active" || !location) return { pages: 0, orders: 0, stored: 0, caughtUp: true, nextPollAt: 0, ran: false };
   const ctx = await dayContext(rid, integ);
 
   let state: OrderSyncState = integ.orderSync ?? {
@@ -212,7 +266,7 @@ export async function syncOrders(
     }
   }
 
-  const result: OrderSyncResult = { pages: 0, orders: 0, stored: 0, caughtUp: false, nextPollAt: 0 };
+  const result: OrderSyncResult = { pages: 0, orders: 0, stored: 0, caughtUp: false, nextPollAt: 0, ran: true };
   let unknownItems = false;
   while (result.pages < maxPages) {
     const page = await withCredentials(integ.connectionId, (c, adapter) =>
@@ -231,7 +285,10 @@ export async function syncOrders(
     }
     // Pass complete: the next one starts just before this one began.
     const idleStreak = result.stored > 0 ? 0 : (state.idleStreak ?? 0) + 1;
-    result.nextPollAt = Date.now() + nextPollDelay(idleStreak, opts.pollFloorMs);
+    result.nextPollAt =
+      opts.sales === "daily"
+        ? nextDailySalesSyncAt(Date.now(), ctx.timeZone, ctx.cutoff)
+        : Date.now() + nextPollDelay(idleStreak);
     state = {
       since: state.passStartedAt - OVERLAP_MS,
       cursor: null,
@@ -252,7 +309,7 @@ export async function syncOrders(
   // review queue (and the matcher may link it) the same hour.
   if (unknownItems && now - (integ.catalogSyncedAt ?? 0) >= CATALOG_REFRESH_MIN_MS) {
     try {
-      await syncCatalog(rid, provider, { llm: false });
+      await syncCatalog(rid, provider);
     } catch (err) {
       logger.warn("POS catalog refresh after unknown item failed", { rid, provider, err });
     }

@@ -224,7 +224,7 @@ const TOPICS: Topic[] = [
   {
     topic: "POS (point of sale)",
     does: "A connected POS sends daily sales and units sold per dish, so revenue and pantry depletion need no manual entry. Square first; others as they come.",
-    actions: "Settings → POS → 'Connect' (signs in to the provider), pick the location, then match POS products to dishes on the 'Review products' page (suggested matches, confirm / pick / ignore; unmatched products can be imported as new dishes). Free plans sync at a slower cadence. 'Disconnect' stops it.",
+    actions: "Settings → POS → 'Connect' (signs in to the provider), pick the location, then open 'Review products': 'Sync' pulls the catalog and matches it; step 1 confirms which menu section each POS category goes in; step 2 asks only about products that need a decision ('Yes, that one' / 'Pick another' / 'Create dish' / 'Not a dish'). Table keys and open prices with no matching dish are set aside as 'Not dishes' automatically and can be restored. Free gets yesterday's sales each morning plus one manual sync a day, and AI catalog setup on the first import only; Pro syncs every 5 minutes with AI on every sync. 'Disconnect' stops it.",
     where: "Settings → POS",
     open: S("settings", '"card":"integrations"'),
     aka: ["tpv", "punto de venta", "square", "toast", "integracion", "integration", "sincronizar", "sync", "productos", "products", "conectar"],

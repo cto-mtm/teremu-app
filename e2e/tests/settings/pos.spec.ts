@@ -3,9 +3,12 @@
  * on Pro it can connect a POS through the full OAuth round trip (the
  * offline mock provider in the emulator: consent → posOauthCallback →
  * back to /settings → pick the POS location) and land on the success card
- * with catalog counts, sync sales now, sync the POS catalog into the
- * product-review queue (with its summary) grouped by POS category, ignore a
- * whole category, and disconnect.
+ * with catalog counts, sync sales now, then walk the guided products page:
+ * status + "Sincronizar" (catalog and matching in one step) with its
+ * summary, step 1 (POS categories → menu sections, drinks tag, confirm),
+ * the automatically set-aside "no son platos", step 2 by category (create
+ * a category's dishes, the searchable dish picker, "none are dishes",
+ * restore one), and disconnect.
  *
  * Runs in a FRESH location on purpose: the mock POS locations sell in EUR
  * and MXN, and a location's base currency locks once it holds approved
@@ -34,7 +37,7 @@ test.describe('Locations & POS', () => {
     await page.getByRole('button', { name: 'Crear' }).click()
     await expect(page.getByRole('button', { name: 'Ubicación actual' })).toContainText(location)
 
-    // POS is Pro, per location; the new location starts on Free.
+    // POS is on every plan, per location; Pro syncs live (never held). The new location starts on Free.
     await setPlanEverywhere('pro')
     await page.goto('/settings')
 
@@ -83,47 +86,76 @@ test.describe('Locations & POS', () => {
       await setPosMockFailure(null)
     }
 
-    // ── Product review: sync the POS catalog into the queue ──
+    // ── The products page: status, one "Sincronizar" (catalog + matching) ──
     await success.getByRole('link', { name: 'Revisar los productos' }).click()
     await expect(page).toHaveURL(/\/integrations\//)
-    await page.getByRole('button', { name: 'Sincronizar catálogo' }).click()
-    await expect(page.getByText(/^Catálogo sincronizado: .+ · .+ · .+\./)).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByText('Croquetas de jamón')).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Sin vincular \([1-9]\d*\)$/ })).toBeVisible()
+    await expect(page.getByTestId('pos-status')).toContainText('Conectado a Square · Demo — Centro')
+    await page.getByRole('button', { name: 'Sincronizar', exact: true }).click()
+    await expect(page.getByText(/^Sincronizado: .+ · .+ · .+/)).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('pos-progress')).toContainText(/\d+ de \d+ productos vinculados/)
 
-    // ── Grouped by the POS's own categories; "Bebidas" is drinks by its name ──
+    // ── Step 1: each POS category paired with a menu section; drinks tagged ──
+    const sections = page.getByTestId('pos-sections')
+    // Rows by the mock's category ids (every row has a "Bebidas" drinks checkbox).
+    const sectionRow = (name: string) =>
+      sections.getByTestId(`pos-section-square_mock-cat-${name.toLowerCase()}`)
+    await expect(sectionRow('Bebidas').getByLabel('Bebidas', { exact: true })).toBeChecked()
+    await expect(sectionRow('Tapas').getByLabel('Bebidas', { exact: true })).not.toBeChecked()
+    // The drinks tag is the owner's call: flip it and back.
+    await sectionRow('Tapas').getByLabel('Bebidas', { exact: true }).check()
+    await expect(sectionRow('Tapas').getByLabel('Bebidas', { exact: true })).toBeChecked()
+    await sectionRow('Tapas').getByLabel('Bebidas', { exact: true }).uncheck()
+    await expect(sectionRow('Tapas').getByLabel('Bebidas', { exact: true })).not.toBeChecked()
+    // Change one pairing to a section of the owner's own, then confirm all in one tap.
+    await sectionRow('Tapas').getByRole('combobox').selectOption({ label: 'Otra sección…' })
+    await sectionRow('Tapas').getByPlaceholder('Nombre de la sección').fill('Entrantes')
+    await sections.getByRole('button', { name: 'Confirmar secciones' }).click()
+    await expect(page.getByText(/^Secciones confirmadas/)).toBeVisible()
+    await expect(sections).toHaveCount(0)
+    await expect(page.getByText(/^Secciones de la carta: \d+ categorías emparejadas/)).toBeVisible()
+
+    // ── Not dishes: till keys and the open price were set aside, collapsed ──
+    const notDish = page.getByTestId('pos-not-dish')
+    await notDish.getByRole('button', { name: /^No son platos \(3\)/ }).click()
+    await expect(notDish.getByText('Sin nombre: parece una tecla de mesa o de importe').first()).toBeVisible()
+
+    // ── Step 2: only products that need a decision, by category; sizes under their item ──
     const category = (name: string) =>
       page.locator('[data-testid^="pos-category-"]').filter({ has: page.getByRole('heading', { name: new RegExp(`^${name}`) }) })
     await expect(category('Tapas').getByText('Croquetas de jamón')).toBeVisible()
-    await expect(category('Bebidas').getByLabel('Bebidas')).toBeChecked()
-    await expect(category('Tapas').getByLabel('Bebidas')).not.toBeChecked()
+    await expect(category('Bebidas').getByText(/Ron Santa Teresa\s*· 2 tamaños/)).toBeVisible()
 
-    // ── The drinks tag is the owner's call: flip it and back ──
-    await category('Tapas').getByLabel('Bebidas').check()
-    await expect(category('Tapas').getByLabel('Bebidas')).toBeChecked()
-    await category('Tapas').getByLabel('Bebidas').uncheck()
-    await expect(category('Tapas').getByLabel('Bebidas')).not.toBeChecked()
-
-    // ── "Crear todos": one category's products become dishes, and link ──
+    // "Crear todos": one category's products become dishes, and link.
     await category('Bebidas').getByRole('button', { name: /^Crear todos \(\d+\)$/ }).click()
     await expect(page.getByRole('heading', { name: 'Crear platos desde el TPV' })).toBeVisible()
     await page.getByRole('button', { name: 'Importar sin recetas' }).click()
     await expect(page.getByText('¡Carta importada!')).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Cerrar', exact: true }).click()
-    await page.getByRole('button', { name: /^Vinculados \([1-9]\d*\)$/ }).click()
+    await expect(category('Bebidas')).toHaveCount(0)
+    const linked = page.getByTestId('pos-linked')
+    await linked.getByRole('button', { name: /^Vinculados \([1-9]\d*\)/ }).click()
     // The POS product, and the dish it is now linked to (same name: created from it).
-    await expect(category('Bebidas').locator('label').getByText('Agua mineral', { exact: true })).toBeVisible()
-    await expect(category('Bebidas').getByTestId('pos-link-dish').filter({ hasText: /^\s*Agua mineral\s*$/ })).toBeVisible()
-    // (No "Usar el precio del TPV" step: the mock's prices are the dishes'
+    await expect(linked.getByTestId('pos-link-dish').filter({ hasText: /^\s*Agua mineral\s*$/ })).toBeVisible()
+    // (No "Usar el precio de Square" step: the mock's prices are the dishes'
     // own here, so there is no drift — the integration suite covers it.)
-    await page.getByRole('button', { name: /^Sin vincular \(\d+\)$/ }).click()
 
-    // ── Ignore a whole category in one tap (the mock's "Extras") ──
-    await category('Extras').getByRole('button', { name: 'Ignorar categoría' }).click()
-    await expect(page.getByText(/^Extras: 1 ignorados/)).toBeVisible()
+    // "Elegir plato": a searchable picker over the menu, not a select of every dish.
+    const tortilla = category('Tapas').getByTestId('pos-review-product').filter({ hasText: 'Tortilla española' })
+    await tortilla.getByRole('button', { name: 'Elegir plato' }).click()
+    await page.getByTestId('pos-picker').getByRole('searchbox').fill('cafe')
+    await expect(page.getByTestId('pos-picker').getByRole('button', { name: /Café con leche/ })).toBeVisible()
+    await page.getByTestId('pos-picker').getByRole('button', { name: 'Cancelar' }).click()
+    await expect(page.getByTestId('pos-picker')).toHaveCount(0)
+
+    // "Ninguno es un plato": a whole category in one tap (the mock's "Extras").
+    await category('Extras').getByRole('button', { name: 'Ninguno es un plato' }).click()
+    await expect(page.getByText(/^Extras: 1 producto marcado como no es un plato/)).toBeVisible()
     await expect(category('Extras')).toHaveCount(0)
-    await page.getByRole('button', { name: /^Ignorados \(1\)$/ }).click()
-    await expect(page.getByText('Extra de queso')).toBeVisible()
+    await expect(notDish.getByRole('button', { name: /^No son platos \(4\)/ })).toBeVisible()
+
+    // "Sí es un plato": a set-aside product comes back to review.
+    await notDish.getByRole('listitem').filter({ has: page.getByText(/^17 · /) }).getByRole('button', { name: 'Sí es un plato' }).click()
+    await expect(category('Sin categoría').getByText('17', { exact: true })).toBeVisible()
 
     // ── Disconnect (confirm) ──
     await page.goto('/settings')

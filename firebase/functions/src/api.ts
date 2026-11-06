@@ -40,6 +40,7 @@ import {
   orderSchema,
   OWNER_PERMS,
   posCategoryUpdateSchema,
+  posConfirmSectionsSchema,
   posLinkActionSchema,
   posProviderSchema,
   reconcileSchema,
@@ -129,6 +130,7 @@ import {
   startConnect,
 } from "./pos/connections.js";
 import {
+  confirmSections,
   ignoreCategory,
   listLinks,
   rematch,
@@ -137,8 +139,7 @@ import {
   syncCatalog,
   updateLink,
 } from "./pos/catalog.js";
-import { POLL_MIN_MS, pollFloorMs, syncNowRetryAt, syncOrders } from "./pos/orders.js";
-import { integrationRef, type IntegrationDoc } from "./pos/store.js";
+import { claimManualSync, releaseManualSync, syncOrders } from "./pos/orders.js";
 import { projectDirtyDays } from "./pos/project.js";
 import { posCoversDate } from "./pos/days.js";
 import {
@@ -1749,12 +1750,13 @@ async function route(req: Request, res: Response): Promise<unknown> {
   // ── POS integrations (docs/pos.md) ─────────────────────────────
   // Provider-generic: every route takes :provider and the engine never
   // branches on it. POS is on every plan; the plan only tunes the cap
-  // (Free: hourly sales poll, no LLM matching — PLAN_LIMITS). A future
-  // pause would be a per-restaurant flag, not a plan limit (docs/pos.md).
+  // (Free: sales once each morning + one manual sync a day, AI on the
+  // first catalog import only — PLAN_LIMITS). A future pause would be a
+  // per-restaurant flag, not a plan limit (docs/pos.md).
   if (head === "integrations") {
     if (m === "GET" && seg.length === 1) {
       if (!can(member, "integrations")) return forbidden(res);
-      return json(res, 200, await listIntegrations(rid, { pollFloorMs: pollFloorMs(planInfo.limits) }));
+      return json(res, 200, await listIntegrations(rid, planInfo.limits));
     }
     // Finish an OAuth connect. Not scoped to the active location or perms
     // here: completeOAuth checks the CALLER started this very flow, and
@@ -1783,25 +1785,34 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const body = selectPosLocationSchema.parse(req.body);
       return json(res, 200, await selectLocation(rid, p, body.locationExternalId));
     }
-    // Pull the POS catalog now (also runs on bind and daily).
+    // "Sincronizar" on the review page: pull the POS catalog and match it,
+    // in one step (also runs on bind and daily). The AI part follows the
+    // plan inside (catalog.ts: every sync, or Free's first import only).
     if (m === "POST" && action === "catalog" && sub === "sync" && seg.length === 4) {
-      return json(res, 200, await syncCatalog(rid, p, { llm: planInfo.limits.posAiMatching }));
+      return json(res, 200, await syncCatalog(rid, p));
     }
-    // "Buscar coincidencias": re-run every tier the plan includes (LLM on Pro+), without a POS call.
+    // Re-run the matcher without a POS call. The AI tier only on plans that
+    // use it on every sync.
     if (m === "POST" && action === "links" && sub === "match" && seg.length === 4) {
-      return json(res, 200, await rematch(rid, p, { llm: planInfo.limits.posAiMatching }));
+      return json(res, 200, await rematch(rid, p, { llm: planInfo.limits.posAiCatalog === "every_sync" }));
     }
-    // Pull sales now (the scheduler also polls, adaptively — orders.ts) and rebuild the stale days.
-    // A plan with a slower poll floor (Free) can't "sync now" more often than it polls —
-    // counted from the latest pass, finished or still in flight (orders.ts `syncNowRetryAt`).
+    // Pull sales now (the scheduler also polls — orders.ts) and rebuild the stale days.
+    // A plan with a daily allowance (Free: 1 per business day) spends one here,
+    // atomically; spent → 429 with when the next one is allowed. A failed pass
+    // gives it back.
     if (m === "POST" && action === "orders" && sub === "sync" && seg.length === 4) {
-      const floorMs = pollFloorMs(planInfo.limits);
-      if (floorMs > POLL_MIN_MS) {
-        const integ = (await integrationRef(rid, p).get()).data() as IntegrationDoc | undefined;
-        const retryAt = syncNowRetryAt(integ, floorMs);
-        if (retryAt > Date.now()) return json(res, 429, { error: "pos_sync_throttled", retryAt });
+      const perDay = planInfo.limits.posManualSyncsPerDay;
+      const retryAt = await claimManualSync(rid, p, perDay);
+      if (retryAt > 0) return json(res, 429, { error: "pos_sync_throttled", retryAt });
+      let synced;
+      try {
+        synced = await syncOrders(rid, p, { maxPages: 5, sales: planInfo.limits.posSalesSync });
+      } catch (err) {
+        if (Number.isFinite(perDay)) await releaseManualSync(rid, p);
+        throw err;
       }
-      const synced = await syncOrders(rid, p, { maxPages: 5, pollFloorMs: floorMs });
+      // Nothing was pulled (no location bound, paused): it cost nothing.
+      if (!synced.ran && Number.isFinite(perDay)) await releaseManualSync(rid, p);
       return json(res, 200, { ...synced, ...(await projectDirtyDays(rid, p, { limit: 30 })) });
     }
     if (m === "PUT" && action === "links" && sub && seg.length === 4) {
@@ -1818,6 +1829,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
         logger.warn("POS reprojection after mapping change failed", { rid, p, err }),
       );
       return json(res, 200, view);
+    }
+    // Step 1 of the review page: the owner confirms category → menu section
+    // pairings (one tap for all, or one they changed). It writes dish
+    // sections, so it is the menu's call too.
+    if (m === "POST" && action === "categories" && sub === "confirm" && seg.length === 4) {
+      if (!can(member, "menu", "edit")) return forbidden(res);
+      const body = posConfirmSectionsSchema.parse(req.body);
+      return json(res, 200, await confirmSections(rid, p, body.pairs));
     }
     // A POS category: the owner's drinks tag (it retags dishes, so it is
     // the menu's call too), or "ignore / restore every product in it".

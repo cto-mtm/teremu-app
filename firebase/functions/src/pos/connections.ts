@@ -4,9 +4,10 @@ import { logger } from "firebase-functions/v2";
 import { appReturnBase } from "../helpers/cors.js";
 import { CURRENCIES, DEFAULT_CURRENCY, memberDocSchema, POS_PROVIDERS, type PosProvider } from "../models.js";
 import { RequestError } from "../pipeline.js";
-import { pollFloorMs, syncNowRetryAt, syncOrders } from "./orders.js";
+import { dayContext, manualSyncHeldUntil, syncOrders } from "./orders.js";
 import { projectDirtyDays } from "./project.js";
-import { getPlanInfo } from "../plan.js";
+import { getPlanInfo, type PlanLimits } from "../plan.js";
+import { posAiAllowed, type PosAiCatalog, type PosSalesSync } from "@teremu/shared";
 import { can } from "../tenancy.js";
 import { pendingLinkCount, syncCatalog, type MatchSummary } from "./catalog.js";
 import { decrypt, encrypt, encryptionConfigured, sealedWithOldKey } from "./crypto.js";
@@ -372,6 +373,7 @@ export async function selectLocation(
       status: "active",
       locationExternalId: loc.externalId,
       locationName: loc.name,
+      locationTimezone: loc.timezone ?? null,
       // Orders are per location: moving to another one restarts the import.
       ...(intSnap.get("locationExternalId") !== loc.externalId ? { orderSync: null } : {}),
     });
@@ -383,19 +385,19 @@ export async function selectLocation(
   const { limits } = await getPlanInfo(rid);
   let catalog: MatchSummary | null = null; // null: the pull failed, the daily job retries
   try {
-    catalog = await syncCatalog(rid, provider, { llm: limits.posAiMatching });
+    catalog = await syncCatalog(rid, provider);
   } catch (err) {
     logger.warn("POS catalog sync after location bind failed", { rid, provider, err });
   }
   // Then the first slice of sales history (the scheduler finishes the
   // rest, a few pages per tick). Same best-effort rule.
   try {
-    await syncOrders(rid, provider, { maxPages: 2, pollFloorMs: pollFloorMs(limits) });
+    await syncOrders(rid, provider, { maxPages: 2, sales: limits.posSalesSync });
     await projectDirtyDays(rid, provider, { limit: 30 });
   } catch (err) {
     logger.warn("POS order import after location bind failed", { rid, provider, err });
   }
-  const view = (await listIntegrations(rid, { pollFloorMs: pollFloorMs(limits) })).find((v) => v.provider === provider)!;
+  const view = (await listIntegrations(rid, limits)).find((v) => v.provider === provider)!;
   // What the first catalog pull left in the queue, for the "connected" card.
   return { ...view, catalog };
 }
@@ -442,25 +444,37 @@ export interface IntegrationView {
   lastSyncAt: number | null;
   /** The initial sales import (BACKFILL_DAYS) is still running. */
   backfilling: boolean;
-  /** "Sync now" is held by the plan's poll floor for this long (Free:
-   * hourly); null when it may run now. Same rule as `orders/sync`.
-   * Relative, so the client's clock doesn't matter. */
+  /** "Sync now" is held by the plan's daily allowance for this long
+   * (Free: one a business day); null when it may run now. Same rule as
+   * `orders/sync`. Relative, so the client's clock doesn't matter. */
   syncAvailableInMs: number | null;
+  /** How this plan pulls sales: live (5–30 min) or daily (each morning). */
+  salesSync: PosSalesSync;
+  /** When the scheduler pulls sales next (relative ms; null: not scheduled,
+   * or due now — mid-import, never synced). */
+  nextSyncInMs: number | null;
+  /** The AI on the catalog: on every sync (paid), still to come on the
+   * first catalog import (Free), or already used for this connection. */
+  aiCatalog: PosAiCatalog | "used";
   /** Catalog items waiting in the review queue. */
   pendingLinks: number;
 }
 
-/** `pollFloorMs`: the restaurant's plan floor (`pollFloorMs(limits)`), for `syncAvailableInMs`. */
-export async function listIntegrations(rid: string, opts: { pollFloorMs: number }): Promise<IntegrationView[]> {
+/** `limits`: the restaurant's plan, for the sync cadence, the manual
+ * allowance (`syncAvailableInMs`) and the AI catalog setup. */
+export async function listIntegrations(rid: string, limits: PlanLimits): Promise<IntegrationView[]> {
   return Promise.all(
     POS_PROVIDERS.map(async (provider): Promise<IntegrationView> => {
       const integ = (await integrationRef(rid, provider).get()).data() as IntegrationDoc | undefined;
-      const [reauth, pendingLinks] = await Promise.all([
+      const active = integ?.status === "active";
+      const [reauth, pendingLinks, held] = await Promise.all([
         integ?.connectionId
           ? connectionRef(integ.connectionId).get().then((s) => s.get("status") === "needs_reauth")
           : false,
-        integ?.status === "active" ? pendingLinkCount(rid, provider, integ.epoch) : 0,
+        active ? pendingLinkCount(rid, provider, integ.epoch) : 0,
+        active ? heldForMs(rid, integ, limits) : null,
       ]);
+      const nextPollAt = integ?.orderSync?.nextPollAt ?? 0;
       return {
         provider,
         available: adapterFor(provider) !== null && encryptionConfigured(),
@@ -471,15 +485,24 @@ export async function listIntegrations(rid: string, opts: { pollFloorMs: number 
         catalogSyncedAt: integ?.catalogSyncedAt ?? null,
         lastSyncAt: integ?.lastSyncAt ?? null,
         backfilling: integ?.status === "active" && (integ.orderSync?.backfilling ?? true),
-        syncAvailableInMs: heldForMs(integ, opts.pollFloorMs),
+        syncAvailableInMs: held,
+        salesSync: limits.posSalesSync,
+        nextSyncInMs: active && nextPollAt > Date.now() ? nextPollAt - Date.now() : null,
+        aiCatalog:
+          limits.posAiCatalog === "every_sync"
+            ? "every_sync"
+            : posAiAllowed(limits.posAiCatalog, integ?.aiSetup?.epoch, integ?.epoch ?? 0)
+              ? "first_import"
+              : "used",
         pendingLinks,
       };
     }),
   );
 }
 
-function heldForMs(integ: IntegrationDoc | undefined, floorMs: number): number | null {
-  if (integ?.status !== "active") return null;
-  const wait = syncNowRetryAt(integ, floorMs) - Date.now();
+/** How long "sync now" is held by the plan's daily allowance (null: free to run). */
+async function heldForMs(rid: string, integ: IntegrationDoc, limits: PlanLimits): Promise<number | null> {
+  if (!Number.isFinite(limits.posManualSyncsPerDay)) return null;
+  const wait = manualSyncHeldUntil(integ, limits.posManualSyncsPerDay, await dayContext(rid, integ)) - Date.now();
   return wait > 0 ? wait : null;
 }

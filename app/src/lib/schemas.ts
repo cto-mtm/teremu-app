@@ -20,6 +20,10 @@ import {
   menuItemKindSchema,
   menuItemOriginSchema,
   permsSchema,
+  POS_AI_CATALOG,
+  POS_IGNORE_REASONS,
+  POS_SALES_SYNC,
+  POS_SECTION_SOURCES,
   setupListingSchema,
   subcategorySchema,
   taxAttributionSchema,
@@ -317,8 +321,14 @@ export const posIntegrationSchema = z.object({
   lastSyncAt: z.number().nullable().catch(null),
   // The initial sales import is still running.
   backfilling: z.boolean().catch(false),
-  // "Sync now" is held by the plan's poll floor for this long (Free: hourly); relative, so clock skew can't matter.
+  // "Sync now" is held by the plan's daily allowance for this long (Free: 1 a business day); relative, so clock skew can't matter.
   syncAvailableInMs: z.number().nullable().catch(null),
+  // How the plan pulls sales: live (every 5 min) or daily (each morning).
+  salesSync: z.enum(POS_SALES_SYNC).catch('live'),
+  // When the scheduler pulls sales next (relative); null = not scheduled / due now.
+  nextSyncInMs: z.number().nullable().catch(null),
+  // The AI on the catalog: every sync (paid), still to come at the first import (Free), or used.
+  aiCatalog: z.enum([...POS_AI_CATALOG, 'used']).catch('every_sync'),
   // Catalog items waiting in the review queue.
   pendingLinks: z.number().catch(0),
 })
@@ -329,6 +339,8 @@ export const posMatchSummarySchema = z.object({
   items: z.number(),
   linked: z.number(),
   pending: z.number(),
+  // In "no son platos" (automatically or by the owner).
+  ignored: z.number().catch(0),
 })
 
 /** POST /integrations/oauth — outcome of finishing a connect flow.
@@ -353,7 +365,8 @@ export const posLinkSchema = z.object({
   groupExternalId: z.string(),
   name: z.string(),
   price: z.number().nullable(),
-  // The POS category (`posCategorySchema.id`); null = uncategorized.
+  // The POS category (`posCategorySchema.id`, or the AI's group for a
+  // catalog without categories); null = uncategorized.
   categoryId: z.string().nullable().catch(null),
   status: z.enum(['unmapped', 'auto', 'confirmed', 'ignored']).catch('unmapped'),
   menuItemId: z.string().nullable(),
@@ -362,22 +375,36 @@ export const posLinkSchema = z.object({
     .array(z.object({ menuItemId: z.string(), score: z.number(), by: z.string() }))
     .catch([]),
   removed: z.boolean().catch(false),
+  // Set aside without the owner deciding ("no son platos"); null otherwise.
+  ignoredReason: z.enum(POS_IGNORE_REASONS).nullable().catch(null),
 })
-/** A POS category and its drinks tag (by the name rule, or the owner's). */
+/** A POS category: its drinks tag (by the name rule, the AI or the owner)
+ * and the menu section it pairs with (docs/pos.md §Section pairing). */
 export const posCategorySchema = z.object({
   id: z.string(),
   name: z.string(),
   beverage: z.boolean().catch(false),
-  beverageBy: z.enum(['rule', 'owner']).catch('rule'),
+  beverageBy: z.enum(['rule', 'ai', 'owner']).catch('rule'),
   // Ignored as a whole: new products in it are ignored on arrival.
   ignored: z.boolean().catch(false),
+  // The menu section its dishes go in; null = not proposed yet.
+  section: z.string().nullable().catch(null),
+  sectionBy: z.enum(POS_SECTION_SOURCES).nullable().catch(null),
+  // The owner confirmed the pairing.
+  confirmed: z.boolean().catch(false),
+  // Not a POS category: a group the AI made for a catalog without any.
+  synthetic: z.boolean().catch(false),
 })
 export const posLinksResponseSchema = z.object({
   links: z.array(posLinkSchema),
   // Active dishes to map onto (the page may not be able to read /menu-items).
   dishes: z.array(z.object({ id: z.string(), name: z.string(), price: z.number() })),
   categories: z.array(posCategorySchema).catch([]),
+  // The menu's sections, to pair a category with.
+  sections: z.array(z.string()).catch([]),
 })
+/** POST /integrations/:provider/categories/confirm — pairings confirmed, dishes whose section changed. */
+export const posConfirmSectionsSchema = z.object({ confirmed: z.number().catch(0), dishes: z.number().catch(0) })
 /** POST (ignore) / DELETE (restore) /integrations/:provider/categories/:id/ignore. */
 export const posIgnoreCategorySchema = z.object({ ignored: z.number().catch(0), restored: z.number().catch(0) })
 

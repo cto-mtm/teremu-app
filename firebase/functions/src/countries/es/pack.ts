@@ -19,6 +19,7 @@ export const ES_PACK: CountryPack = {
   defaultSource: "manual",
   pricesIncludeTax: true,
   salesTaxRate: 0.1,
+  defaultTimezone: "Europe/Madrid",
   unitSystem: "metric",
   dateOrder: "DMY",
   dialCode: "34",

@@ -40,6 +40,10 @@ export interface CountryPack {
   pricesIncludeTax: boolean;
   /** Fraction (0.10 = 10 %) used to net inclusive prices; omit when unknown. */
   salesTaxRate?: number;
+  /** The market's zone when the restaurant has none set and its POS location
+   * gave none (POS business days, Free's morning sync). Omit for a market
+   * that spans several zones (US): UTC is the honest fallback there. */
+  defaultTimezone?: string;
   /** Units the app offers first (dropdowns only — nothing is converted). */
   unitSystem: "metric" | "imperial";
   /** How a numeric date is written on paper and in exports: 03/04 is 3 April

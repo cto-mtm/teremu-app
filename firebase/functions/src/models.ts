@@ -816,19 +816,32 @@ export const completePosOAuthSchema = z.object({
 });
 
 /** PUT /integrations/:provider/links/:linkId — the owner's decision on
- * one POS catalog item: link it to a dish, ignore it (water, fees), or
- * send it back to the queue — or copy the POS price onto the linked dish
- * (`apply_price`, also needs menu:edit). */
+ * one POS catalog item: link it to a dish, ignore it (water, fees), send
+ * a linked one back to the queue (`unlink`) or an ignored one (`restore`)
+ * — or copy the POS price onto the linked dish (`apply_price`, also needs
+ * menu:edit). */
 export const posLinkActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("confirm"), menuItemId: z.string().min(1).max(128) }),
   z.object({ action: z.literal("ignore") }),
   z.object({ action: z.literal("unlink") }),
+  z.object({ action: z.literal("restore") }),
   z.object({ action: z.literal("apply_price") }),
 ]);
 
 /** PUT /integrations/:provider/categories/:categoryId — the owner says
  * whether a POS category is drinks (wins over the name rule). */
 export const posCategoryUpdateSchema = z.object({ beverage: z.boolean() }).strict();
+
+/** POST /integrations/:provider/categories/confirm — the owner confirms
+ * category → menu section pairings (docs/pos.md §Section pairing). */
+export const posConfirmSectionsSchema = z
+  .object({
+    pairs: z
+      .array(z.object({ categoryId: z.string().min(1).max(300), section: z.string().trim().min(1).max(80) }).strict())
+      .min(1)
+      .max(500),
+  })
+  .strict();
 
 /** PUT /members/:uid — adjust a member's perms. */
 export const updateMemberSchema = z.object({

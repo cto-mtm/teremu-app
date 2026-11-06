@@ -48,7 +48,10 @@ export const MOCK_LOCATIONS: PosLocation[] = [
 ];
 
 /** The mock's categories, shaped like a small Spanish bar's Square catalog:
- * "Bebidas" is drinks by the name rule, "Extras" is what an owner ignores. */
+ * "Bebidas" is drinks by the name rule, "Extras" is what an owner ignores.
+ * Like a real bar's till it also has keys that are not dishes — "17" and
+ * "34" (table / amount keys: no letters, open price) and an open-price
+ * custom amount — and an item sold in two sizes (variations of one item). */
 const CAT = {
   tapas: { externalId: "mock-cat-tapas", name: "Tapas", parents: [] },
   principales: { externalId: "mock-cat-principales", name: "Principales", parents: [] },
@@ -80,7 +83,11 @@ export const MOCK_CATALOG: Record<string, PosCatalogItem[]> = {
     eur("mock-var-cafe", "mock-item-cafe", "Café con leche", 180, CAT.bebidas),
     eur("mock-var-agua", "mock-item-agua", "Agua mineral", 200, CAT.bebidas),
     eur("mock-var-queso", "mock-item-queso", "Extra de queso", 150, CAT.extras),
+    eur("mock-var-ron-chupito", "mock-item-ron", "Ron Santa Teresa — Chupito", 300, CAT.bebidas),
+    eur("mock-var-ron-copa", "mock-item-ron", "Ron Santa Teresa — Copa", 650, CAT.bebidas),
     eur("mock-var-libre", "mock-item-libre", "Importe libre", null, null),
+    eur("mock-var-17", "mock-item-17", "17", null, null),
+    eur("mock-var-34", "mock-item-34", "34", null, null),
   ],
   "mock-loc-roma": [
     { externalId: "mock-var-tacos", groupExternalId: "mock-item-tacos", name: "Tacos al pastor", priceMinor: 9500, currency: "MXN" },

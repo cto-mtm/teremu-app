@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { businessDayIn } from "@teremu/shared";
 import { POS_PROVIDERS, type PosProvider } from "../models.js";
 import { db } from "./store.js";
 
@@ -45,30 +46,16 @@ export async function posCoversDate(rid: string, date: string): Promise<boolean>
 /** Deterministic, so rebuilding a day overwrites its own entry. */
 export const entryIdFor = (provider: PosProvider, date: string): string => `pos_${provider}_${date}`;
 
-function cutoffMinutes(cutoff: string): number {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(cutoff);
-  const minutes = m ? Number(m[1]) * 60 + Number(m[2]) : 240;
-  return Number.isFinite(minutes) && minutes >= 0 && minutes < 24 * 60 ? minutes : 240;
-}
-
 /**
  * The business day an instant belongs to: its local date in the
  * restaurant's timezone, after pulling the clock back by the cutoff —
  * service that runs past midnight belongs to the day it started. Computed
  * here, never stored on raw orders, so changing timezone or cutoff is
- * just "mark the window dirty".
+ * just "mark the window dirty". (The rule itself is shared: Free's daily
+ * sync and manual allowance count the same days — @teremu/shared pos.ts.)
  */
-export function businessDay(ms: number, timeZone: string, cutoff: string = DEFAULT_CUTOFF): string {
-  const shifted = new Date(ms - cutoffMinutes(cutoff) * 60_000);
-  const format = (tz: string) =>
-    // en-CA formats as YYYY-MM-DD.
-    new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(shifted);
-  try {
-    return format(timeZone);
-  } catch {
-    return format("UTC"); // an unknown zone must not stop sales from landing somewhere
-  }
-}
+export const businessDay = (ms: number, timeZone: string, cutoff: string = DEFAULT_CUTOFF): string =>
+  businessDayIn(ms, timeZone, cutoff);
 
 const dirtyPatch = (provider: PosProvider, date: string) => ({
   provider,

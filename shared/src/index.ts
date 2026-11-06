@@ -17,3 +17,4 @@ export * from "./csv.js";
 export * from "./zip.js";
 export * from "./bank/index.js";
 export * from "./bankMatch.js";
+export * from "./pos.js";

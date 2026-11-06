@@ -1,5 +1,5 @@
 import { getFirestore } from "firebase-admin/firestore";
-import { monthKeyIn } from "@teremu/shared";
+import { monthKeyIn, type PosAiCatalog, type PosSalesSync } from "@teremu/shared";
 import {
   countryCodeSchema,
   currencySchema,
@@ -33,14 +33,19 @@ export interface PlanLimits {
   /** Assistant questions per month, per location (the package counts turns, not tokens). */
   assistantTurns: number;
   mailsPerDay: number; // invites + supplier orders per UTC day (abuse cap, see mail.ts)
-  /** POS sales poll floor in minutes (docs/pos.md §Plan gating): once a
-   * pass is complete the scheduler waits at least this long, and "sync
-   * now" is throttled to it (`syncNowRetryAt`). A pass still in flight —
-   * the initial import — resumes every tick on every plan. */
-  posPollMinutes: number;
-  /** LLM tier of the POS matcher (bind + "buscar coincidencias"); without
-   * it only the deterministic tiers run. */
-  posAiMatching: boolean;
+  /** How POS sales arrive (docs/pos.md §Plan gating): "live" = the
+   * adaptive 5–30 min poll; "daily" = once each morning, after the
+   * business-day cutoff in the restaurant's zone (yesterday's sales). A
+   * pass still in flight — the initial 90-day import — resumes every tick
+   * on every plan. */
+  posSalesSync: PosSalesSync;
+  /** "Sync now" runs per business day (`429 pos_sync_throttled { retryAt }`
+   * once spent). Infinity = never held. */
+  posManualSyncsPerDay: number;
+  /** When the AI works on the POS catalog — section pairing and product →
+   * dish suggestions: on every sync, or only on the first catalog import
+   * of a connection (recorded as `aiSetup` on the integration doc). */
+  posAiCatalog: PosAiCatalog;
   /** Email inboxes connected at once (docs/email-ingestion.md). Emailed
    * documents spend `scans` like photos — on Free that meter is the cap. */
   emailInboxes: number;
@@ -60,9 +65,9 @@ export interface PlanLimits {
 }
 
 export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
-  free: { scans: 25, members: 1, historyDays: 90, expenseTags: 3, assistantTurns: 20, mailsPerDay: 10, posPollMinutes: 60, posAiMatching: false, emailInboxes: 1, emailSyncHours: 24, emailClassifyPerDay: 50, bankAccounts: 1, bankAiStatements: 1 },
-  pro: { scans: 500, members: 5, historyDays: 3650, expenseTags: Infinity, assistantTurns: 300, mailsPerDay: 50, posPollMinutes: 5, posAiMatching: true, emailInboxes: 1, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 3, bankAiStatements: 3 },
-  max: { scans: 1500, members: 10, historyDays: 3650, expenseTags: Infinity, assistantTurns: 1000, mailsPerDay: 100, posPollMinutes: 5, posAiMatching: true, emailInboxes: 3, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 10, bankAiStatements: 10 },
+  free: { scans: 25, members: 1, historyDays: 90, expenseTags: 3, assistantTurns: 20, mailsPerDay: 10, posSalesSync: "daily", posManualSyncsPerDay: 1, posAiCatalog: "first_import", emailInboxes: 1, emailSyncHours: 24, emailClassifyPerDay: 50, bankAccounts: 1, bankAiStatements: 1 },
+  pro: { scans: 500, members: 5, historyDays: 3650, expenseTags: Infinity, assistantTurns: 300, mailsPerDay: 50, posSalesSync: "live", posManualSyncsPerDay: Infinity, posAiCatalog: "every_sync", emailInboxes: 1, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 3, bankAiStatements: 3 },
+  max: { scans: 1500, members: 10, historyDays: 3650, expenseTags: Infinity, assistantTurns: 1000, mailsPerDay: 100, posSalesSync: "live", posManualSyncsPerDay: Infinity, posAiCatalog: "every_sync", emailInboxes: 3, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 10, bankAiStatements: 10 },
 };
 
 /** Free locations one person may own. Creating a location costs nothing,

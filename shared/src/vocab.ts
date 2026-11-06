@@ -230,6 +230,21 @@ export type TaxAttribution = z.infer<typeof taxAttributionSchema>;
 export const POS_PROVIDERS = ["square"] as const;
 export const posProviderSchema = z.enum(POS_PROVIDERS);
 export type PosProvider = z.infer<typeof posProviderSchema>;
+/** Why a POS product sits in "no son platos" without the owner deciding
+ * (docs/pos.md §The review page). Absent / null = the owner ignored it. */
+export const POS_IGNORE_REASONS = ["auto_not_a_dish"] as const;
+export type PosIgnoreReason = (typeof POS_IGNORE_REASONS)[number];
+/** Who proposed a POS category's menu section (docs/pos.md §Section pairing):
+ * its own name, the name rule, the AI, or the owner. */
+export const POS_SECTION_SOURCES = ["pos", "rule", "ai", "owner"] as const;
+export type PosSectionSource = (typeof POS_SECTION_SOURCES)[number];
+/** How a plan pulls POS sales (PLAN_LIMITS.posSalesSync): every few
+ * minutes, or once each morning. */
+export const POS_SALES_SYNC = ["live", "daily"] as const;
+export type PosSalesSync = (typeof POS_SALES_SYNC)[number];
+/** When the AI works on a plan's POS catalog (PLAN_LIMITS.posAiCatalog). */
+export const POS_AI_CATALOG = ["every_sync", "first_import"] as const;
+export type PosAiCatalog = (typeof POS_AI_CATALOG)[number];
 
 // ── Email ingestion (docs/email-ingestion.md) ───────────────────────
 // A new mail provider is one entry here plus its adapter in functions/src/email/.

@@ -8,7 +8,7 @@ export type CatalogSummary = z.infer<typeof posMatchSummarySchema>
 type Translate = (key: string, plural: number) => string
 
 /** The three pluralized pieces `integrations.success.catalog` /
- * `integrations.links.synced` / `…matched` interpolate. */
+ * `integrations.links.synced` interpolate. */
 export const summaryParts = (t: Translate, s: CatalogSummary) => ({
   items: t('integrations.count.items', s.items),
   linked: t('integrations.count.linked', s.linked),

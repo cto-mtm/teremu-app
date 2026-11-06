@@ -156,10 +156,11 @@ describe("POS categories", () => {
     const res = await post(`${categoryPath(categories.get("Extras")!)}/ignore`, owner.token);
     expect(res).toMatchObject({ status: 200, body: { ignored: 1 } });
 
-    // Bebidas: agua is linked (stays), café is unlinked (ignored).
-    expect((await post(`${categoryPath(categories.get("Bebidas")!)}/ignore`, owner.token)).body).toMatchObject({ ignored: 1 });
-    // The uncategorized bucket has its own id.
-    expect((await post("/integrations/square/categories/none/ignore", owner.token)).body).toMatchObject({ ignored: 1 });
+    // Bebidas: agua is linked (stays); café and the two ron sizes are unlinked (ignored).
+    expect((await post(`${categoryPath(categories.get("Bebidas")!)}/ignore`, owner.token)).body).toMatchObject({ ignored: 3 });
+    // The uncategorized bucket has its own id — its products (an open
+    // price, two till keys) were already set aside automatically.
+    expect((await post("/integrations/square/categories/none/ignore", owner.token)).body).toMatchObject({ ignored: 0 });
 
     const { links } = await listing(owner);
     expect(links.get("mock-var-queso")!.status).toBe("ignored");

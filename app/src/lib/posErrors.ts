@@ -12,7 +12,7 @@ export const POS_ERROR_CODES = [
   'location_not_found', // 404: the picked POS location no longer exists / is inactive
   'currency_mismatch', // 409: the location sells in another currency than base
   'location_taken', // 409: the location feeds another Teremu restaurant
-  'pos_sync_throttled', // 429: Free's hourly floor on "sync now" → upgrade
+  'pos_sync_throttled', // 429: Free's one manual sync a day is spent → upgrade
   'pos_rate_limited', // 429: the POS is rate limiting us
   'pos_unavailable', // 503: the POS is down or unreachable
   'pos_not_configured', // 501: no provider credentials in this deployment

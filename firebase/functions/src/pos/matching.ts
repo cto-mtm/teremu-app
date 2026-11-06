@@ -11,7 +11,7 @@ import { bigrams, dice, tokenCounts, tokens } from "@teremu/shared";
  *                Two or more → never auto; they become suggestions.
  *   2. fuzzy   — token/character overlap above a floor → suggestions,
  *                name first; price only breaks ties.
- *   3. llm     — one batched call for the residue → suggestions only.
+ *   3. llm     — batched calls for the residue (≤ 4 × 80) → suggestions only.
  *
  * Only active dishes are candidates. The caller decides which links are
  * eligible (it never re-matches confirmed / ignored ones).
@@ -92,6 +92,8 @@ export function matchItem(item: MatchItem, dishes: Prepared[], allowAuto = true)
 // ── Tier 3: LLM assist (suggestions only) ───────────────────────────
 
 const MAX_LLM_ITEMS = 80;
+/** Batches per sync: a catalog of up to 320 unmatched products is asked in one setup. */
+export const MAX_LLM_BATCHES = 4;
 const MAX_LLM_DISHES = 300;
 
 const llmResponseSchema = z.object({
@@ -109,33 +111,88 @@ Rules:
 - Never guess: drinks, extras, fees and custom amounts with no matching dish are null.
 - A size variant ("Burger — Grande") may match its base dish ("Burger").`;
 
-/**
- * One batched call for items tiers 1–2 left without candidates. Returns
- * item index → dish id. Offline (no key) it proposes nothing — the
- * deterministic tiers already ran, and a suggestion is only a hint.
- */
-export async function llmSuggestions(items: string[], dishes: MatchDish[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
-  if (!llmEnabled() || items.length === 0 || dishes.length === 0) return out;
-  const batch = items.slice(0, MAX_LLM_ITEMS);
-  const menu = dishes.slice(0, MAX_LLM_DISHES);
+/** Offline only: a product name carrying this makes the stand-ins below
+ * fail like a model call would — how the integration suite checks that a
+ * failed AI setup is not counted (docs/pos.md §Plan gating). Never
+ * consulted when a model is configured. */
+export const OFFLINE_AI_FAILURE = "#ai-fail";
+
+/** Offline, the model is played by a deterministic rule (like OCR's mock):
+ * an item and a dish sharing a word of five letters or more. */
+function offlineMatches(batch: string[], menu: MatchDish[]): Map<number, number> {
+  if (batch.some((n) => n.includes(OFFLINE_AI_FAILURE))) throw new Error("offline AI stand-in: simulated failure");
+  const out = new Map<number, number>();
+  const menuWords = menu.map((d) => new Set(tokens(d.name).filter((w) => w.length >= 5)));
+  batch.forEach((name, i) => {
+    const words = tokens(name).filter((w) => w.length >= 5);
+    const at = menuWords.findIndex((set) => words.some((w) => set.has(w)));
+    if (at >= 0) out.set(i, at);
+  });
+  return out;
+}
+
+async function modelMatches(batch: string[], menu: MatchDish[]): Promise<Map<number, number>> {
   const prompt = `${LLM_PROMPT}\n\nITEMS:\n${JSON.stringify(batch.map((name, i) => ({ i, name })))}\n\nDISHES:\n${JSON.stringify(
     menu.map((d, i) => ({ i, name: d.name })),
   )}`;
-  try {
-    const raw = await chatCompletion([{ role: "user", content: prompt }], {
-      maxTokens: 2048,
-      temperature: 0,
-      label: "pos-matching",
-      json: { name: "pos_matches", schema: llmResponseSchema },
-    });
-    for (const m of llmResponseSchema.parse(parseModelJson(raw)).matches) {
-      const dish = m.dish === null ? undefined : menu[m.dish];
-      if (dish && m.item >= 0 && m.item < batch.length) out.set(m.item, dish.id);
-    }
-  } catch (err) {
-    // A hint that failed is no hint — the queue still works without it.
-    logger.warn("POS LLM matching failed (continuing without)", { err });
+  const raw = await chatCompletion([{ role: "user", content: prompt }], {
+    maxTokens: 2048,
+    temperature: 0,
+    label: "pos-matching",
+    json: { name: "pos_matches", schema: llmResponseSchema },
+  });
+  const out = new Map<number, number>();
+  for (const m of llmResponseSchema.parse(parseModelJson(raw)).matches) {
+    if (m.dish !== null && m.dish >= 0 && m.dish < menu.length && m.item >= 0 && m.item < batch.length) out.set(m.item, m.dish);
   }
   return out;
+}
+
+export interface LlmSuggestionResult {
+  /** How many of `items` (from the start) the model answered for — the
+   * caller records that per item, so the same names are never sent twice. */
+  asked: number;
+  /** item index → dish id. */
+  hints: Map<number, string>;
+  /** A call failed (the rest stay un-asked, and are asked next sync). */
+  failed: boolean;
+  /** The daily budget ran out before every item was asked. */
+  capped: boolean;
+}
+
+/**
+ * Tier 3 for the items tiers 1–2 left without candidates: batches of
+ * MAX_LLM_ITEMS, at most `maxBatches` of them, each one call through
+ * llm.ts (label `pos-matching`). `allow` spends one call of the
+ * restaurant's daily budget before each batch (helpers/dailyCap.ts).
+ * Offline a deterministic stand-in answers instead. Nothing to match
+ * against (no dishes) asks nothing.
+ */
+export async function llmSuggestions(
+  items: string[],
+  dishes: MatchDish[],
+  opts: { maxBatches?: number; allow?: () => Promise<boolean> } = {},
+): Promise<LlmSuggestionResult> {
+  const result: LlmSuggestionResult = { asked: 0, hints: new Map(), failed: false, capped: false };
+  if (items.length === 0 || dishes.length === 0) return result;
+  const menu = dishes.slice(0, MAX_LLM_DISHES);
+  const maxBatches = opts.maxBatches ?? MAX_LLM_BATCHES;
+  for (let b = 0; b < maxBatches && result.asked < items.length; b++) {
+    if (opts.allow && !(await opts.allow())) {
+      result.capped = true;
+      break;
+    }
+    const batch = items.slice(result.asked, result.asked + MAX_LLM_ITEMS);
+    try {
+      const matches = llmEnabled() ? await modelMatches(batch, menu) : offlineMatches(batch, menu);
+      for (const [i, d] of matches) result.hints.set(result.asked + i, menu[d].id);
+      result.asked += batch.length;
+    } catch (err) {
+      // A hint that failed is no hint — the queue still works without it.
+      logger.warn("POS LLM matching failed (continuing without)", { err });
+      result.failed = true;
+      break;
+    }
+  }
+  return result;
 }

@@ -35,6 +35,9 @@ export interface IntegrationDoc {
   epoch: number;
   locationExternalId: string | null;
   locationName: string | null;
+  /** The POS location's own zone (set at bind) — the fallback when the
+   * restaurant has none (orders.ts `posTimeZone`). */
+  locationTimezone?: string | null;
   settings: { businessDayCutoff: string };
   connectedAt: number;
   connectedBy: string;
@@ -43,6 +46,11 @@ export interface IntegrationDoc {
   lastSyncAt: number | null;
   /** Order-sync checkpoint (orders.ts). Absent = never synced. */
   orderSync?: OrderSyncState | null;
+  /** The AI catalog setup ran under this epoch (catalog.ts): Free gets it
+   * once per connection (`PLAN_LIMITS.posAiCatalog`). Absent = never. */
+  aiSetup?: { epoch: number; at: number } | null;
+  /** Manual "sync now" runs on one business day (the plan's daily allowance). */
+  manualSync?: { day: string; count: number } | null;
 }
 
 /**

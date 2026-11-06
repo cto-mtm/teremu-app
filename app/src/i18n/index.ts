@@ -98,6 +98,8 @@ const datetimeFormats = {
     monthYear: { year: 'numeric', month: 'long' },
     // A moment today or this week ("last synced"): day + time, no year.
     dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+    // A time of day ("importadas a las 6:00").
+    time: { hour: 'numeric', minute: '2-digit' },
   },
   en: {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
@@ -107,6 +109,8 @@ const datetimeFormats = {
     monthYear: { year: 'numeric', month: 'long' },
     // A moment today or this week ("last synced"): day + time, no year.
     dateTime: { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+    // A time of day ("importadas a las 6:00").
+    time: { hour: 'numeric', minute: '2-digit' },
   },
 } as const
 

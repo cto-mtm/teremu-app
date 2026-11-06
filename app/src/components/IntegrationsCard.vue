@@ -46,6 +46,8 @@ const message = ref<Message | null>(null)
 const success = ref<Record<string, { summary: CatalogSummary | null }>>({})
 /** "Sync now" is held until then (local clock, from the server's relative wait). */
 const heldUntil = ref<Record<string, number>>({})
+/** When the list was read: the server's relative times count from here. */
+const loadedAt = ref(Date.now())
 let unhold: ReturnType<typeof setTimeout> | undefined
 
 const canEdit = computed(() => auth.can('integrations', 'edit'))
@@ -67,6 +69,7 @@ async function load(): Promise<void> {
   // Trust the server's hold; reload once it lifts so the button re-enables.
   clearTimeout(unhold)
   const now = Date.now()
+  loadedAt.value = now
   const waits = res.data.flatMap((i) => (i.syncAvailableInMs !== null ? [[i.provider, i.syncAvailableInMs] as const] : []))
   heldUntil.value = Object.fromEntries(waits.map(([provider, ms]) => [provider, now + ms]))
   if (waits.length) unhold = setTimeout(() => void load(), Math.max(0, Math.min(...waits.map(([, ms]) => ms))))
@@ -283,6 +286,10 @@ onUnmounted(() => clearTimeout(unhold))
                 : t('integrations.salesNever')
             }}
           </p>
+          <!-- Free pulls sales once each morning: say when -->
+          <p v-if="i.salesSync === 'daily' && i.nextSyncInMs !== null && !i.backfilling" class="text-xs text-smoke">
+            {{ t('integrations.salesNext', { date: d(new Date(loadedAt + i.nextSyncInMs), 'dateTime') }) }}
+          </p>
           <div v-if="canEdit" class="flex flex-wrap items-center gap-2">
             <BaseButton
               variant="ghost"
@@ -291,10 +298,9 @@ onUnmounted(() => clearTimeout(unhold))
             >
               {{ syncing === i.provider ? t('integrations.syncingSales') : t('integrations.syncNow') }}
             </BaseButton>
+            <!-- Only Free is ever held (1 manual sync a day); the cap note above links to the plans -->
             <span v-if="held(i)" class="text-xs text-smoke">
               {{ t('integrations.syncHeld', { date: d(new Date(heldUntil[i.provider]!), 'dateTime') }) }}
-              <!-- On Free the cap note above already links to the plans -->
-              <RouterLink v-if="!onFreePlan" to="/pricing" class="font-medium text-ember-700 hover:underline">{{ t('pricing.seePlans') }}</RouterLink>
             </span>
           </div>
         </template>

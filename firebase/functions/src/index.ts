@@ -15,7 +15,7 @@ import {
 import { POS_SECRETS } from "./pos/index.js";
 import { oauthFailureUrl, oauthReturnUrl, refreshExpiringCredentials } from "./pos/connections.js";
 import { syncAllCatalogs } from "./pos/catalog.js";
-import { boundRestaurants, pollDue, pollFloorMs, syncOrders } from "./pos/orders.js";
+import { boundRestaurants, pollDue, syncOrders } from "./pos/orders.js";
 import { projectDirtyDays } from "./pos/project.js";
 import { integrationRef, type IntegrationDoc } from "./pos/store.js";
 import { getPlanInfo } from "./plan.js";
@@ -185,8 +185,9 @@ export const posDaily = onSchedule(
 /**
  * The POS smart poll, every provider (docs/pos.md §Order ingestion). No
  * webhooks: this ticks every 5 minutes, and each restaurant is polled
- * only when its own adaptive `nextPollAt` is due (≤5 min behind while
- * selling, backing off to 30 min when quiet). A poll pulls a few pages
+ * only when its own `nextPollAt` is due — adaptive on paid plans (≤5 min
+ * behind while selling, backing off to 30 min when quiet), once each
+ * morning on Free (`PLAN_LIMITS.posSalesSync`). A poll pulls a few pages
  * (so the initial import finishes across ticks and no invocation
  * swallows a year of orders), then every bound restaurant rebuilds
  * whatever days went stale — including ones a mapping change dirtied.
@@ -201,8 +202,8 @@ export const posSync = onSchedule(
       try {
         const { limits } = await getPlanInfo(rid);
         const integ = (await integrationRef(rid, provider).get()).data() as IntegrationDoc | undefined;
-        if (integ && pollDue(integ, now)) {
-          await syncOrders(rid, provider, { pollFloorMs: pollFloorMs(limits) });
+        if (integ && pollDue(integ, now, limits.posSalesSync)) {
+          await syncOrders(rid, provider, { sales: limits.posSalesSync });
           polled += 1;
         }
         await projectDirtyDays(rid, provider, { limit: 20 });

@@ -39,7 +39,7 @@ test.describe('Pricing & plan gates', () => {
     await setPlanEverywhere('free')
     await page.goto('/settings')
     const pos = page.locator('.card').filter({ hasText: 'Punto de venta (TPV)' })
-    const capNote = pos.getByText(/^Plan Free: las ventas se actualizan cada hora/)
+    const capNote = pos.getByText(/^Plan Free: las ventas de ayer llegan cada mañana/)
     await expect(capNote).toBeVisible()
     await expect(capNote.getByRole('link', { name: 'Ver planes y funciones' })).toBeVisible()
     await expect(pos.getByRole('button', { name: 'Conectar' })).toBeVisible()

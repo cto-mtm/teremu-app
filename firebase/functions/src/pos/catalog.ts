@@ -1,11 +1,24 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
+import {
+  foldName,
+  hasNoLetters,
+  mayAutoSetAside,
+  mayDecideAutomatically,
+  posAiAllowed,
+  sectionToApply,
+  type PosIgnoreReason,
+  type PosSectionSource,
+} from "@teremu/shared";
 import { POS_PROVIDERS, type PosProvider } from "../models.js";
 import { RequestError } from "../pipeline.js";
 import { taxSettingFor } from "../countries/index.js";
+import { PLAN_LIMITS, planOf, type Plan } from "../plan.js";
 import { isBeverageCategory } from "./categories.js";
 import { markAllDaysDirty } from "./days.js";
 import { llmSuggestions, matchItem, prepareDishes, type Candidate, type MatchDish } from "./matching.js";
+import { proposeSections, SECTION_MAX_PRODUCTS } from "./sections.js";
+import { consumeDaily } from "../helpers/dailyCap.js";
 import { menuPriceMinor, toMajor, type PriceTaxes } from "./money.js";
 import { connectedIntegration, db, integrationRef, withCredentials, type IntegrationDoc } from "./store.js";
 import type { PosCatalogItem } from "./types.js";
@@ -50,6 +63,21 @@ export interface LinkDoc {
   noAuto: boolean;
   /** Gone from the POS catalog. Kept — past sales still point at it. */
   removedAt: number | null;
+  /** Why it is ignored without the owner deciding ("no son platos": a
+   * name with no letters, or an open price nothing matches). Null / absent
+   * = the owner ignored it (or it isn't ignored). */
+  ignoredReason?: PosIgnoreReason | null;
+  /** The owner decided on it (confirm / ignore / unlink / restore): it is
+   * never decided automatically again. */
+  ownerTouched?: boolean;
+  /** When its name went to the AI matcher — each link is asked once. */
+  aiAskedAt?: number | null;
+  /** For a catalog with no categories: the section group the AI put it
+   * in (a synthetic category doc id, docs/pos.md §Section pairing). */
+  aiCategoryId?: string | null;
+  /** When its name went to the section grouping (a catalog without
+   * categories) — each product is grouped once. */
+  aiGroupedAt?: number | null;
   firstSeenAt: number;
   updatedAt: number;
 }
@@ -58,6 +86,8 @@ export interface MatchSummary {
   items: number;
   linked: number;
   pending: number;
+  /** In "no son platos" (ignored, automatically or by the owner). */
+  ignored: number;
 }
 
 export const linksCol = (rid: string) => db().collection(`restaurants/${rid}/posLinks`);
@@ -79,19 +109,24 @@ const stable = (x: unknown): string =>
       : v,
   );
 
-/** The menu-price convention the restaurant's margins use — resolved by
- * the same function `GET /me` and the assistant use (countries/index.ts).
- * Read here rather than passed in: the daily sync, the poll's catalog
- * refresh and the post-dish-save re-match have no request context. */
-async function pricesIncludeTax(rid: string): Promise<boolean> {
+/** What the catalog code needs from the restaurant doc: the menu-price
+ * convention its margins use — resolved by the same function `GET /me`
+ * and the assistant use (countries/index.ts) — and its plan. Read here
+ * rather than passed in: the daily sync, the poll's catalog refresh and
+ * the post-dish-save re-match have no request context. */
+async function restaurantContext(rid: string): Promise<{ inclusive: boolean; plan: Plan }> {
   const snap = await db().doc(`restaurants/${rid}`).get();
   const inclusive = snap.get("pricesIncludeTax");
   const rate = snap.get("salesTaxRate");
-  return taxSettingFor((snap.get("country") as string | undefined) ?? null, {
-    pricesIncludeTax: typeof inclusive === "boolean" ? inclusive : null,
-    salesTaxRate: typeof rate === "number" ? rate : null,
-  }).pricesIncludeTax;
+  return {
+    inclusive: taxSettingFor((snap.get("country") as string | undefined) ?? null, {
+      pricesIncludeTax: typeof inclusive === "boolean" ? inclusive : null,
+      salesTaxRate: typeof rate === "number" ? rate : null,
+    }).pricesIncludeTax,
+    plan: planOf(snap.get("plan")),
+  };
 }
+const pricesIncludeTax = async (rid: string): Promise<boolean> => (await restaurantContext(rid)).inclusive;
 
 const linked = (l: LinkDoc): boolean => l.status === "auto" || l.status === "confirmed";
 export const isLinked = linked;
@@ -110,6 +145,10 @@ export const isLinked = linked;
  * `beverage: true` (`retagDishes`), and revenue lines name dishes.
  * `ignored`: the owner ignored the whole category — products that join
  * it later are ignored on arrival, until they restore it.
+ * `section`: the menu section its dishes go in (docs/pos.md §Section
+ * pairing), proposed once — by the AI where the plan allows, else by name
+ * — and confirmed by the owner. A catalog with no categories at all gets
+ * `synthetic` ones: the groups the AI sorted its products into.
  */
 export interface CategoryDoc {
   provider: PosProvider;
@@ -118,8 +157,15 @@ export interface CategoryDoc {
   name: string;
   parents: string[];
   beverage: boolean;
-  beverageBy: "rule" | "owner";
+  /** "ai": the section pairing disagreed with the name rule (and won). */
+  beverageBy: "rule" | "ai" | "owner";
   ignored?: boolean;
+  /** Absent / null = not paired yet (the next sync proposes one). */
+  section?: string | null;
+  sectionBy?: PosSectionSource;
+  /** The owner confirmed the pairing: it is never proposed again. */
+  confirmed?: boolean;
+  synthetic?: boolean;
   updatedAt: number;
 }
 
@@ -127,8 +173,12 @@ export interface CategoryView {
   id: string;
   name: string;
   beverage: boolean;
-  beverageBy: "rule" | "owner";
+  beverageBy: "rule" | "ai" | "owner";
   ignored: boolean;
+  section: string | null;
+  sectionBy: PosSectionSource | null;
+  confirmed: boolean;
+  synthetic: boolean;
 }
 
 /** The review page's bucket for items the POS has no category for. The
@@ -136,24 +186,29 @@ export interface CategoryView {
 export const NO_CATEGORY = "none";
 
 export const categoriesCol = (rid: string) => db().collection(`restaurants/${rid}/posCategories`);
-const categoryIdOf = (provider: PosProvider, l: Pick<LinkDoc, "category">): string =>
-  l.category ? linkIdFor(provider, l.category.externalId) : NO_CATEGORY;
+/** The category a link is grouped under: its POS category, else the AI's
+ * group (a catalog without categories), else the uncategorized bucket. */
+const categoryIdOf = (provider: PosProvider, l: Pick<LinkDoc, "category" | "aiCategoryId">): string =>
+  l.category ? linkIdFor(provider, l.category.externalId) : (l.aiCategoryId ?? NO_CATEGORY);
+/** A synthetic category's doc id: one per section name. */
+const syntheticCategoryId = (provider: PosProvider, section: string): string =>
+  linkIdFor(provider, `ai:${foldName(section).replace(/[^a-z0-9]+/g, "-") || "seccion"}`);
 
 async function currentCategories(rid: string, provider: PosProvider, epoch: number): Promise<Map<string, CategoryDoc>> {
   const snap = await categoriesCol(rid).where("provider", "==", provider).where("epoch", "==", epoch).get();
   return new Map(snap.docs.map((d) => [d.id, d.data() as CategoryDoc]));
 }
 
-/** Upsert the categories this catalog pull saw; returns them all. A
- * rename re-runs the rule unless the owner already decided. Only real
- * changes are written (and bump `updatedAt`). */
-async function syncCategories(
-  rid: string,
+/** Merge the categories this catalog pull saw into `categories` (all of
+ * this epoch's); returns the changed ones, for `writeCategories`. A rename
+ * re-runs the rule unless the owner (or the AI) already decided, and an
+ * unconfirmed pairing is proposed again. Only real changes count. */
+function syncCategories(
   provider: PosProvider,
   epoch: number,
   items: PosCatalogItem[],
-): Promise<{ categories: Map<string, CategoryDoc>; changed: number }> {
-  const categories = await currentCategories(rid, provider, epoch);
+  categories: Map<string, CategoryDoc>,
+): Map<string, CategoryDoc> {
   const now = Date.now();
   const changed = new Map<string, CategoryDoc>();
   const seen = new Set<string>();
@@ -164,36 +219,38 @@ async function syncCategories(
     if (seen.has(id)) continue;
     seen.add(id);
     const prev = categories.get(id);
-    const byOwner = prev?.beverageBy === "owner";
-    const beverage = byOwner ? prev.beverage : isBeverageCategory(c);
-    const same =
-      prev &&
-      prev.name === c.name &&
-      stable(prev.parents) === stable(c.parents) &&
-      prev.beverage === beverage &&
-      prev.beverageBy === (byOwner ? "owner" : "rule");
-    if (same) continue;
+    const sameName = prev !== undefined && prev.name === c.name && stable(prev.parents) === stable(c.parents);
+    const kept = prev?.beverageBy === "owner" || (prev?.beverageBy === "ai" && sameName);
+    const beverage = kept ? prev!.beverage : isBeverageCategory(c);
+    const beverageBy = kept ? prev!.beverageBy : "rule";
+    if (prev && sameName && prev.beverage === beverage && prev.beverageBy === beverageBy) continue;
     const next: CategoryDoc = {
+      ...prev,
       provider,
       epoch,
       externalId: c.externalId,
       name: c.name,
       parents: c.parents,
       beverage,
-      beverageBy: byOwner ? "owner" : "rule",
+      beverageBy,
       ignored: prev?.ignored ?? false,
+      // Renamed and not confirmed yet: pair it again under its new name.
+      ...(prev && !sameName && !prev.confirmed ? { section: null } : {}),
       updatedAt: now,
     };
     changed.set(id, next);
     categories.set(id, next);
   }
+  return changed;
+}
+
+async function writeCategories(rid: string, changed: Map<string, CategoryDoc>): Promise<void> {
   const entries = [...changed];
   for (let i = 0; i < entries.length; i += 400) {
     const batch = db().batch();
     for (const [id, doc] of entries.slice(i, i + 400)) batch.set(categoriesCol(rid).doc(id), doc);
     await batch.commit();
   }
-  return { categories, changed: changed.size };
 }
 
 /**
@@ -213,7 +270,7 @@ async function retagDishes(
 ): Promise<void> {
   const want = new Map<string, boolean>();
   for (const l of links.values()) {
-    if (l.removedAt !== null || !linked(l) || !l.menuItemId || !l.category) continue;
+    if (l.removedAt !== null || !linked(l) || !l.menuItemId) continue;
     if (only && !only.has(l.menuItemId)) continue;
     const cat = categories.get(categoryIdOf(provider, l));
     if (!cat) continue;
@@ -253,12 +310,25 @@ export async function currentLinks(rid: string, provider: PosProvider, epoch: nu
   return new Map(snap.docs.map((d) => [d.id, d.data() as LinkDoc]));
 }
 
-async function activeDishes(rid: string): Promise<MatchDish[]> {
+/** The dishes a POS item may sell as, with their menu section. */
+async function activeDishes(rid: string): Promise<(MatchDish & { section: string | null })[]> {
   const snap = await db().collection(`restaurants/${rid}/menuItems`).where("active", "==", true).get();
   return snap.docs
     .filter((d) => d.get("kind") !== "prep") // preps are never sold
-    .map((d) => ({ id: d.id, name: d.get("name") as string, price: (d.get("price") as number) ?? 0 }));
+    .map((d) => ({
+      id: d.id,
+      name: d.get("name") as string,
+      price: (d.get("price") as number) ?? 0,
+      section: ((d.get("section") as string | null | undefined) ?? "").trim() || null,
+    }));
 }
+
+/** The menu's sections, as the dishes spell them (first spelling wins). */
+const sectionsOf = (dishes: { section: string | null }[]): string[] => {
+  const byKey = new Map<string, string>();
+  for (const d of dishes) if (d.section && !byKey.has(foldName(d.section))) byKey.set(foldName(d.section), d.section);
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+};
 
 function summarize(links: Iterable<LinkDoc>): MatchSummary {
   const live = [...links].filter((l) => l.removedAt === null);
@@ -266,10 +336,12 @@ function summarize(links: Iterable<LinkDoc>): MatchSummary {
     items: live.length,
     linked: live.filter(linked).length,
     pending: live.filter((l) => l.status === "unmapped").length,
+    ignored: live.filter((l) => l.status === "ignored").length,
   };
 }
 
-const mappingKey = (l: LinkDoc): string => JSON.stringify([l.status, l.menuItemId, l.matchedBy, l.candidates, l.noAuto]);
+const mappingKey = (l: LinkDoc): string =>
+  JSON.stringify([l.status, l.menuItemId, l.matchedBy, l.candidates, l.noAuto, l.ignoredReason ?? null, l.aiAskedAt ?? null]);
 
 /** Which dish a link sells as — the only part of a link that changes what
  * a past sale is attributed to. (Unmapped and ignored both land in the
@@ -305,20 +377,40 @@ async function writeLinks(rid: string, changed: Map<string, LinkDoc>): Promise<v
  * mapping changed. Eligible = live, not ignored. A linked dish that is
  * gone or inactive sends its link back to the queue (otherwise its sales
  * would silently vanish from margins — `expandUsage` drops unknown ids).
+ *
+ * Then "no son platos" (docs/pos.md §The review page), decided without
+ * asking but only for an untouched, unlinked product: a name with no
+ * letters (a till key: "17", "100"), or an open price nothing on the menu
+ * matches. An open-price product sent there for having no match comes
+ * back when a dish matches it later. The AI tier (`llm`) sees each link
+ * once (`aiAskedAt`) — never a till key.
  */
 async function applyMatching(
   links: Map<string, LinkDoc>,
   dishes: MatchDish[],
-  opts: { llm: boolean; inclusive: boolean },
+  opts: { llm: boolean; inclusive: boolean; run?: AiRun },
 ): Promise<Map<string, LinkDoc>> {
   const prepared = prepareDishes(dishes);
   const active = new Set(dishes.map((d) => d.id));
   const next = new Map<string, LinkDoc>();
   const residue: string[] = [];
+  // This sync's AI could still suggest a dish for a product it hasn't seen.
+  const aiCanAsk = opts.llm && dishes.length > 0;
 
   for (const [id, link] of links) {
-    if (link.removedAt !== null || link.status === "ignored") continue;
+    if (link.removedAt !== null) continue;
     let l = link;
+    if (l.status === "ignored") {
+      const auto = l.ignoredReason === "auto_not_a_dish" && !l.ownerTouched && !hasNoLetters(l.externalName);
+      if (!auto) continue;
+      if (!(aiCanAsk && !l.aiAskedAt)) {
+        const outcome = matchItem({ name: l.externalName, price: priceOf(l, opts.inclusive) }, prepared, !l.noAuto);
+        if (outcome.kind === "suggest" && outcome.candidates.length === 0) continue;
+      }
+      // A dish matches it now — or the AI hasn't been asked about it yet
+      // (set aside before a batch reached it): back to the matcher.
+      l = { ...l, status: "unmapped", ignoredReason: null };
+    }
     if (linked(l) && !(l.menuItemId && active.has(l.menuItemId))) {
       l = { ...l, status: "unmapped", menuItemId: null, matchedBy: null };
     }
@@ -330,45 +422,166 @@ async function applyMatching(
         // A cheap re-run (no LLM) must not erase the LLM's earlier hints.
         const keptLlm = l.candidates.filter((c) => c.by === "llm" && active.has(c.menuItemId));
         l = { ...l, candidates: outcome.candidates.length > 0 ? outcome.candidates : keptLlm };
-        if (l.candidates.length === 0) residue.push(id);
+        if (l.candidates.length === 0 && !l.aiAskedAt && !hasNoLetters(l.externalName)) residue.push(id);
       }
     }
     next.set(id, l);
   }
 
   if (opts.llm && residue.length > 0) {
-    const hints = await llmSuggestions(
+    const { asked, hints, failed, capped } = await llmSuggestions(
       residue.map((id) => next.get(id)!.externalName),
       dishes,
+      { allow: opts.run?.allow },
     );
-    for (const [i, menuItemId] of hints) {
-      const id = residue[i];
-      next.set(id, { ...next.get(id)!, candidates: [{ menuItemId, score: 0.5, by: "llm" }] });
-    }
+    if (opts.run && (failed || capped)) opts.run.failed = true;
+    const now = Date.now();
+    residue.slice(0, asked).forEach((id, i) => {
+      const hint = hints.get(i);
+      const candidates: Candidate[] = hint ? [{ menuItemId: hint, score: 0.5, by: "llm" }] : next.get(id)!.candidates;
+      next.set(id, { ...next.get(id)!, aiAskedAt: now, candidates });
+    });
+  }
+
+  for (const [id, l] of next) {
+    if (!mayDecideAutomatically(l)) continue;
+    const setAside = mayAutoSetAside({
+      name: l.externalName,
+      openPrice: l.priceMinor === null,
+      hasMatch: l.candidates.length > 0,
+      // Stored before automatic decisions existed: no mark of a restore.
+      legacy: l.ownerTouched === undefined,
+      awaitingAi: aiCanAsk && !l.aiAskedAt,
+    });
+    if (setAside) next.set(id, { ...l, status: "ignored", ignoredReason: "auto_not_a_dish", matchedBy: null, candidates: [] });
   }
 
   return new Map([...next].filter(([id, l]) => mappingKey(l) !== mappingKey(links.get(id)!)));
 }
 
 /**
+ * Section pairing for what is still unpaired (docs/pos.md §Section
+ * pairing): every POS category the live catalog uses that has no section
+ * yet, and — for a catalog with no categories at all — the products not
+ * yet grouped. One proposal call (`sections.ts`); `ai` decides whether the
+ * model may make it. Returns the categories and links it changed.
+ */
+async function pairSections(
+  provider: PosProvider,
+  epoch: number,
+  categories: Map<string, CategoryDoc>,
+  links: Map<string, LinkDoc>,
+  sections: string[],
+  ai: boolean,
+  run?: AiRun,
+): Promise<{ categories: Map<string, CategoryDoc>; links: Map<string, LinkDoc> }> {
+  const out = { categories: new Map<string, CategoryDoc>(), links: new Map<string, LinkDoc>() };
+  const live = [...links].filter(([, l]) => l.removedAt === null);
+  const used = new Set(live.flatMap(([, l]) => (l.category ? [linkIdFor(provider, l.category.externalId)] : [])));
+  const unpaired = [...categories].filter(([id, c]) => used.has(id) && !c.synthetic && !c.section);
+  // Without the model the products stay as they are ("Sin categoría"); each
+  // is grouped once (`aiGroupedAt`), the first SECTION_MAX_PRODUCTS a sync.
+  const products =
+    ai && used.size === 0
+      ? live.filter(([, l]) => l.status !== "ignored" && !l.aiCategoryId && !l.aiGroupedAt).slice(0, SECTION_MAX_PRODUCTS)
+      : [];
+  if (unpaired.length === 0 && products.length === 0) return out;
+
+  const result = await proposeSections(
+    {
+      categories: unpaired.map(([id, c]) => ({ id, name: c.name, parents: c.parents })),
+      products: products.map(([id, l]) => ({ id, name: l.externalName })),
+      sections,
+    },
+    { ai, allow: run?.allow },
+  );
+  if (run && result.failed) run.failed = true;
+  const now = Date.now();
+  for (const [id, c] of unpaired) {
+    const p = result.categories.get(id);
+    if (!p) continue;
+    // The drinks verdict: the owner's stands; the AI's counts only where it
+    // differs from the name rule ("Tintos" with no parent), and is kept.
+    const tag: Pick<CategoryDoc, "beverage" | "beverageBy"> =
+      c.beverageBy === "owner"
+        ? { beverage: c.beverage, beverageBy: "owner" }
+        : { beverage: p.beverage, beverageBy: p.beverage === isBeverageCategory(c) ? "rule" : "ai" };
+    out.categories.set(id, { ...c, ...tag, section: p.section, sectionBy: result.by, confirmed: false, updatedAt: now });
+  }
+  for (const [linkId, l] of products) {
+    const p = result.products.get(linkId);
+    if (!p) {
+      // Asked and left ungrouped: not asked again.
+      if (!result.failed && result.by === "ai") out.links.set(linkId, { ...l, aiGroupedAt: now });
+      continue;
+    }
+    const catId = syntheticCategoryId(provider, p.section);
+    if (!categories.has(catId) && !out.categories.has(catId)) {
+      out.categories.set(catId, {
+        provider,
+        epoch,
+        externalId: catId.slice(provider.length + 1),
+        name: p.section,
+        parents: [],
+        beverage: p.beverage,
+        beverageBy: "ai",
+        ignored: false,
+        section: p.section,
+        sectionBy: "ai",
+        confirmed: false,
+        synthetic: true,
+        updatedAt: now,
+      });
+    }
+    // A group the owner already sent to "no son platos" takes its new
+    // products there too, like an ignored POS category.
+    const ignoredGroup = (out.categories.get(catId) ?? categories.get(catId))?.ignored === true;
+    const intoIgnored = ignoredGroup && l.status === "unmapped" && !l.menuItemId;
+    out.links.set(linkId, {
+      ...l,
+      aiCategoryId: catId,
+      aiGroupedAt: now,
+      ...(intoIgnored ? { status: "ignored", ignoredReason: null, matchedBy: null, candidates: [] } : {}),
+    });
+  }
+  return out;
+}
+
+/** One sync's AI work: `allow` spends a call of the restaurant's daily
+ * budget (helpers/dailyCap.ts `posAi`); `failed` is set when a call
+ * failed or the budget ran out — then Free's setup is not counted. */
+interface AiRun {
+  allow: () => Promise<boolean>;
+  failed: boolean;
+}
+const aiRunFor = (rid: string): AiRun => ({ allow: () => consumeDaily(rid, "posAi"), failed: false });
+
+/**
  * Pull the location's catalog and reconcile the link table: new items
  * enter the queue (or go straight to Ignored when their category is
  * ignored), renames refresh the name (the link survives — it is keyed by
  * id), items gone from the POS are marked removed (kept), then the
- * matcher runs. Price changes just update `priceMinor`; drift vs the dish
- * price is shown by the review page.
+ * matcher runs, "no son platos" are set aside, and unpaired categories get
+ * a section proposal. Price changes just update `priceMinor`; drift vs
+ * the dish price is shown by the review page.
+ *
+ * The AI (product → dish suggestions and section pairing) runs when the
+ * plan allows it (`PLAN_LIMITS.posAiCatalog`): every sync on paid plans,
+ * only the first catalog import of a connection on Free — recorded as
+ * `aiSetup` on the integration doc, so it happens once per epoch. It is
+ * recorded only when the setup really happened: the menu has dishes to
+ * match against, and no model call failed or hit the daily budget.
+ * Otherwise the next sync tries again (only what is still un-asked).
  */
-export async function syncCatalog(
-  rid: string,
-  provider: PosProvider,
-  opts: { llm: boolean } = { llm: true },
-): Promise<MatchSummary> {
+export async function syncCatalog(rid: string, provider: PosProvider): Promise<MatchSummary> {
   const integ = await connectedIntegration(rid, provider);
   const location = integ.locationExternalId;
   if (integ.status !== "active" || !location) throw new RequestError("no_location", 409);
   const items = await withCredentials(integ.connectionId, (c, adapter) => adapter.fetchCatalog(c, location));
-  const inclusive = await pricesIncludeTax(rid);
-  const { categories, changed: categoriesChanged } = await syncCategories(rid, provider, integ.epoch, items);
+  const { inclusive, plan } = await restaurantContext(rid);
+  const ai = items.length > 0 && posAiAllowed(PLAN_LIMITS[plan].posAiCatalog, integ.aiSetup?.epoch, integ.epoch);
+  const categories = await currentCategories(rid, provider, integ.epoch);
+  const changedCategories = syncCategories(provider, integ.epoch, items, categories);
 
   const existing = await currentLinks(rid, provider, integ.epoch);
   const now = Date.now();
@@ -402,6 +615,7 @@ export async function syncCatalog(
           matchedBy: null,
           candidates: [],
           noAuto: false,
+          ownerTouched: false,
           firstSeenAt: now,
           updatedAt: now,
         };
@@ -415,13 +629,29 @@ export async function syncCatalog(
     merged.set(id, next);
   }
 
-  for (const [id, l] of await applyMatching(merged, await activeDishes(rid), { ...opts, inclusive })) {
+  const dishes = await activeDishes(rid);
+  const run = aiRunFor(rid);
+  for (const [id, l] of await applyMatching(merged, dishes, { llm: ai, inclusive, run })) {
     changed.set(id, l);
     merged.set(id, l);
   }
+  const paired = await pairSections(provider, integ.epoch, categories, merged, sectionsOf(dishes), ai, run);
+  for (const [id, c] of paired.categories) {
+    changedCategories.set(id, c);
+    categories.set(id, c);
+  }
+  for (const [id, l] of paired.links) {
+    changed.set(id, l);
+    merged.set(id, l);
+  }
+  await writeCategories(rid, changedCategories);
   await writeLinks(rid, changed);
-  if (changed.size > 0 || categoriesChanged > 0) await retagDishes(rid, provider, merged, categories);
-  await integrationRef(rid, provider).update({ catalogSyncedAt: now });
+  if (changed.size > 0 || changedCategories.size > 0) await retagDishes(rid, provider, merged, categories);
+  const setupDone = ai && dishes.length > 0 && !run.failed;
+  await integrationRef(rid, provider).update({
+    catalogSyncedAt: now,
+    ...(setupDone ? { aiSetup: { epoch: integ.epoch, at: now } } : {}),
+  });
   return summarize(merged.values());
 }
 
@@ -429,7 +659,11 @@ export async function syncCatalog(
 export async function rematch(rid: string, provider: PosProvider, opts: { llm: boolean }): Promise<MatchSummary> {
   const integ = await connectedIntegration(rid, provider);
   const links = await currentLinks(rid, provider, integ.epoch);
-  const changed = await applyMatching(links, await activeDishes(rid), { ...opts, inclusive: await pricesIncludeTax(rid) });
+  const changed = await applyMatching(links, await activeDishes(rid), {
+    ...opts,
+    inclusive: await pricesIncludeTax(rid),
+    run: opts.llm ? aiRunFor(rid) : undefined,
+  });
   await writeLinks(rid, changed);
   const merged = new Map([...links, ...changed]);
   if (changed.size > 0) await retagDishes(rid, provider, merged, await currentCategories(rid, provider, integ.epoch));
@@ -459,6 +693,7 @@ export type LinkAction =
   | { action: "confirm"; menuItemId: string }
   | { action: "ignore" }
   | { action: "unlink" }
+  | { action: "restore" }
   | { action: "apply_price" };
 
 export interface LinkView {
@@ -469,28 +704,35 @@ export interface LinkView {
   /** Major units of the restaurant's base currency, in its menu
    * convention (tax-inclusive or not); null = open price. */
   price: number | null;
-  /** `CategoryView.id`; null = the POS has no category for it. */
+  /** `CategoryView.id` (a POS category, or the AI's group for a catalog
+   * without any); null = uncategorized. */
   categoryId: string | null;
   status: LinkStatus;
   menuItemId: string | null;
   matchedBy: MatchedBy | null;
   candidates: Candidate[];
   removed: boolean;
+  /** Ignored without the owner deciding ("no son platos"); null otherwise. */
+  ignoredReason: PosIgnoreReason | null;
 }
 
-const viewOf = (id: string, l: LinkDoc, inclusive: boolean): LinkView => ({
-  id,
-  externalId: l.externalId,
-  groupExternalId: l.groupExternalId,
-  name: l.externalName,
-  price: priceOf(l, inclusive),
-  categoryId: l.category ? categoryIdOf(l.provider, l) : null,
-  status: l.status,
-  menuItemId: l.menuItemId,
-  matchedBy: l.matchedBy,
-  candidates: l.candidates,
-  removed: l.removedAt !== null,
-});
+const viewOf = (id: string, l: LinkDoc, inclusive: boolean): LinkView => {
+  const categoryId = categoryIdOf(l.provider, l);
+  return {
+    id,
+    externalId: l.externalId,
+    groupExternalId: l.groupExternalId,
+    name: l.externalName,
+    price: priceOf(l, inclusive),
+    categoryId: categoryId === NO_CATEGORY ? null : categoryId,
+    status: l.status,
+    menuItemId: l.menuItemId,
+    matchedBy: l.matchedBy,
+    candidates: l.candidates,
+    removed: l.removedAt !== null,
+    ignoredReason: l.status === "ignored" ? (l.ignoredReason ?? null) : null,
+  };
+};
 
 const categoryViewOf = (id: string, c: CategoryDoc): CategoryView => ({
   id,
@@ -498,17 +740,22 @@ const categoryViewOf = (id: string, c: CategoryDoc): CategoryView => ({
   beverage: c.beverage,
   beverageBy: c.beverageBy,
   ignored: c.ignored === true,
+  section: c.section ?? null,
+  sectionBy: c.section ? (c.sectionBy ?? "pos") : null,
+  confirmed: c.confirmed === true,
+  synthetic: c.synthetic === true,
 });
 
 /** The queue plus the dishes it maps to — mapping needs dish names, and
  * an integrations-only member may not be able to read the menu itself —
- * and the categories its items are in. */
+ * the categories its items are in, and the menu's sections (to pair a
+ * category with). */
 export async function listLinks(
   rid: string,
   provider: PosProvider,
-): Promise<{ links: LinkView[]; dishes: MatchDish[]; categories: CategoryView[] }> {
+): Promise<{ links: LinkView[]; dishes: MatchDish[]; categories: CategoryView[]; sections: string[] }> {
   const integ = (await integrationRef(rid, provider).get()).data() as IntegrationDoc | undefined;
-  if (!integ) return { links: [], dishes: [], categories: [] };
+  if (!integ) return { links: [], dishes: [], categories: [], sections: [] };
   const [links, dishes, categories, inclusive] = await Promise.all([
     currentLinks(rid, provider, integ.epoch),
     activeDishes(rid),
@@ -518,11 +765,12 @@ export async function listLinks(
   const used = new Set([...links.values()].map((l) => categoryIdOf(provider, l)));
   return {
     links: [...links].map(([id, l]) => viewOf(id, l, inclusive)).sort((a, b) => a.name.localeCompare(b.name)),
-    dishes: dishes.sort((a, b) => a.name.localeCompare(b.name)),
+    dishes: dishes.map(({ id, name, price }) => ({ id, name, price })).sort((a, b) => a.name.localeCompare(b.name)),
     categories: [...categories]
       .filter(([id]) => used.has(id))
       .map(([id, c]) => categoryViewOf(id, c))
       .sort((a, b) => a.name.localeCompare(b.name)),
+    sections: sectionsOf(dishes),
   };
 }
 
@@ -552,10 +800,103 @@ export async function setCategoryBeverage(
   return categoryViewOf(categoryId, next);
 }
 
+/** A confirmed pairing to write onto dishes: the section, and the
+ * sections the import itself may have written before (replaceable). */
+interface SectionWrite {
+  section: string;
+  imported: string[];
+}
+
+/**
+ * Write a confirmed category's section onto the dishes its live linked
+ * products sell as (docs/pos.md §Section pairing) — only where the dish
+ * has no section, or still has one the import wrote (`sectionToApply`):
+ * a section the owner typed is never overwritten. `only` limits it to the
+ * dishes one link change touched. Returns how many dishes changed.
+ */
+async function applySections(
+  rid: string,
+  provider: PosProvider,
+  links: Iterable<LinkDoc>,
+  writes: Map<string, SectionWrite>,
+  only?: Set<string>,
+): Promise<number> {
+  const want = new Map<string, SectionWrite>();
+  for (const l of links) {
+    if (l.removedAt !== null || !linked(l) || !l.menuItemId) continue;
+    if (only && !only.has(l.menuItemId)) continue;
+    const w = writes.get(categoryIdOf(provider, l));
+    if (w && !want.has(l.menuItemId)) want.set(l.menuItemId, w);
+  }
+  const dishes = db().collection(`restaurants/${rid}/menuItems`);
+  const ids = [...want.keys()];
+  let updated = 0;
+  for (let i = 0; i < ids.length; i += 400) {
+    const snaps = await db().getAll(...ids.slice(i, i + 400).map((id) => dishes.doc(id)));
+    const batch = db().batch();
+    let writesInBatch = 0;
+    for (const snap of snaps) {
+      if (!snap.exists) continue;
+      const w = want.get(snap.id)!;
+      const section = sectionToApply(
+        { section: snap.get("section") as string | null | undefined, origin: snap.get("origin") as string | undefined },
+        w.section,
+        w.imported,
+      );
+      if (section === null) continue;
+      batch.update(snap.ref, { section });
+      writesInBatch += 1;
+    }
+    if (writesInBatch > 0) await batch.commit();
+    updated += writesInBatch;
+  }
+  return updated;
+}
+
+const sectionWriteOf = (c: CategoryDoc): SectionWrite | null =>
+  c.confirmed && c.section ? { section: c.section, imported: [c.name] } : null;
+
+/**
+ * The owner confirms category → section pairings (step 1 of the review
+ * page): all of them in one tap, or one they changed. A changed section is
+ * the owner's (`sectionBy: "owner"`). Confirmed pairings are never
+ * proposed again, and their section reaches the linked dishes at once.
+ */
+export async function confirmSections(
+  rid: string,
+  provider: PosProvider,
+  pairs: { categoryId: string; section: string }[],
+): Promise<{ confirmed: number; dishes: number }> {
+  const integ = await connectedIntegration(rid, provider);
+  const categories = await currentCategories(rid, provider, integ.epoch);
+  const now = Date.now();
+  const changed = new Map<string, CategoryDoc>();
+  const writes = new Map<string, SectionWrite>();
+  for (const { categoryId, section } of pairs) {
+    const cat = categories.get(categoryId);
+    if (!cat) throw new RequestError("category_not_found", 404);
+    const ownerChose = cat.section !== section;
+    changed.set(categoryId, {
+      ...cat,
+      section,
+      sectionBy: ownerChose ? "owner" : (cat.sectionBy ?? "pos"),
+      confirmed: true,
+      updatedAt: now,
+    });
+    // What the import may have written: the category's name (a dish made
+    // from it before pairing) and the proposal this replaces.
+    writes.set(categoryId, { section, imported: [cat.name, ...(cat.section ? [cat.section] : [])] });
+  }
+  await writeCategories(rid, changed);
+  const dishes = await applySections(rid, provider, (await currentLinks(rid, provider, integ.epoch)).values(), writes);
+  return { confirmed: changed.size, dishes };
+}
+
 /** "Ignore category": every still-unlinked product in it (modifiers sold
  * as items, retail, fees) goes to Ignored in one tap, and so does any
  * product that joins it later. Linked ones stay. `restore` undoes it:
- * the category's ignored products go back to the queue and are matched. */
+ * the category's ignored products — the ones set aside automatically too
+ * — go back to the queue as the owner's and are matched. */
 export async function ignoreCategory(
   rid: string,
   provider: PosProvider,
@@ -574,9 +915,9 @@ export async function ignoreCategory(
   for (const [id, l] of links) {
     if (l.removedAt !== null || categoryIdOf(provider, l) !== categoryId) continue;
     if (!restore && l.status === "unmapped") {
-      changed.set(id, { ...l, status: "ignored", menuItemId: null, matchedBy: null, candidates: [] });
+      changed.set(id, { ...l, status: "ignored", ignoredReason: null, ownerTouched: true, menuItemId: null, matchedBy: null, candidates: [] });
     } else if (restore && l.status === "ignored") {
-      changed.set(id, { ...l, status: "unmapped", menuItemId: null, matchedBy: null, candidates: [] });
+      changed.set(id, { ...l, status: "unmapped", ignoredReason: null, ownerTouched: true, menuItemId: null, matchedBy: null, candidates: [] });
     }
   }
   const count = changed.size;
@@ -606,12 +947,15 @@ export async function pendingLinkCount(rid: string, provider: PosProvider, epoch
 
 /** The owner's decision on one link. Confirm and ignore are never
  * revisited by the matcher; unlink sends it back to the queue for good
- * (suggested, never auto-linked again). */
+ * (suggested, never auto-linked again); restore brings an ignored one back
+ * to the queue. Every decision is the owner's: nothing decides that
+ * product automatically again (`ownerTouched`). */
 export async function updateLink(rid: string, provider: PosProvider, linkId: string, body: LinkAction): Promise<LinkView> {
   const integ = await connectedIntegration(rid, provider);
   const link = (await linksCol(rid).doc(linkId).get()).data() as LinkDoc | undefined;
   if (!link || link.provider !== provider || link.epoch !== integ.epoch) throw new RequestError("link_not_found", 404);
   const inclusive = await pricesIncludeTax(rid);
+  const owner = { ownerTouched: true, ignoredReason: null };
 
   let next: LinkDoc;
   switch (body.action) {
@@ -624,13 +968,16 @@ export async function updateLink(rid: string, provider: PosProvider, linkId: str
         link.menuItemId === body.menuItemId
           ? link.matchedBy
           : link.candidates.find((c) => c.menuItemId === body.menuItemId)?.by;
-      next = { ...link, status: "confirmed", menuItemId: body.menuItemId, matchedBy: by ?? "manual", candidates: [] };
+      next = { ...link, ...owner, status: "confirmed", menuItemId: body.menuItemId, matchedBy: by ?? "manual", candidates: [] };
       break;
     }
     case "ignore":
-      next = { ...link, status: "ignored", menuItemId: null, matchedBy: null, candidates: [] };
+      next = { ...link, ...owner, status: "ignored", menuItemId: null, matchedBy: null, candidates: [] };
       break;
-    case "unlink": {
+    case "unlink":
+    case "restore": {
+      // Unlink: suggested, never auto-linked again (the owner rejected the
+      // link). Restore: back in the queue with the matcher's suggestions.
       const outcome = matchItem(
         { name: link.externalName, price: priceOf(link, inclusive) },
         prepareDishes(await activeDishes(rid)),
@@ -638,10 +985,11 @@ export async function updateLink(rid: string, provider: PosProvider, linkId: str
       );
       next = {
         ...link,
+        ...owner,
         status: "unmapped",
         menuItemId: null,
         matchedBy: null,
-        noAuto: true,
+        noAuto: body.action === "unlink" ? true : link.noAuto,
         candidates: outcome.kind === "suggest" ? outcome.candidates : [],
       };
       break;
@@ -679,11 +1027,19 @@ export async function updateLink(rid: string, provider: PosProvider, linkId: str
         .filter(([, l]) => l.provider === provider && l.epoch === integ.epoch),
     );
     await retagDishes(rid, provider, links, categories, touched);
+    // A product linked in a category whose section is confirmed: its dish
+    // gets that section (if it has none, or only the import's).
+    const cat = categories.get(categoryIdOf(provider, next));
+    const write = cat ? sectionWriteOf(cat) : null;
+    if (linked(next) && next.menuItemId && write) {
+      await applySections(rid, provider, [next], new Map([[categoryIdOf(provider, next), write]]), new Set([next.menuItemId]));
+    }
   }
   return viewOf(linkId, next, inclusive);
 }
 
-/** Daily: re-sync every bound location. Cheap tiers only. */
+/** Daily: re-sync every bound location (the AI only where the plan
+ * allows it — and only for what is new: `aiAskedAt`, unpaired categories). */
 export async function syncAllCatalogs(): Promise<{ synced: number; failed: number }> {
   let synced = 0;
   let failed = 0;
@@ -692,7 +1048,7 @@ export async function syncAllCatalogs(): Promise<{ synced: number; failed: numbe
     const provider = conn.get("provider") as PosProvider;
     for (const rid of Object.values((conn.get("locations") as Record<string, string> | undefined) ?? {})) {
       try {
-        await syncCatalog(rid, provider, { llm: false });
+        await syncCatalog(rid, provider);
         synced += 1;
       } catch (err) {
         failed += 1;

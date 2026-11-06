@@ -225,17 +225,16 @@ describe("smart poll cadence", () => {
     expect([0, 1, 2, 3, 4, 10].map((n) => nextPollDelay(n) / 60_000)).toEqual([5, 10, 20, 30, 30, 30]);
   });
 
-  it("a plan floor above the cap is flat (Free polls hourly)", () => {
-    expect([0, 1, 5].map((n) => nextPollDelay(n, 60 * 60_000) / 60_000)).toEqual([60, 60, 60]);
-  });
-
   it("is due when never scheduled, mid-pass (0), or past its time", () => {
-    expect(pollDue({}, 1000)).toBe(true);
-    expect(pollDue({ orderSync: null }, 1000)).toBe(true);
+    expect(pollDue({}, 1000, "live")).toBe(true);
+    expect(pollDue({ orderSync: null }, 1000, "daily")).toBe(true);
     const at = (nextPollAt: number) => ({ orderSync: { since: 0, cursor: null, passStartedAt: 0, backfilling: false, nextPollAt } });
-    expect(pollDue(at(0), 1000)).toBe(true);
-    expect(pollDue(at(1000), 1000)).toBe(true);
-    expect(pollDue(at(1001), 1000)).toBe(false);
+    expect(pollDue(at(0), 1000, "daily")).toBe(true);
+    expect(pollDue(at(1000), 1000, "daily")).toBe(true);
+    expect(pollDue(at(1001), 1000, "daily")).toBe(false);
+    expect(pollDue(at(1001), 1000, "live")).toBe(false);
+    // Free's next-morning schedule doesn't hold a restaurant that just went Pro.
+    expect(pollDue(at(1000 + 12 * 3_600_000), 1000, "live")).toBe(true);
   });
 });
 

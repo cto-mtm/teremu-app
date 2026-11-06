@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { nextBusinessDayAt, nextDailySalesSyncAt } from "@teremu/shared";
+import { PLAN_LIMITS } from "../src/plan";
+import { pollDue } from "../src/pos/orders";
 import { MOCK_CATALOG, mockFixtureOrders } from "../src/pos/providers/mock";
 import type { PosOrder, PosOrderLine } from "../src/pos/types";
 import {
@@ -192,34 +195,68 @@ describe("gating and catalog freshness", () => {
     expect(await entryOn(owner, date)).toBeDefined();
   });
 
-  it("Free is capped to the hourly floor — sync now is throttled until it's due", async () => {
+  it("Free: one manual sync per business day, then 429 with when the next is allowed", async () => {
     const { owner } = await setup();
     const date = isoDaysAgo(6);
     await setPlan(owner.rid, "free");
     await setMockOrders([...fixture(), orderOn("mock-order-capped", date, { updatedAt: Date.now() })]);
 
-    const throttled = await syncNow(owner); // binding just polled
+    // Binding is not a manual sync: today's one is still there, and it pulls the sale.
+    const listed = async () =>
+      (await get<{ provider: string; syncAvailableInMs: number | null; salesSync: string; nextSyncInMs: number | null }[]>("/integrations", owner.token)).body.find(
+        (v) => v.provider === "square",
+      )!;
+    expect(await listed()).toMatchObject({ syncAvailableInMs: null, salesSync: "daily" });
+    const first = await syncNow(owner);
+    expect(first.status).toBe(200);
+    expect(await entryOn(owner, date)).toBeDefined();
+
+    // A complete pass on Free schedules the next one for the next morning,
+    // after the business day closed, in the restaurant's zone.
+    const tz = ((await db().doc(`restaurants/${owner.rid}`).get()).get("timezone") as string | undefined) ?? "UTC";
+    expect(Math.abs(first.body.nextPollAt - nextDailySalesSyncAt(Date.now(), tz))).toBeLessThan(60_000);
+    expect((await integration(owner.rid).get()).get("orderSync.nextPollAt")).toBe(first.body.nextPollAt);
+
+    // The second one today is refused until the next business day starts.
+    const asked = Date.now();
+    const throttled = await syncNow(owner);
     expect(throttled.status).toBe(429);
     expect(throttled.body.error).toBe("pos_sync_throttled");
-    // Settings shows the same hold before the owner taps: how long until it lifts.
-    const asked = Date.now();
-    const held = (await get<{ provider: string; syncAvailableInMs: number | null }[]>("/integrations", owner.token)).body;
-    const wait = held.find((v) => v.provider === "square")?.syncAvailableInMs ?? 0;
-    expect(wait).toBeGreaterThan(55 * 60_000);
-    expect(Math.abs(asked + wait - throttled.body.retryAt)).toBeLessThan(10_000);
-    expect(await entryOn(owner, date)).toBeUndefined();
+    expect(Math.abs(throttled.body.retryAt - nextBusinessDayAt(asked, tz))).toBeLessThan(60_000);
+    // Settings shows the same hold before the owner taps, and when the next import runs.
+    const held = await listed();
+    expect(Math.abs(asked + (held.syncAvailableInMs ?? 0) - throttled.body.retryAt)).toBeLessThan(10_000);
+    expect(held.nextSyncInMs).toBeGreaterThan(0);
 
-    // A pass still in flight counts too: the scheduler is already on it.
-    const hourAgo = Date.now() - 61 * 60_000;
-    await integration(owner.rid).update({ lastSyncAt: hourAgo, "orderSync.cursor": "mid-pass", "orderSync.passStartedAt": Date.now() });
-    expect((await syncNow(owner)).status).toBe(429);
+    // A new business day gives it back.
+    await integration(owner.rid).update({ manualSync: { day: "2020-01-01", count: 1 } });
+    expect((await syncNow(owner)).status).toBe(200);
+  });
 
-    // An hour later it may sync, and the scheduler waits a full hour next.
-    await integration(owner.rid).update({ "orderSync.cursor": null, "orderSync.passStartedAt": hourAgo });
-    const run = await syncNow(owner);
-    expect(run.status).toBe(200);
-    expect(run.body.nextPollAt - Date.now()).toBeGreaterThan(55 * 60_000);
-    expect(await entryOn(owner, date)).toBeDefined();
+  it("Free: a manual sync that fails gives the allowance back", async () => {
+    const { owner } = await setup();
+    await setPlan(owner.rid, "free");
+    await db().doc("posMockFailure/mock-merchant").set({ status: 503 });
+    try {
+      expect((await syncNow(owner)).status).toBe(503);
+    } finally {
+      await db().doc("posMockFailure/mock-merchant").delete();
+    }
+    expect((await syncNow(owner)).status).toBe(200);
+  });
+
+  it("Pro is never held, and a restaurant that just upgraded is polled at once", async () => {
+    const { owner } = await setup();
+    for (let i = 0; i < 3; i++) expect((await syncNow(owner)).status).toBe(200);
+    // A Free schedule (next morning) left on the doc doesn't make Pro wait.
+    await integration(owner.rid).update({ "orderSync.nextPollAt": Date.now() + 20 * 3_600_000 });
+    const square = (await get<{ provider: string; syncAvailableInMs: number | null; salesSync: string }[]>("/integrations", owner.token)).body.find(
+      (v) => v.provider === "square",
+    )!;
+    expect(square).toMatchObject({ syncAvailableInMs: null, salesSync: "live" });
+    const integ = (await integration(owner.rid).get()).data()!;
+    expect(pollDue(integ, Date.now(), PLAN_LIMITS.pro.posSalesSync)).toBe(true);
+    expect(pollDue(integ, Date.now(), PLAN_LIMITS.free.posSalesSync)).toBe(false);
   });
 
   it("selling an item the link table has never seen pulls the catalog", async () => {

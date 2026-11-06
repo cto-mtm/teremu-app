@@ -116,10 +116,14 @@ describe("POS catalog sync", () => {
     );
     expect(l.get("mock-var-agua")).toMatchObject({ status: "unmapped", candidates: [] });
     expect(l.get("mock-var-libre")!.price).toBeNull();
+    // Till keys and an open price nothing matches are set aside, not queued.
+    for (const id of ["mock-var-libre", "mock-var-17", "mock-var-34"]) {
+      expect(l.get(id), id).toMatchObject({ status: "ignored", ignoredReason: "auto_not_a_dish" });
+    }
 
     const card = await get("/integrations", owner.token);
-    // burger ×2, café, agua, extra de queso, importe libre
-    expect(card.body[0]).toMatchObject({ status: "active", pendingLinks: 6 });
+    // burger ×2, café, agua, extra de queso, ron ×2
+    expect(card.body[0]).toMatchObject({ status: "active", pendingLinks: 7 });
   });
 
   it("returns the active dishes alongside the links, for the picker", async () => {

@@ -14,6 +14,7 @@ export const VE_PACK: CountryPack = {
   // Menu prices include IVA (16 %); margins net it (A6).
   pricesIncludeTax: true,
   salesTaxRate: 0.16,
+  defaultTimezone: "America/Caracas",
   unitSystem: "metric",
   dateOrder: "DMY",
   dialCode: "58",
