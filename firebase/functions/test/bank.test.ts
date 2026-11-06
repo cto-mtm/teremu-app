@@ -271,6 +271,39 @@ describe("structured statements", () => {
     expect((await get("/bank/accounts", o.token, o.rid)).body).toHaveLength(1);
   });
 
+  it("after a key change, clearing the fingerprints (scripts/bank-rekey.ts) lets each account relearn its own", async () => {
+    const o = await newOwner();
+    const first = await uploadN43(o, n43For(monthBefore()));
+    const accountId = first.body.accountId as string;
+    const ref = db().doc(`restaurants/${o.rid}/bankAccounts/${accountId}`);
+    const oldFingerprint = (await ref.get()).get("fingerprint") as string;
+    // A lost or replaced key: the stored fingerprint no longer matches what
+    // the server computes, so picking the account is refused.
+    await ref.update({ fingerprint: "under-the-old-key" });
+    await db().doc(`bankAccountClaims/${oldFingerprint}`).delete();
+    await db().doc("bankAccountClaims/under-the-old-key").set({ rid: o.rid, createdAt: Date.now() });
+    const refused = await uploadN43(o, n43For(lastMonth()), { id: accountId });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe("account_mismatch");
+
+    // What the recovery script does: forget fingerprints and claims.
+    const { FieldValue } = await import("firebase-admin/firestore");
+    await ref.update({ fingerprint: FieldValue.delete() });
+    await db().doc("bankAccountClaims/under-the-old-key").delete();
+
+    // One pick relearns it, the claim comes back, and next time it finds itself.
+    const picked = await uploadN43(o, n43For(lastMonth()), { id: accountId });
+    expect(picked.status).toBe(201);
+    expect(picked.body.accountId).toBe(accountId);
+    const relearnt = (await ref.get()).get("fingerprint") as string;
+    expect(relearnt).toBe(oldFingerprint); // the suite runs on one fixed dev key
+    expect((await db().doc(`bankAccountClaims/${relearnt}`).get()).get("rid")).toBe(o.rid);
+    const nextMonth = n43For(lastMonth(), { from: day(lastMonth(), 1), movements: [{ date: day(lastMonth(), 28), amountMinor: -999, concept: "12", texts: ["COMPRA"] }] });
+    const auto = await uploadN43(o, nextMonth);
+    expect(auto.body.accountId).toBe(accountId);
+    expect((await get("/bank/accounts", o.token, o.rid)).body).toHaveLength(1);
+  });
+
   it("refuses the identical file with the existing statement's id", async () => {
     const o = await newOwner();
     const first = await uploadN43(o, n43For(lastMonth()));

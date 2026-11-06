@@ -178,7 +178,7 @@ Set each with `firebase functions:secrets:set <NAME>`:
 | `SQUARE_APP_SECRET` | Square OAuth | docs/pos.md |
 | `EMAIL_TOKEN_ENC_KEY` | Sealing Gmail refresh tokens | key ring `ver:base64key[,…]` |
 | `GMAIL_CLIENT_SECRET` | Gmail OAuth | `GMAIL_CLIENT_ID` is public env config |
-| `BANK_ACCOUNT_KEY` | HMAC key of bank account fingerprints (`bank/accounts.ts`, docs/bank-feeds.md) | any long random string; **must exist before the next deploy** (the `api` function binds it); never rotate casually: a new key stops recognising existing accounts. The emulator uses a fixed dev key |
+| `BANK_ACCOUNT_KEY` | HMAC key of bank account fingerprints (`bank/accounts.ts`, docs/bank-feeds.md) | any long random string; **must exist before the next deploy** (the `api` function binds it); never rotate casually: a new key stops recognising existing accounts. Back the value up in the team password manager; if it is lost, `scripts/bank-rekey.ts` makes the accounts relearn their fingerprints (`docs/deploy-runbook.md`). The emulator uses a fixed dev key |
 
 Vertex calls authenticate as the function's service account — no key.
 

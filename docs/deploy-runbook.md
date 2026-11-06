@@ -15,6 +15,20 @@ any failure and report the error — do NOT continue to the next step.
   have their own (`scripts/pos-secrets.mjs`, `scripts/email-secrets.mjs`).
   `deploy.mjs` checks `BANK_ACCOUNT_KEY` first (a functions or full deploy)
   and stops with this command if it is missing.
+  - **Back it up** once it exists: copy the value into the team password
+    manager (`npx firebase functions:secrets:access BANK_ACCOUNT_KEY --project teremu-app`).
+    On its own it reveals nothing; it only matters next to the stored
+    account fingerprints.
+  - **If it is ever lost or replaced** (destroyed version, new project):
+    no money data is lost, but every stored account fingerprint stops
+    matching (uploads stop finding their account; picking it is refused
+    as `account_mismatch`). Restore the backed-up value as a new secret
+    version if you have it. Otherwise create the new key, deploy, then run
+    `npx tsx scripts/bank-rekey.ts --project teremu-app` (dry run: counts)
+    and the same with `--apply`. It clears the fingerprints and the
+    one-account-one-location claims, and nothing else; each account
+    relearns its fingerprint the first time its owner picks it in a
+    statement preview.
 
 ## Step 1: Integration tests
 
