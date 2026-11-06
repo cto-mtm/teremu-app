@@ -65,14 +65,19 @@ const eur = (
   name: string,
   priceMinor: number | null,
   category: PosCategory | null,
-): PosCatalogItem => ({
-  externalId,
-  groupExternalId,
-  name,
-  priceMinor,
-  currency: "EUR",
-  category,
-});
+): PosCatalogItem => {
+  // "Item — Size": an item sold in several sizes, named like the Square adapter does.
+  const [itemName, variationName] = name.split(" — ");
+  return {
+    externalId,
+    groupExternalId,
+    name,
+    ...(variationName ? { itemName, variationName } : {}),
+    priceMinor,
+    currency: "EUR",
+    category,
+  };
+};
 
 export const MOCK_CATALOG: Record<string, PosCatalogItem[]> = {
   "mock-loc-centro": [

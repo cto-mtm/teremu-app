@@ -12,6 +12,7 @@ import { useAuthStore } from '../stores/auth'
 import { useListingStore } from '../stores/listing'
 import { useSettingsStore } from '../stores/settings'
 import { actualMarginPct, recipesUsing } from '../lib/domain'
+import { groupBySection } from '../lib/menuSections'
 import type { MenuItem, Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import MenuScanWizard from '../components/MenuScanWizard.vue'
@@ -75,9 +76,20 @@ watch(
   { immediate: true },
 )
 
-// ── Search / sort ───────────────────────────────────────────────
+// ── Search / sort / sections ────────────────────────────────────
 const search = ref('')
 const sortBy = ref<'margin' | 'name' | 'price'>('margin')
+// The section chip row: 'all' or a section key (menuSections.ts). "Sin
+// receta" filters on its own, on top of the section — /menu?filter=no-recipe
+// opens it (the POS page's "añadir recetas").
+const sectionFilter = ref('all')
+const noRecipeOnly = ref(route.query.filter === 'no-recipe')
+watch(
+  () => route.query.filter,
+  (v) => {
+    if (v === 'no-recipe') noRecipeOnly.value = true
+  },
+)
 
 const menuMap = computed(() => new Map(kitchen.menuItems.map((m) => [m.id, m])))
 // Restaurant labor rate (Settings) — 0/unset keeps costs ingredients-only.
@@ -102,6 +114,35 @@ const rows = computed(() => {
       return list.sort((a, b) => (a.margin ?? 999) - (b.margin ?? 999))
   }
 })
+
+/** Every section of what search and "Sin receta" leave, for the chips —
+ * the sort above applies within each section. */
+const sectionGroups = computed(() =>
+  groupBySection(
+    rows.value.filter((r) => !noRecipeOnly.value || !r.m.recipe.length),
+    (r) => r.m,
+  ),
+)
+/** The groups the list shows (one, when a section chip is picked). */
+const shownGroups = computed(() =>
+  sectionFilter.value === 'all' ? sectionGroups.value : sectionGroups.value.filter((g) => g.key === sectionFilter.value),
+)
+const shownCount = computed(() => shownGroups.value.reduce((sum, g) => sum + g.rows.length, 0))
+const noRecipeCount = computed(() => kitchen.dishes.filter((m) => !m.recipe.length).length)
+// A picked section that the filters emptied falls back to all of them.
+watch(sectionGroups, (groups) => {
+  if (sectionFilter.value !== 'all' && !groups.some((g) => g.key === sectionFilter.value)) sectionFilter.value = 'all'
+})
+function pickSection(key: string): void {
+  sectionFilter.value = sectionFilter.value === key ? 'all' : key
+}
+function toggleNoRecipe(): void {
+  noRecipeOnly.value = !noRecipeOnly.value
+  if (!noRecipeOnly.value && route.query.filter) void router.replace({ query: { ...route.query, filter: undefined } })
+}
+/** A dish whose price the POS sets: read-only here (docs/pos.md §Price follows the POS). */
+const posPriced = (m: MenuItem | 'new' | null): m is MenuItem => !!m && m !== 'new' && m.priceSource === 'pos'
+const posProvider = (m: MenuItem): string => t('integrations.provider.' + (m.posPrice?.provider ?? 'square'))
 
 /** Preps with what one batch costs, per yield unit, and how many recipes use it. */
 const prepRows = computed(() => {
@@ -279,6 +320,8 @@ const canSave = computed(
 
 async function save(): Promise<void> {
   busy.value = true
+  const sentPrice = isPrep.value ? 0 : Number(price.value) || 0
+  const wasPosPriced = posPriced(editing.value)
   const ok = await kitchen.saveMenuItem(
     {
       name: name.value.trim(),
@@ -286,7 +329,7 @@ async function save(): Promise<void> {
       // The API stores a prep's price and target as 0 and a dish's yield
       // as nothing; send the shape the server keeps.
       yield: isPrep.value ? { qty: Number(yieldQty.value), unit: yieldUnit.value } : undefined,
-      price: isPrep.value ? 0 : Number(price.value) || 0,
+      price: sentPrice,
       targetMarginPct: isPrep.value ? 0 : Number(target.value) || 0,
       // Omitted when blank/0 — PUT replaces the doc, so the field clears.
       ...(Number(prepMin.value) > 0 ? { prepMinutes: Number(prepMin.value) } : {}),
@@ -297,6 +340,11 @@ async function save(): Promise<void> {
   )
   busy.value = false
   if (ok) {
+    // The page had a stale copy: the POS sets this dish's price, so the API
+    // kept its own — say so instead of pretending the new price was saved.
+    if (!wasPosPriced && posPriced(ok) && Math.abs(ok.price - sentPrice) >= 0.005) {
+      alert(t('menu.posPrice.kept', { provider: posProvider(ok), price: n(ok.price, 'currency') }))
+    }
     tab.value = isPrep.value ? 'preps' : 'dishes' // land where the item now lives
     closeEditor()
   } else alert(t('menu.editor.saveFailed'))
@@ -420,16 +468,61 @@ async function save(): Promise<void> {
         </RouterLink>
       </div>
     </div>
-    <div v-else-if="kitchen.loaded && search.trim() && rows.length === 0" class="card py-8 text-center text-sm text-smoke">
+    <div v-else-if="kitchen.loaded && (search.trim() || noRecipeOnly) && shownCount === 0" class="card py-8 text-center text-sm text-smoke">
       {{ t('common.filter.noResults') }}
     </div>
 
-    <div class="space-y-2">
+    <!-- Sections: a sticky chip row to jump to / filter by one, plus "Sin receta" -->
+    <div
+      v-if="kitchen.dishes.length > 0"
+      class="sticky top-14 z-20 -mx-4 bg-cream/95 px-4 py-2 backdrop-blur md:top-0 md:mx-0 md:px-0"
+      data-testid="menu-section-chips"
+    >
+      <div class="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="toolbar" :aria-label="t('menu.sections.label')">
+        <button
+          v-if="noRecipeCount > 0 || noRecipeOnly"
+          class="min-h-9 shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+          :class="noRecipeOnly ? 'border-ember bg-ember text-white' : 'border-ember/40 bg-white text-ember-700'"
+          :aria-pressed="noRecipeOnly"
+          :title="t('menu.sections.noRecipeOnly')"
+          data-testid="menu-filter-no-recipe"
+          @click="toggleNoRecipe"
+        >
+          {{ t('menu.sections.noRecipe') }} · {{ noRecipeCount }}
+        </button>
+        <button
+          class="min-h-9 shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+          :class="sectionFilter === 'all' ? 'border-ink bg-ink text-white' : 'border-gray-200 bg-white text-ink'"
+          :aria-pressed="sectionFilter === 'all'"
+          @click="sectionFilter = 'all'"
+        >
+          {{ t('menu.sections.all') }}
+        </button>
+        <button
+          v-for="g in sectionGroups"
+          :key="g.key"
+          class="min-h-9 shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+          :class="sectionFilter === g.key ? 'border-ink bg-ink text-white' : 'border-gray-200 bg-white text-ink'"
+          :aria-pressed="sectionFilter === g.key"
+          data-testid="menu-section-chip"
+          @click="pickSection(g.key)"
+        >
+          {{ g.name ?? t('menu.sections.none') }} <span class="opacity-70">· {{ g.rows.length }}</span>
+        </button>
+      </div>
+    </div>
+
+    <section v-for="g in shownGroups" :key="g.key" class="space-y-2" data-testid="menu-section">
+      <h2 class="flex items-baseline justify-between gap-2 px-1 pt-1 text-sm font-semibold">
+        <span class="min-w-0 [overflow-wrap:anywhere]">{{ g.name ?? t('menu.sections.none') }}</span>
+        <span class="shrink-0 text-xs font-normal text-smoke">{{ t('menu.sections.count', { n: g.rows.length }, g.rows.length) }}</span>
+      </h2>
       <RouterLink
-        v-for="{ m, margin, cost, missing } in rows"
+        v-for="{ m, margin, cost, missing } in g.rows"
         :key="m.id"
         :to="`/menu/${m.id}`"
         class="card block w-full text-left hover:border-ember/40"
+        data-testid="menu-dish"
         @click="armHero('dish', m.id)"
       >
         <div class="flex items-center justify-between gap-3">
@@ -471,7 +564,7 @@ async function save(): Promise<void> {
           />
         </div>
       </RouterLink>
-    </div>
+    </section>
     </template>
 
     <!-- Archived (old menu items): out of the way, one tap to see -->
@@ -542,7 +635,12 @@ async function save(): Promise<void> {
             </label>
           </div>
           <div v-else class="grid grid-cols-2 gap-3">
-            <label class="space-y-1 text-sm">
+            <div v-if="posPriced(editing)" class="space-y-1 text-sm" data-testid="editor-pos-price">
+              <span class="text-xs text-smoke">{{ t('menu.editor.menuPrice', { symbol: currencySymbol }) }}</span>
+              <p class="input bg-gray-50 font-semibold">{{ n(editing.price, 'currency') }}</p>
+              <span class="block text-[11px] text-smoke">{{ t('menu.posPrice.readOnly', { provider: posProvider(editing) }) }}</span>
+            </div>
+            <label v-else class="space-y-1 text-sm">
               <span class="text-xs text-smoke">{{ t('menu.editor.menuPrice', { symbol: currencySymbol }) }}</span>
               <input v-model="price" type="number" inputmode="decimal" class="input" />
               <!-- Tax-inclusive or not (docs/us-market-readiness.md A6): the margin below follows. -->

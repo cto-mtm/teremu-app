@@ -21,7 +21,6 @@ export const POS_ERROR_CODES = [
   'link_not_found', // 404: the product changed since the page loaded
   'dish_not_found', // 404: the dish was archived or deleted meanwhile
   'category_not_found', // 404: the POS category changed since the page loaded
-  'nothing_to_apply', // 409: "apply POS price" on an unlinked / open-price product
   'forbidden', // 403: no integrations permission
 ] as const
 

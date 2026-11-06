@@ -3,6 +3,7 @@
  * the editor sheet on /menu.
  */
 import { expect, type Locator, type Page } from '@playwright/test'
+import { FIRESTORE_EMULATOR, PROJECT_ID } from '../constants'
 
 export interface RecipeLine {
   /** Name of an EXISTING ingredient or prep — the editor's picker lists both. */
@@ -119,4 +120,36 @@ export async function pickRecipe(page: Page, recipe: RecipeLine[]): Promise<void
 /** The dish's card on the /menu list. */
 export function dishCard(page: Page, name: string): Locator {
   return page.locator('a[href^="/menu/"]').filter({ hasText: name })
+}
+
+/**
+ * Put a dish in a menu section. The editor has no section field — sections
+ * come from imports (a POS's categories, a menu photo, a website) — so a
+ * spec writes it through the Firestore emulator's REST API with the
+ * emulator-only owner bearer, like plan.flow.ts. Reload /menu afterwards.
+ */
+export async function setDishSection(name: string, section: string): Promise<void> {
+  const root = `${FIRESTORE_EMULATOR}/v1/projects/${PROJECT_ID}/databases/(default)/documents`
+  const headers = { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }
+  const query = await fetch(`${root}:runQuery`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'menuItems', allDescendants: true }],
+        where: { fieldFilter: { field: { fieldPath: 'name' }, op: 'EQUAL', value: { stringValue: name } } },
+      },
+    }),
+  })
+  const rows = (await query.json()) as Array<{ document?: { name: string } }>
+  const docs = rows.flatMap((r) => (r.document ? [r.document.name] : []))
+  if (docs.length === 0) throw new Error(`[e2e] no dish named ${name}`)
+  for (const doc of docs) {
+    const res = await fetch(`${FIRESTORE_EMULATOR}/v1/${doc}?updateMask.fieldPaths=section`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ fields: { section: { stringValue: section } } }),
+    })
+    if (!res.ok) throw new Error(`[e2e] could not set the section of ${name}: ${res.status}`)
+  }
 }

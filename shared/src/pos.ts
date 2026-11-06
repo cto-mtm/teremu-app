@@ -161,6 +161,157 @@ export function mayAutoSetAside(p: {
   return isNotADish(p);
 }
 
+/**
+ * A till key (docs/pos.md §Till keys): a product with no letters in its
+ * name ("0", "13", "100" — table and amount keys), or an open price that
+ * never sold in the imported sales history. Filtered out entirely: not a
+ * dish, not in any review list, never sent to the AI. It comes back on its
+ * own when it stops being one (a lettered name, a real sale) — unless the
+ * owner decided on it.
+ */
+export const isTillKey = (p: { name: string; openPrice: boolean; sold: boolean }): boolean =>
+  hasNoLetters(p.name) || (p.openPrice && !p.sold);
+
+// ── The AI's confidence (docs/pos.md §The AI analysis) ──────────────
+
+/**
+ * At or above these the AI's answer is applied without asking; below, the
+ * owner is asked with the AI's proposal pre-selected.
+ *
+ * Dish ≥ 0.90: a wrong product → dish link silently moves sales to another
+ * dish's margin AND overwrites that dish's price with the POS's, so only a
+ * near-certain answer may act alone. Section ≥ 0.85: a wrong section is
+ * cosmetic — visible on the Menu page and fixed in one tap — so a slightly
+ * lower bar keeps the owner from confirming the obvious ("Vinos" → "Vinos").
+ */
+export const POS_DISH_AUTO_CONFIDENCE = 0.9;
+export const POS_SECTION_AUTO_CONFIDENCE = 0.85;
+
+/** What the AI's answer about one product does: link it to the dish it
+ * named (confident), ask the owner (a dish named, not confident — or "no
+ * dish" while the name matcher still sees a similar one, not confident),
+ * or let the import create its own dish. */
+export function posAiDishDecision(p: { menuItemId: string | null; confidence: number; similar: boolean }): "link" | "ask" | "create" {
+  if (p.menuItemId) return p.confidence >= POS_DISH_AUTO_CONFIDENCE ? "link" : "ask";
+  return p.similar && p.confidence < POS_DISH_AUTO_CONFIDENCE ? "ask" : "create";
+}
+
+/** A product the AI has not answered for waits (is not created yet) at
+ * most this many failed AI syncs, or this long after it started waiting
+ * (`aiPendingSince`, stamped the first time it waits) — then it is treated
+ * as asked and imported, so one batch that keeps failing can never hold
+ * products back for good. */
+export const POS_AI_MAX_FAILURES = 3;
+export const POS_AI_MAX_WAIT_MS = 48 * 3_600_000;
+
+/** Whether a product still waits for the AI (docs/pos.md §Import). */
+export const posAiWaiting = (
+  l: { aiAskedAt?: number | null; aiFailures?: number | null; aiPendingSince?: number | null },
+  now: number,
+): boolean => !l.aiAskedAt && (l.aiFailures ?? 0) < POS_AI_MAX_FAILURES && now - (l.aiPendingSince ?? now) < POS_AI_MAX_WAIT_MS;
+
+/**
+ * Whether a catalog sync may mark products as removed (and archive their
+ * dishes): never when it would remove every live product, nor more than
+ * half of them — an empty or truncated catalog read (a POS hiccup, a
+ * location mix-up) must not empty the menu. Then nothing is removed and
+ * the sync logs it; a real mass removal shows on the next syncs too and
+ * needs a look.
+ */
+export const posRemovalAllowed = (live: number, removing: number): boolean =>
+  removing === 0 || (removing < live && removing <= live / 2);
+
+/** Whether a section proposal is applied without asking. */
+export const posSectionAuto = (confidence: number): boolean => confidence >= POS_SECTION_AUTO_CONFIDENCE;
+
+// ── Import: the POS catalog IS the menu ─────────────────────────────
+
+/** The dish a POS product becomes (docs/pos.md §Import): the item's name,
+ * or "Item · Size" for an item sold in several sizes — one dish per size,
+ * since each size has its own plate cost. */
+export function posDishName(p: { name: string; itemName?: string | null; variationName?: string | null }): string {
+  const item = p.itemName?.trim();
+  const size = p.variationName?.trim();
+  return (item && size ? `${item} · ${size}` : p.name.trim()).slice(0, 200);
+}
+
+/**
+ * What the import does with one live, unlinked, not-set-aside product
+ * after the matcher ran (docs/pos.md §Import):
+ *
+ *   ask   the matcher found a plausible dish the product is not linked to
+ *         yet: ONE question to the owner ("¿es tu plato X?")
+ *   wait  this sync's AI could still find one but hasn't seen it (the batch
+ *         cap, a failed call): decided on a later sync
+ *   ask_open  an open price with no match: never a dish on its own (it may
+ *         be a custom amount) — the owner says whether it is one
+ *   create    otherwise: the product becomes a dish of its own
+ */
+export type PosImportStep = "ask" | "wait" | "ask_open" | "create";
+export function posImportStep(p: { candidates: number; awaitingAi: boolean; openPrice: boolean }): PosImportStep {
+  if (p.candidates > 0) return "ask";
+  if (p.awaitingAi) return "wait";
+  return p.openPrice ? "ask_open" : "create";
+}
+
+const PRICE_EPSILON = 0.005;
+
+/**
+ * The menu price a POS sync writes on a linked dish (docs/pos.md §Price
+ * follows the POS), or null to leave the dish alone. `posPrices` are the
+ * menu-convention prices (tax already converted, money.ts) of every live
+ * product linked to the dish; null = an open price.
+ *
+ *   - the owner took the price over (`priceSource: "owner"`): never
+ *   - no fixed price (only open prices), or sizes that disagree (one dish
+ *     for several prices — a link made before one-dish-per-size), or no
+ *     product any more: the dish is released — no longer the POS's — and
+ *     gets back the price it had before the POS first claimed it
+ *     (`ownerPrice`, null when there was none to keep: a dish the import
+ *     made keeps the last POS price)
+ *   - otherwise the POS price, and the dish is marked as the POS's; when
+ *     the POS claims a dish that was the owner's (`claim`), the caller
+ *     keeps its current price as `ownerPrice`
+ */
+export function posPriceUpdate(
+  dish: { price: number; priceSource?: string | null; ownerPrice?: number | null },
+  posPrices: (number | null)[],
+): { price: number; changed: boolean; claim: boolean } | { release: true; price: number | null } | null {
+  if (dish.priceSource === "owner") return null;
+  const fixed = posPrices.filter((p): p is number => p !== null);
+  const one = fixed.length > 0 && fixed.every((p) => Math.abs(p - fixed[0]) < PRICE_EPSILON) ? fixed[0] : null;
+  if (one === null) return dish.priceSource === "pos" ? { release: true, price: dish.ownerPrice ?? null } : null;
+  const changed = Math.abs(dish.price - one) >= PRICE_EPSILON;
+  if (!changed && dish.priceSource === "pos") return null;
+  return { price: one, changed, claim: dish.priceSource !== "pos" };
+}
+
+/**
+ * Whether a dish follows its POS products in and out of the menu
+ * (docs/pos.md §Removed in the POS). Derived from state only, so a sync
+ * that failed half-way decides the same on its retry. `links` are the
+ * dish's links that sell as it (removed ones too); `kept` = the owner
+ * brought it back after the POS archived it (`posKept`) — then it stays;
+ * `fromPos` = the import made it.
+ *
+ *   archive  every product it sells as left the POS (never while another
+ *            is still there), or the import made it and no product sells
+ *            as it any more (the owner said it is not a dish, or is another one)
+ *   restore  the POS archived it and one of its products is back
+ */
+export function posArchiveAction(p: {
+  active: boolean;
+  posArchived: boolean;
+  kept?: boolean;
+  fromPos?: boolean;
+  links: { removed: boolean }[];
+}): "archive" | "restore" | null {
+  const live = p.links.some((l) => !l.removed);
+  if (p.active && !p.kept && !live && (p.links.length > 0 || p.fromPos)) return "archive";
+  if (!p.active && p.posArchived && live) return "restore";
+  return null;
+}
+
 // ── Sections ────────────────────────────────────────────────────────
 
 /** A POS category's menu section without asking anyone: an existing

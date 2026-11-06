@@ -230,14 +230,22 @@ export type TaxAttribution = z.infer<typeof taxAttributionSchema>;
 export const POS_PROVIDERS = ["square"] as const;
 export const posProviderSchema = z.enum(POS_PROVIDERS);
 export type PosProvider = z.infer<typeof posProviderSchema>;
-/** Why a POS product sits in "no son platos" without the owner deciding
- * (docs/pos.md §The review page). Absent / null = the owner ignored it. */
-export const POS_IGNORE_REASONS = ["auto_not_a_dish"] as const;
+/** Why a POS product is ignored without the owner deciding (docs/pos.md
+ * §Till keys, §The review page): a till key (no letters, or an open price
+ * that never sold — filtered out of every list), an open price nothing
+ * on the menu matches ("no son platos"), or its whole category set aside
+ * by the owner (restored with it). Absent / null = the owner ignored it. */
+export const POS_IGNORE_REASONS = ["auto_not_a_dish", "till_key", "category"] as const;
 export type PosIgnoreReason = (typeof POS_IGNORE_REASONS)[number];
 /** Who proposed a POS category's menu section (docs/pos.md §Section pairing):
  * its own name, the name rule, the AI, or the owner. */
 export const POS_SECTION_SOURCES = ["pos", "rule", "ai", "owner"] as const;
 export type PosSectionSource = (typeof POS_SECTION_SOURCES)[number];
+/** Who settled a POS decision, as the review page shows it (docs/pos.md
+ * §The AI analysis): an exact name / the POS's own category, the AI above
+ * its confidence threshold, or the owner. */
+export const POS_DECISION_SOURCES = ["exact", "ai", "owner"] as const;
+export type PosDecisionSource = (typeof POS_DECISION_SOURCES)[number];
 /** How a plan pulls POS sales (PLAN_LIMITS.posSalesSync): every few
  * minutes, or once each morning. */
 export const POS_SALES_SYNC = ["live", "daily"] as const;
@@ -245,6 +253,13 @@ export type PosSalesSync = (typeof POS_SALES_SYNC)[number];
 /** When the AI works on a plan's POS catalog (PLAN_LIMITS.posAiCatalog). */
 export const POS_AI_CATALOG = ["every_sync", "first_import"] as const;
 export type PosAiCatalog = (typeof POS_AI_CATALOG)[number];
+/** Who owns a dish's menu price (docs/pos.md §Price follows the POS):
+ * `pos` = the POS price overwrites it on every sync (read-only in the app);
+ * `owner` = the owner took it over on a POS-linked dish. Absent = the
+ * owner's too, until a POS link with a fixed price claims it. */
+export const MENU_PRICE_SOURCES = ["pos", "owner"] as const;
+export const menuPriceSourceSchema = z.enum(MENU_PRICE_SOURCES);
+export type MenuPriceSource = z.infer<typeof menuPriceSourceSchema>;
 
 // ── Email ingestion (docs/email-ingestion.md) ───────────────────────
 // A new mail provider is one entry here plus its adapter in functions/src/email/.

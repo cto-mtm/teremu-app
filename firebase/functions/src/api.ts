@@ -75,6 +75,7 @@ import {
   type Locale,
   type MemberDoc,
   type MembershipDoc,
+  type MenuItemDoc,
 } from "./models.js";
 import { toNodeHandler } from "@mtmcya/assistant/node";
 import { assistant, type AssistantPrincipal } from "./assistant/manifest.js";
@@ -132,6 +133,7 @@ import {
 import {
   confirmSections,
   ignoreCategory,
+  keepServerOwned,
   listLinks,
   rematch,
   rematchAfterMenuChange,
@@ -1230,8 +1232,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "POST" && seg.length === 1) {
       if (!can(member, "menu", "edit")) return forbidden(res);
-      // `beverage` is server-owned: a new dish gets it when it links to a POS item.
-      const { beverage: _ignored, ...body } = menuItemBody(req.body);
+      // `beverage` and the POS price/archive marks are server-owned: a new
+      // dish gets them when it links to a POS item.
+      const { beverage: _b, priceSource: _s, posPrice: _p, posArchivedAt: _a, ownerPrice: _o, posKept: _k, ...body } = menuItemBody(req.body);
       const ref = await col("menuItems").add(body);
       // A new dish may be what a POS catalog item was waiting for.
       await rematchAfterMenuChange(rid);
@@ -1239,11 +1242,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "PUT" && id && seg.length === 2) {
       if (!can(member, "menu", "edit")) return forbidden(res);
-      const { beverage: _ignored, ...edit } = menuItemBody(req.body);
-      // `beverage` is server-owned (the POS drinks tag, pos/catalog.ts
-      // retagDishes): the replace keeps the stored value, whatever the body says.
-      const stored = (await col("menuItems").doc(id).get()).get("beverage") as boolean | undefined;
-      const body = typeof stored === "boolean" ? { ...edit, beverage: stored } : edit;
+      const { beverage: _b, posPrice: _p, posArchivedAt: _a, ownerPrice: _o, posKept: _k, ...edit } = menuItemBody(req.body);
+      const stored = (await col("menuItems").doc(id).get()).data() as Partial<MenuItemDoc> | undefined;
+      const body = keepServerOwned(edit, stored);
       await col("menuItems").doc(id).set(body);
       // Renamed / deactivated dishes re-match (and release dangling links).
       await rematchAfterMenuChange(rid);
@@ -1817,12 +1818,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
     if (m === "PUT" && action === "links" && sub && seg.length === 4) {
       const body = posLinkActionSchema.parse(req.body);
-      // Applying the POS price edits a dish: that is the menu's call too.
-      if (body.action === "apply_price" && !can(member, "menu", "edit")) return forbidden(res);
+      // Every decision edits the menu — makes, archives or reprices a dish
+      // (the price follows the POS) — so it is the menu's call too.
+      if (!can(member, "menu", "edit")) return forbidden(res);
       // req.path is not URL-decoded; link ids may carry an escaped "/".
       const view = await updateLink(rid, p, decodeURIComponent(sub), body);
-      // A price only: no attribution moved, nothing to rebuild.
-      if (body.action === "apply_price") return json(res, 200, view);
       // A mapping change re-attributes history: rebuild the first few days
       // now so Pulse reflects it; the scheduler works through the rest.
       await projectDirtyDays(rid, p, { limit: 10 }).catch((err) =>
@@ -1846,6 +1846,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
       return json(res, 200, await setCategoryBeverage(rid, p, decodeURIComponent(sub), body.beverage));
     }
     if ((m === "POST" || m === "DELETE") && action === "categories" && sub && seg[4] === "ignore" && seg.length === 5) {
+      // Ignoring archives the dishes the import made, restoring brings them
+      // back: the menu's call too.
+      if (!can(member, "menu", "edit")) return forbidden(res);
       return json(res, 200, await ignoreCategory(rid, p, decodeURIComponent(sub), m === "DELETE"));
     }
   }

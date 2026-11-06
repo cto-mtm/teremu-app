@@ -17,8 +17,8 @@ const DAILY_CAPS = {
   /** Google Places details the assistant fetches live for rating / open-now
    * (getRestaurantListing; docs/business-model.md §4 "Google Places"). */
   assistantPlaces: 10,
-  /** POS catalog AI calls (pos-matching batches + pos-sections): a first
-   * import of a big catalog is ~5; this only bounds a loop of syncs. */
+  /** POS catalog AI calls (`pos-catalog`, pos/analysis.ts): a first import
+   * of a big catalog is ≤ 4; this only bounds a loop of syncs. */
   posAi: 20,
 } as const;
 

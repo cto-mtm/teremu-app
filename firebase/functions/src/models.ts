@@ -24,7 +24,9 @@ import {
   localeSchema,
   menuItemKindSchema,
   menuItemOriginSchema,
+  menuPriceSourceSchema,
   permsSchema,
+  posProviderSchema,
   settingsCardSchema,
   setupListingSchema,
   subcategorySchema,
@@ -383,6 +385,26 @@ export const menuItemDocSchema = z.object({
   beverage: z.boolean().optional(),
   // How the dish got here (absent = manual). docs/restaurant-listing.md.
   origin: menuItemOriginSchema.optional(),
+  // Who owns the price (docs/pos.md §Price follows the POS): "pos" = the
+  // POS sync overwrites it (the API keeps the stored price on a PUT);
+  // "owner" = the owner took it over. Absent = the owner's, until a POS
+  // link with a fixed price claims it.
+  priceSource: menuPriceSourceSchema.optional(),
+  // Server-owned (POST/PUT ignore them in the body): the last price change
+  // the POS made — when, from which price, and which POS; and when the POS
+  // archived the dish (its products left the catalog), so it comes back
+  // with them.
+  posPrice: z
+    .object({ provider: posProviderSchema, at: z.number(), previous: z.number().nullable() })
+    .optional(),
+  posArchivedAt: z.number().optional(),
+  // Server-owned: the owner's price from before the POS first claimed a
+  // dish that was theirs — given back if the POS lets it go (a wrong link
+  // undone).
+  ownerPrice: z.number().min(0).optional(),
+  // Server-owned: the owner brought the dish back after the POS archived
+  // it — the POS does not archive it again for the same removal.
+  posKept: z.boolean().optional(),
   // dish (absent) or prep; a prep has a yield instead of a price.
   kind: menuItemKindSchema.optional(),
   yield: z.object({ qty: z.number().positive().max(100_000), unit: unitSchema }).optional(),
@@ -816,16 +838,16 @@ export const completePosOAuthSchema = z.object({
 });
 
 /** PUT /integrations/:provider/links/:linkId — the owner's decision on
- * one POS catalog item: link it to a dish, ignore it (water, fees), send
- * a linked one back to the queue (`unlink`) or an ignored one (`restore`)
- * — or copy the POS price onto the linked dish (`apply_price`, also needs
- * menu:edit). */
+ * one POS catalog item: it is this dish (`confirm`), it is a dish of its
+ * own (`create` — "no, son distintos"; also needs menu:edit), it is not a
+ * dish (`ignore`), it is not THAT dish (`unlink`: it becomes a dish of its
+ * own on the next import), or it is a dish after all (`restore`). */
 export const posLinkActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("confirm"), menuItemId: z.string().min(1).max(128) }),
+  z.object({ action: z.literal("create") }),
   z.object({ action: z.literal("ignore") }),
   z.object({ action: z.literal("unlink") }),
   z.object({ action: z.literal("restore") }),
-  z.object({ action: z.literal("apply_price") }),
 ]);
 
 /** PUT /integrations/:provider/categories/:categoryId — the owner says

@@ -5,8 +5,9 @@ import { api, clearFirestore, get, makeUserToken, post, put, seedMember, seedMen
 import { connect, db, NO_PERMS, proOwner, selectLocation } from "./pos-helpers";
 
 // docs/client-feedback-2026-11-plan.md #13 on the mock POS: categories and
-// their drinks tag, "ignore / restore category", "apply POS price", and the
-// menu price convention (pricesIncludeTax) applied to catalog prices.
+// their drinks tag, "ignore / restore category", the dish price following
+// the POS (docs/pos.md §Price follows the POS) and the menu price
+// convention (pricesIncludeTax) applied to catalog prices.
 
 type Link = { id: string; externalId: string; price: number | null; categoryId: string | null; status: string; menuItemId: string | null };
 type Category = { id: string; name: string; beverage: boolean; beverageBy: string; ignored: boolean };
@@ -25,6 +26,7 @@ const listing = async (owner: Owner) => {
 };
 
 const dish = async (rid: string, id: string) => (await db().doc(`restaurants/${rid}/menuItems/${id}`).get()).data()!;
+const imported = (externalId: string) => `pos-square_${externalId}`;
 const linkPath = (l: Link) => `/integrations/square/links/${encodeURIComponent(l.id)}`;
 const categoryPath = (c: Category | { id: string }) => `/integrations/square/categories/${encodeURIComponent(c.id)}`;
 
@@ -67,12 +69,11 @@ describe("POS categories", () => {
     expect((await dish(owner.rid, croquetas.id)).beverage).toBe(false);
   });
 
-  it("a dish created later in a drinks category is tagged when it links", async () => {
+  it("a product imported from a drinks category is a drink", async () => {
     const { owner } = await bound();
-    const created = await post("/menu-items", owner.token, { name: "Café con leche", price: 1.8, targetMarginPct: 70, recipe: [], active: true });
-    expect(created.status).toBe(201);
-    expect((await listing(owner)).links.get("mock-var-cafe")).toMatchObject({ status: "auto", menuItemId: created.body.id });
-    expect((await dish(owner.rid, created.body.id)).beverage).toBe(true);
+    expect((await listing(owner)).links.get("mock-var-cafe")).toMatchObject({ status: "auto", menuItemId: imported("mock-var-cafe") });
+    expect(await dish(owner.rid, imported("mock-var-cafe"))).toMatchObject({ beverage: true, section: "Bebidas" });
+    expect((await dish(owner.rid, imported("mock-var-croquetas"))) ?? null).toBeNull(); // croquetas linked the owner's dish
   });
 
   it("a dish created from the POS keeps its section; the drinks tag is the server's", async () => {
@@ -93,15 +94,17 @@ describe("POS categories", () => {
     const stored = await dish(owner.rid, created.body.id);
     expect(stored).toMatchObject({ section: "Bebidas", origin: "pos" });
     expect(stored.beverage).toBeUndefined();
-    // The page then confirms the link, which tags it.
+    // The owner says the café is this dish: it is tagged, and the dish the
+    // import had made for the café leaves the menu.
     const cafe = (await listing(owner)).links.get("mock-var-cafe")!;
     await put(linkPath(cafe), owner.token, { action: "confirm", menuItemId: created.body.id });
     expect((await dish(owner.rid, created.body.id)).beverage).toBe(true);
+    expect(await dish(owner.rid, imported("mock-var-cafe"))).toMatchObject({ active: false });
 
-    // A dish PUT never drops (or sets) the tag.
+    // A dish PUT never drops (or sets) the tag — nor the POS's price.
     const edit = { name: "Agua mineral", price: 2.2, targetMarginPct: 70, recipe: [], active: true };
     expect((await put(`/menu-items/${agua.id}`, owner.token, edit)).status).toBe(200);
-    expect(await dish(owner.rid, agua.id)).toMatchObject({ price: 2.2, beverage: true });
+    expect(await dish(owner.rid, agua.id)).toMatchObject({ price: 2, beverage: true });
     await put(`/menu-items/${agua.id}`, owner.token, { ...edit, beverage: false });
     expect((await dish(owner.rid, agua.id)).beverage).toBe(true);
   });
@@ -156,10 +159,12 @@ describe("POS categories", () => {
     const res = await post(`${categoryPath(categories.get("Extras")!)}/ignore`, owner.token);
     expect(res).toMatchObject({ status: 200, body: { ignored: 1 } });
 
-    // Bebidas: agua is linked (stays); café and the two ron sizes are unlinked (ignored).
+    // Bebidas: agua links the owner's dish (stays); café and the two ron
+    // sizes were dishes the import made (ignored, their dishes archived).
     expect((await post(`${categoryPath(categories.get("Bebidas")!)}/ignore`, owner.token)).body).toMatchObject({ ignored: 3 });
+    expect(await dish(owner.rid, imported("mock-var-cafe"))).toMatchObject({ active: false });
     // The uncategorized bucket has its own id — its products (an open
-    // price, two till keys) were already set aside automatically.
+    // price, two till keys) were already filtered out.
     expect((await post("/integrations/square/categories/none/ignore", owner.token)).body).toMatchObject({ ignored: 0 });
 
     const { links } = await listing(owner);
@@ -167,9 +172,35 @@ describe("POS categories", () => {
     expect(links.get("mock-var-cafe")!.status).toBe("ignored");
     expect(links.get("mock-var-libre")!.status).toBe("ignored");
     expect(links.get("mock-var-agua")!.status).toBe("auto");
-    expect(links.get("mock-var-burger-n")!.status).toBe("unmapped");
+    expect(links.get("mock-var-burger-n")!.status).toBe("auto");
 
     expect((await post("/integrations/square/categories/square_nope/ignore", owner.token)).status).toBe(404);
+  });
+
+  it("restoring a category brings back only what it set aside — never a till key or the owner's own 'no es un plato'", async () => {
+    const { owner } = await bound();
+    const queso = centro.find((i) => i.externalId === "mock-var-queso")!;
+    await db().doc("posMockCatalog/mock-merchant").set({
+      items: [
+        ...centro,
+        { ...queso, externalId: "mock-var-pan", groupExternalId: "mock-item-pan", name: "Extra de pan" },
+        { ...queso, externalId: "mock-var-99", groupExternalId: "mock-item-99", name: "99", priceMinor: null },
+      ],
+    });
+    await post("/integrations/square/catalog/sync", owner.token);
+    let { links, categories } = await listing(owner);
+    expect(links.get("mock-var-99")).toMatchObject({ status: "ignored", ignoredReason: "till_key" });
+    await put(linkPath(links.get("mock-var-pan")!), owner.token, { action: "ignore" });
+
+    const extras = categories.get("Extras")!;
+    expect((await post(`${categoryPath(extras)}/ignore`, owner.token)).body).toMatchObject({ ignored: 1 }); // queso
+    const res = await api(`${categoryPath(extras)}/ignore`, { token: owner.token, method: "DELETE", rid: owner.rid });
+    expect(res.body).toMatchObject({ restored: 1 });
+    ({ links } = await listing(owner));
+    expect(links.get("mock-var-queso")).toMatchObject({ status: "auto", menuItemId: imported("mock-var-queso") });
+    expect(links.get("mock-var-pan")).toMatchObject({ status: "ignored", ignoredReason: null });
+    expect(links.get("mock-var-99")).toMatchObject({ status: "ignored", ignoredReason: "till_key" });
+    expect(await dish(owner.rid, imported("mock-var-99")) ?? null).toBeNull();
   });
 
   it("an ignored category ignores its new products on arrival, until restored", async () => {
@@ -185,13 +216,15 @@ describe("POS categories", () => {
     await post("/integrations/square/catalog/sync", owner.token);
     expect((await listing(owner)).links.get("mock-var-bacon")!.status).toBe("ignored");
 
-    // Restore: back in the queue, and matched (a dish exists for bacon).
+    // Restore: back on the menu — bacon links the dish named like it, queso
+    // gets back the dish the import had made for it.
     const bacon = await seedMenuItem(owner.rid, { name: "Extra de bacon", price: 1.5 });
     const res = await api(`${categoryPath(extras)}/ignore`, { token: owner.token, method: "DELETE", rid: owner.rid });
     expect(res).toMatchObject({ status: 200, body: { restored: 2 } });
     const after = await listing(owner);
     expect(after.categories.get("Extras")!.ignored).toBe(false);
-    expect(after.links.get("mock-var-queso")!.status).toBe("unmapped");
+    expect(after.links.get("mock-var-queso")).toMatchObject({ status: "auto", menuItemId: imported("mock-var-queso") });
+    expect(await dish(owner.rid, imported("mock-var-queso"))).toMatchObject({ active: true });
     expect(after.links.get("mock-var-bacon")).toMatchObject({ status: "auto", menuItemId: bacon.id });
   });
 
@@ -214,80 +247,54 @@ describe("POS categories", () => {
     expect((await api(putPath, { token: reader, method: "PUT", rid: owner.rid, body: { beverage: true } })).status).toBe(403);
     expect((await api(ignorePath, { token: reader, method: "POST", rid: owner.rid })).status).toBe(403);
     expect((await api(ignorePath, { token: reader, method: "DELETE", rid: owner.rid })).status).toBe(403);
-    // The drinks tag retags dishes: integrations alone is not enough.
+    // The drinks tag retags dishes, ignore / restore archive and make dishes: integrations alone is not enough.
     const integrationsOnly = await member(owner, { integrations: "edit" });
     expect((await api(putPath, { token: integrationsOnly, method: "PUT", rid: owner.rid, body: { beverage: true } })).status).toBe(403);
+    expect((await api(ignorePath, { token: integrationsOnly, method: "POST", rid: owner.rid })).status).toBe(403);
+    expect((await api(ignorePath, { token: integrationsOnly, method: "DELETE", rid: owner.rid })).status).toBe(403);
 
     const after = await listing(owner);
     expect(after.categories.get("Extras")).toMatchObject({ beverage: false, beverageBy: "rule", ignored: false });
-    expect(after.links.get("mock-var-queso")!.status).toBe("unmapped");
+    expect(after.links.get("mock-var-queso")!.status).toBe("auto");
   });
 });
 
-describe("POS price: apply to the dish, and the menu convention", () => {
+describe("POS price: it follows the POS, and the menu convention", () => {
   beforeEach(async () => {
     await clearFirestore();
   });
 
-  it("apply_price copies the POS price onto the linked dish — explicit only", async () => {
+  it("every sync writes the POS price on the dish; the API keeps it read-only; the owner may take it over and hand it back", async () => {
     const { owner, croquetas } = await bound();
     await db().doc("posMockCatalog/mock-merchant").set({ items: withPrice("mock-var-croquetas", { priceMinor: 900 }) });
     expect((await post("/integrations/square/catalog/sync", owner.token)).status).toBe(200);
-    // A price change never touches the dish by itself.
-    expect((await dish(owner.rid, croquetas.id)).price).toBe(8.5);
+    expect(await dish(owner.rid, croquetas.id)).toMatchObject({ price: 9, priceSource: "pos", posPrice: { provider: "square", previous: 8.5 } });
 
-    const link = (await listing(owner)).links.get("mock-var-croquetas")!;
-    expect(link.price).toBe(9);
-    const res = await put(linkPath(link), owner.token, { action: "apply_price" });
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ status: "auto", menuItemId: croquetas.id, price: 9 });
-    expect(await dish(owner.rid, croquetas.id)).toMatchObject({ price: 9, name: "Croquetas de jamón", active: true });
+    // An edit's price is ignored while the POS owns it.
+    const edit = { name: "Croquetas de jamón", price: 20, targetMarginPct: 70, recipe: [], active: true };
+    expect((await put(`/menu-items/${croquetas.id}`, owner.token, edit)).status).toBe(200);
+    expect(await dish(owner.rid, croquetas.id)).toMatchObject({ price: 9, priceSource: "pos" });
+
+    // The owner takes it over: their price stays through syncs.
+    expect((await put(`/menu-items/${croquetas.id}`, owner.token, { ...edit, priceSource: "owner" })).status).toBe(200);
+    await post("/integrations/square/catalog/sync", owner.token);
+    expect(await dish(owner.rid, croquetas.id)).toMatchObject({ price: 20, priceSource: "owner" });
+
+    // …and hands it back: the POS price at once.
+    expect((await put(`/menu-items/${croquetas.id}`, owner.token, { ...edit, priceSource: "pos" })).status).toBe(200);
+    expect(await dish(owner.rid, croquetas.id)).toMatchObject({ price: 9, priceSource: "pos", posPrice: { previous: 20 } });
   });
 
-  it("apply_price needs a live, linked product with a fixed price", async () => {
+  it("an open price keeps the Teremu price", async () => {
     const { owner } = await bound();
-    const { links } = await listing(owner);
-    const unlinked = await put(linkPath(links.get("mock-var-burger-n")!), owner.token, { action: "apply_price" });
-    expect(unlinked).toMatchObject({ status: 409, body: { error: "nothing_to_apply" } });
-
-    const libre = await seedMenuItem(owner.rid, { name: "Varios", price: 5 });
-    const open = links.get("mock-var-libre")!;
-    await put(linkPath(open), owner.token, { action: "confirm", menuItemId: libre.id });
-    expect(await put(linkPath(open), owner.token, { action: "apply_price" })).toMatchObject({
-      status: 409,
-      body: { error: "nothing_to_apply" },
-    });
-    expect((await dish(owner.rid, libre.id)).price).toBe(5);
-
-    // Gone from the POS: its price is history, not something to apply.
-    await db().doc("posMockCatalog/mock-merchant").set({ items: centro.filter((i) => i.externalId !== "mock-var-croquetas") });
+    const libre = (await listing(owner)).links.get("mock-var-libre")!;
+    await put(linkPath(libre), owner.token, { action: "restore" }); // "Sí es un plato"
+    const id = imported("mock-var-libre");
+    expect((await dish(owner.rid, id)).priceSource).toBeUndefined();
+    const edit = { name: "Importe libre", price: 5, targetMarginPct: 70, recipe: [], active: true };
+    expect((await put(`/menu-items/${id}`, owner.token, edit)).status).toBe(200);
     await post("/integrations/square/catalog/sync", owner.token);
-    const removed = (await listing(owner)).links.get("mock-var-croquetas")!;
-    expect(await put(linkPath(removed), owner.token, { action: "apply_price" })).toMatchObject({
-      status: 409,
-      body: { error: "nothing_to_apply" },
-    });
-  });
-
-  it("apply_price deny paths: unauthenticated, another restaurant, integrations without menu edit", async () => {
-    const { owner, croquetas } = await bound();
-    await db().doc("posMockCatalog/mock-merchant").set({ items: withPrice("mock-var-croquetas", { priceMinor: 900 }) });
-    await post("/integrations/square/catalog/sync", owner.token);
-    const path = linkPath((await listing(owner)).links.get("mock-var-croquetas")!);
-    const body = { action: "apply_price" };
-
-    expect((await api(path, { method: "PUT", rid: owner.rid, body })).status).toBe(401);
-    const stranger = await proOwner();
-    expect((await api(path, { token: stranger.token, method: "PUT", rid: owner.rid, body })).status).not.toBe(200);
-    const integrationsOnly = await member(owner, { integrations: "edit" });
-    expect((await api(path, { token: integrationsOnly, method: "PUT", rid: owner.rid, body })).status).toBe(403);
-    const menuOnly = await member(owner, { menu: "edit" });
-    expect((await api(path, { token: menuOnly, method: "PUT", rid: owner.rid, body })).status).toBe(403);
-    expect((await dish(owner.rid, croquetas.id)).price).toBe(8.5);
-
-    const both = await member(owner, { integrations: "edit", menu: "edit" });
-    expect((await api(path, { token: both, method: "PUT", rid: owner.rid, body })).status).toBe(200);
-    expect((await dish(owner.rid, croquetas.id)).price).toBe(9);
+    expect(await dish(owner.rid, id)).toMatchObject({ price: 5 });
   });
 
   it("catalog prices follow the restaurant's menu convention (pricesIncludeTax), at once", async () => {
@@ -307,6 +314,8 @@ describe("POS price: apply to the dish, and the menu convention", () => {
     let { links } = await listing(owner);
     expect(links.get("mock-var-croquetas")!.price).toBe(11);
     expect(links.get("mock-var-tortilla")!.price).toBe(11); // inclusive already
+    // The dish takes the menu-convention price.
+    expect((await dish(owner.rid, links.get("mock-var-croquetas")!.menuItemId!)).price).toBe(11)
 
     // The same catalog for a US restaurant (menu prices are pre-tax) — no
     // catalog sync needed: links keep the POS price and convert on read.
@@ -314,6 +323,9 @@ describe("POS price: apply to the dish, and the menu convention", () => {
     ({ links } = await listing(owner));
     expect(links.get("mock-var-croquetas")!.price).toBe(10);
     expect(links.get("mock-var-tortilla")!.price).toBe(10);
+    // The next sync brings the dish along.
+    await post("/integrations/square/catalog/sync", owner.token);
+    expect((await dish(owner.rid, links.get("mock-var-croquetas")!.menuItemId!)).price).toBe(10);
 
     // The owner's override wins over the pack.
     await db().doc(`restaurants/${owner.rid}`).update({ pricesIncludeTax: true });

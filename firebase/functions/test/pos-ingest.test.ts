@@ -94,11 +94,11 @@ describe("order lifecycle", () => {
 
     expect((await syncNow(owner)).status).toBe(200);
 
-    // Only the second order of that day is left: tortilla + 2 cafés, nothing mapped.
+    // Only the second order of that day is left: tortilla + 2 cafés (dishes the import made).
     const after = await entryOn(owner, first.date);
     expect(after?.amount).toBe(11.45);
-    expect(after?.itemsSold).toEqual([]);
-    expect(after?.unattributed).toEqual({ amount: 11.45, count: 2 });
+    expect(after?.itemsSold.map((i) => i.menuItemId).sort()).toEqual(["pos-square_mock-var-cafe", "pos-square_mock-var-tortilla"]);
+    expect(after?.unattributed?.count ?? 0).toBe(0);
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.6, 6);
   });
 
@@ -297,8 +297,8 @@ describe("stale links (the projector's guard)", () => {
     expect((await syncNow(owner)).status).toBe(200);
 
     for (const e of await entries(owner)) {
-      expect(e.itemsSold).toEqual([]);
-      expect(e.unattributed?.count).toBe(6); // croquetas now falls in the bucket too
+      expect(e.itemsSold.find((i) => i.menuItemId === dish.id)).toBeUndefined();
+      expect(e.unattributed?.count).toBe(2); // croquetas now falls in the bucket, next to the custom amount
       expect(e.amount).toBe(44.18); // the total still ties out with the POS
     }
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(100, 6);
@@ -307,7 +307,7 @@ describe("stale links (the projector's guard)", () => {
     await col(owner.rid, "menuItems").doc(dish.id).update({ active: true });
     await dirtyAllDays(owner.rid);
     await syncNow(owner);
-    for (const e of await entries(owner)) expect(e.itemsSold).toEqual([{ menuItemId: dish.id, qty: 2 }]);
+    for (const e of await entries(owner)) expect(e.itemsSold).toContainEqual({ menuItemId: dish.id, qty: 2 });
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6);
   });
 });

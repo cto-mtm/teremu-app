@@ -50,7 +50,7 @@ e2e/
 │   ├── data.ts              # unique() — per-project name namespacing
 │   ├── auth.flow.ts         # the Auth emulator's fake Google account picker
 │   ├── pantry.flow.ts       # create ingredient, read stock, physical count
-│   ├── menu.flow.ts         # create dish or prep (+ recipe lines, units)
+│   ├── menu.flow.ts         # create dish or prep (+ recipe lines, units), set a dish's section
 │   ├── plan.flow.ts         # setPlanEverywhere() — specs set the plan they need
 │   ├── pos.flow.ts          # setPosMockFailure() — make the mock POS rate-limit / fail
 │   └── invoice.flow.ts      # upload → wait for OCR → approve (golden path + per-scan-id helpers)
@@ -58,7 +58,8 @@ e2e/
     ├── auth.setup.ts        # sign in → skip "find your restaurant" → first-login tour → saves storageState
     ├── auth/login.spec.ts   # signed-OUT: login page + route guard
     ├── menu/                # dish costing, target-margin flagging, prep recipes, archive → restore,
-    │                        #   a dish with no recipe → AI suggestion / tap-to-add on its own page
+    │                        #   a dish with no recipe → AI suggestion / tap-to-add on its own page,
+    │                        #   the Menu by section (chips, "Sin receta"; sections via menu.flow setDishSection)
     ├── pantry/              # manual ingredient creation, physical count, archive → restore,
     │                        #   possible duplicates → merge
     ├── pulse/               # revenue entry → pantry depletion; bank statements (Norma 43 via the

@@ -168,16 +168,20 @@ export const useKitchenStore = defineStore('kitchen', () => {
       active: boolean
       section?: string | null
       origin?: MenuItem['origin']
+      priceSource?: MenuItem['priceSource']
       kind?: MenuItem['kind']
       yield?: MenuItem['yield']
     },
     id?: string,
   ): Promise<MenuItem | null> {
-    // PUT replaces the whole dish doc: keep the printed section and the
-    // provenance of an imported dish unless the caller sets them. (The POS
+    // PUT replaces the whole dish doc: keep the printed section, the
+    // provenance of an imported dish and who owns its price (docs/pos.md)
+    // unless the caller sets them. (The POS
     // drinks tag `beverage` is server-owned: the API keeps it.)
     const prev = id ? menuItems.value.find((m) => m.id === id) : undefined
-    const body = prev ? { section: prev.section, origin: prev.origin, kind: prev.kind, yield: prev.yield, ...item } : item
+    const body = prev
+      ? { section: prev.section, origin: prev.origin, priceSource: prev.priceSource, kind: prev.kind, yield: prev.yield, ...item }
+      : item
     const res = id
       ? await apiFetch<MenuItem>(
           `/menu-items/${id}`,
@@ -451,6 +455,18 @@ export const useKitchenStore = defineStore('kitchen', () => {
     return (await saveMenuItem({ ...doc, active }, id)) != null
   }
 
+  /** Who owns a POS-linked dish's price (docs/pos.md §Price follows the
+   * POS): the owner takes it over, or hands it back — then the menu is
+   * re-read, since the API writes the POS price right after the save. */
+  async function setMenuItemPriceSource(id: string, priceSource: 'pos' | 'owner'): Promise<boolean> {
+    const item = menuItems.value.find((m) => m.id === id)
+    if (!item) return false
+    const { id: _id, ...doc } = item
+    const ok = (await saveMenuItem({ ...doc, priceSource }, id)) != null
+    if (ok && priceSource === 'pos') await refresh(undefined, ['menu'])
+    return ok
+  }
+
   /** Monthly true-up: overwrite the AI estimate with a physical count. */
   async function trueUp(ingredientId: string, qty: number): Promise<boolean> {
     const res = await apiFetch<Ingredient>(
@@ -572,6 +588,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
     mergeIngredient,
     setAliases,
     setMenuItemActive,
+    setMenuItemPriceSource,
     trueUp,
     recipeSuggestions,
     suggestRecipe,

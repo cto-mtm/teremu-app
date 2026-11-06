@@ -11,7 +11,18 @@ import {
   nextDailySalesSyncAt,
   nextLocalTime,
   pairSectionByName,
+  isTillKey,
+  POS_DISH_AUTO_CONFIDENCE,
+  POS_SECTION_AUTO_CONFIDENCE,
   posAiAllowed,
+  posAiDishDecision,
+  posAiWaiting,
+  posRemovalAllowed,
+  posSectionAuto,
+  posArchiveAction,
+  posDishName,
+  posImportStep,
+  posPriceUpdate,
   salesPollDue,
   sectionToApply,
 } from "./pos.js";
@@ -169,5 +180,140 @@ describe("section pairing", () => {
     expect(sectionToApply({ section: "Tapas", origin: "manual" }, "Entrantes", ["Tapas"])).toBeNull();
     expect(sectionToApply({ section: "Tapas" }, "Entrantes", ["Tapas"])).toBeNull();
     expect(sectionToApply({ section: "Entrantes", origin: "pos" }, "Entrantes", ["Tapas"])).toBeNull();
+  });
+});
+
+describe("import: the POS catalog is the menu", () => {
+  it("names one dish per size: the item, or Item · Size", () => {
+    expect(posDishName({ name: "Croquetas de jamón" })).toBe("Croquetas de jamón");
+    expect(posDishName({ name: "Burger — Grande", itemName: "Burger", variationName: "Grande" })).toBe("Burger · Grande");
+    // A single-size item has no size in its name, whatever Square calls the variation.
+    expect(posDishName({ name: "Caña", itemName: "Caña", variationName: null })).toBe("Caña");
+    expect(posDishName({ name: "  Oreja  " })).toBe("Oreja");
+  });
+
+  it("asks when the matcher found a dish, waits for an unasked AI, never creates an open price", () => {
+    expect(posImportStep({ candidates: 1, awaitingAi: true, openPrice: true })).toBe("ask");
+    expect(posImportStep({ candidates: 0, awaitingAi: true, openPrice: false })).toBe("wait");
+    expect(posImportStep({ candidates: 0, awaitingAi: false, openPrice: true })).toBe("ask_open");
+    expect(posImportStep({ candidates: 0, awaitingAi: false, openPrice: false })).toBe("create");
+  });
+});
+
+describe("price follows the POS", () => {
+  it("overwrites the dish price with the POS price and marks it the POS's", () => {
+    expect(posPriceUpdate({ price: 3 }, [14])).toEqual({ price: 14, changed: true, claim: true });
+    expect(posPriceUpdate({ price: 3, priceSource: "pos" }, [14])).toEqual({ price: 14, changed: true, claim: false });
+    // Same price, not marked yet: mark it (no change of price).
+    expect(posPriceUpdate({ price: 14 }, [14])).toEqual({ price: 14, changed: false, claim: true });
+    // Same price, already the POS's: nothing to write (sub-cent float noise too).
+    expect(posPriceUpdate({ price: 14, priceSource: "pos" }, [14.001])).toBeNull();
+  });
+
+  it("a released dish gets back the owner's price from before the POS claimed it", () => {
+    // A wrong link set 3 € to 14 €; the link went: back to 3 €.
+    expect(posPriceUpdate({ price: 14, priceSource: "pos", ownerPrice: 3 }, [])).toEqual({ release: true, price: 3 });
+    // A dish the import made has no owner's price: it keeps the last POS one.
+    expect(posPriceUpdate({ price: 14, priceSource: "pos", ownerPrice: null }, [])).toEqual({ release: true, price: null });
+  });
+
+  it("never touches a price the owner took over", () => {
+    expect(posPriceUpdate({ price: 3, priceSource: "owner" }, [14])).toBeNull();
+  });
+
+  it("an open price keeps the Teremu price; sizes that disagree release it", () => {
+    expect(posPriceUpdate({ price: 9 }, [null])).toBeNull();
+    expect(posPriceUpdate({ price: 9, priceSource: "pos" }, [null])).toEqual({ release: true, price: null });
+    expect(posPriceUpdate({ price: 12, priceSource: "pos" }, [12, 15])).toEqual({ release: true, price: null });
+    expect(posPriceUpdate({ price: 12 }, [12, 15])).toBeNull();
+    // An open price next to a fixed one: the fixed one is the price.
+    expect(posPriceUpdate({ price: 2 }, [null, 6.5])).toEqual({ price: 6.5, changed: true, claim: true });
+  });
+
+  it("works on the menu-convention price the caller converted (tax included or not)", () => {
+    // 10 € + 10 % added in the POS, on an IVA-inclusive menu, is 11 € (money.ts menuPriceMinor).
+    expect(posPriceUpdate({ price: 10 }, [11])).toEqual({ price: 11, changed: true, claim: true });
+  });
+});
+
+describe("removed in the POS", () => {
+  const link = (removed: boolean) => ({ removed });
+
+  it("archives a dish when every product it sells as left the POS — unless the owner brought it back", () => {
+    expect(posArchiveAction({ active: true, posArchived: false, links: [link(true)] })).toBe("archive");
+    expect(posArchiveAction({ active: true, posArchived: false, kept: true, links: [link(true)] })).toBeNull();
+    // A dish no product ever sold as (the owner's own): never.
+    expect(posArchiveAction({ active: true, posArchived: false, links: [] })).toBeNull();
+  });
+
+  it("never archives a dish another live product still sells as", () => {
+    expect(posArchiveAction({ active: true, posArchived: false, links: [link(true), link(false)] })).toBeNull();
+  });
+
+  it("archives a dish the import made once no product sells as it", () => {
+    expect(posArchiveAction({ active: true, posArchived: false, fromPos: true, links: [] })).toBe("archive");
+    expect(posArchiveAction({ active: true, posArchived: false, fromPos: true, links: [link(false)] })).toBeNull();
+  });
+
+  it("restores a dish the POS archived when a product comes back — never one the owner archived", () => {
+    expect(posArchiveAction({ active: false, posArchived: true, links: [link(false)] })).toBe("restore");
+    expect(posArchiveAction({ active: false, posArchived: false, links: [link(false)] })).toBeNull();
+    expect(posArchiveAction({ active: false, posArchived: true, links: [link(true)] })).toBeNull();
+  });
+});
+
+describe("till keys", () => {
+  it("filters names without letters, sold or not", () => {
+    expect(isTillKey({ name: "13", openPrice: true, sold: false })).toBe(true);
+    expect(isTillKey({ name: "100", openPrice: false, sold: true })).toBe(true);
+  });
+
+  it("filters an open price that never sold; one that sold comes back", () => {
+    expect(isTillKey({ name: "Importe libre", openPrice: true, sold: false })).toBe(true);
+    expect(isTillKey({ name: "Importe libre", openPrice: true, sold: true })).toBe(false);
+  });
+
+  it("never filters a fixed-price product with a name", () => {
+    expect(isTillKey({ name: "Caña", openPrice: false, sold: false })).toBe(false);
+  });
+});
+
+describe("AI confidence thresholds", () => {
+  it("links a named dish only at or above the dish threshold", () => {
+    expect(posAiDishDecision({ menuItemId: "d1", confidence: POS_DISH_AUTO_CONFIDENCE, similar: false })).toBe("link");
+    expect(posAiDishDecision({ menuItemId: "d1", confidence: 0.89, similar: true })).toBe("ask");
+  });
+
+  it("'no dish' creates — unless the name matcher sees a similar one and the AI isn't sure", () => {
+    expect(posAiDishDecision({ menuItemId: null, confidence: 0.95, similar: true })).toBe("create");
+    expect(posAiDishDecision({ menuItemId: null, confidence: 0.4, similar: false })).toBe("create");
+    expect(posAiDishDecision({ menuItemId: null, confidence: 0.4, similar: true })).toBe("ask");
+  });
+
+  it("applies a section at or above its own, lower, threshold", () => {
+    expect(POS_SECTION_AUTO_CONFIDENCE).toBeLessThan(POS_DISH_AUTO_CONFIDENCE);
+    expect(posSectionAuto(0.85)).toBe(true);
+    expect(posSectionAuto(0.84)).toBe(false);
+  });
+});
+
+describe("waiting for the AI, and removals", () => {
+  const now = Date.parse("2026-11-06T12:00:00Z");
+  it("a product waits for the AI until asked, 3 failed syncs, or 48 h of waiting", () => {
+    expect(posAiWaiting({}, now)).toBe(true); // never waited yet: starts now
+    expect(posAiWaiting({ aiPendingSince: now - 3_600_000 }, now)).toBe(true);
+    expect(posAiWaiting({ aiAskedAt: now }, now)).toBe(false);
+    expect(posAiWaiting({ aiFailures: 2 }, now)).toBe(true);
+    expect(posAiWaiting({ aiFailures: 3 }, now)).toBe(false);
+    expect(posAiWaiting({ aiPendingSince: now - 49 * 3_600_000 }, now)).toBe(false);
+  });
+
+  it("never removes every live product, nor more than half", () => {
+    expect(posRemovalAllowed(270, 0)).toBe(true);
+    expect(posRemovalAllowed(270, 3)).toBe(true);
+    expect(posRemovalAllowed(10, 5)).toBe(true);
+    expect(posRemovalAllowed(10, 6)).toBe(false);
+    expect(posRemovalAllowed(270, 270)).toBe(false);
+    expect(posRemovalAllowed(1, 1)).toBe(false);
   });
 });

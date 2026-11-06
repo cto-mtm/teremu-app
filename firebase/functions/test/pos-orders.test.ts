@@ -235,10 +235,14 @@ describe("POS orders → revenue entries", () => {
       expect(e.id).toBe(`pos_square_${e.date}`);
       // 4860 gross − 442 IVA (all prices IVA-inclusive) = 4418 net
       expect(e.amount).toBe(44.18);
-      expect(e.itemsSold).toEqual([{ menuItemId: dish.id, qty: 2 }]);
-      // burger, agua, importe libre, tortilla, café: nothing mapped to them yet,
-      // and they stay in the total so it still ties out with the POS.
-      expect(e.unattributed).toEqual({ amount: 28.73, count: 5 });
+      // Croquetas sells as the owner's dish; burger, agua, tortilla and café
+      // as the dishes the import made of them (docs/pos.md §Import).
+      expect(e.itemsSold).toHaveLength(5);
+      expect(e.itemsSold).toContainEqual({ menuItemId: dish.id, qty: 2 });
+      expect(e.itemsSold).toContainEqual({ menuItemId: "pos-square_mock-var-cafe", qty: 2 });
+      // The custom amount ("Importe libre", no catalog id) names no dish, and
+      // stays in the total so it still ties out with the POS.
+      expect(e.unattributed).toEqual({ amount: 4.55, count: 1 });
       expect(e.refunded).toBe(0);
     }
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6);
@@ -248,24 +252,28 @@ describe("POS orders → revenue entries", () => {
   it("a mapping made later re-attributes history, moving the pantry by the delta only", { timeout: 60_000 }, async () => {
     const { owner, mix } = await setup();
     const eggs = await seedIngredient(owner.rid, { name: "Huevos", unit: "each", theoreticalQty: 100 });
-    // Creating the dish auto-links the POS "Tortilla española" → days go stale.
+    // The owner's own tortilla dish, with a recipe; the POS "Tortilla
+    // española" sells as the dish the import made until the owner says it
+    // is this one → days go stale.
     const created = await post(
       "/menu-items",
       owner.token,
-      { name: "Tortilla Española", price: 9, targetMarginPct: 70, recipe: [{ ingredientId: eggs.id, qty: 3 }], active: true },
+      { name: "Tortilla de la casa", price: 9, targetMarginPct: 70, recipe: [{ ingredientId: eggs.id, qty: 3 }], active: true },
       owner.rid,
     );
     expect(created.status).toBe(201);
-
-    const run = await syncNow(owner);
-    expect(run.status).toBe(200);
-    expect(run.body.projected).toBe(3);
+    const { body } = await get<{ links: { id: string; externalId: string }[] }>("/integrations/square/links", owner.token);
+    const link = body.links.find((l) => l.externalId === "mock-var-tortilla")!;
+    const res = await put(`/integrations/square/links/${encodeURIComponent(link.id)}`, owner.token, { action: "confirm", menuItemId: created.body.id }, owner.rid);
+    expect(res.status).toBe(200);
+    expect((await syncNow(owner)).status).toBe(200);
 
     for (const e of await entries(owner)) {
-      expect(e.itemsSold).toHaveLength(2);
+      expect(e.itemsSold).toHaveLength(5);
       expect(e.itemsSold.find((i) => i.menuItemId === created.body.id)?.qty).toBe(1);
-      expect(e.amount).toBe(44.18); // same sales, better attributed
-      expect(e.unattributed).toEqual({ amount: 20.55, count: 4 });
+      expect(e.itemsSold.find((i) => i.menuItemId === "pos-square_mock-var-tortilla")).toBeUndefined();
+      expect(e.amount).toBe(44.18); // same sales, attributed to the owner's dish
+      expect(e.unattributed).toEqual({ amount: 4.55, count: 1 });
     }
     expect(await stock(owner.rid, eggs.id)).toBe(91); // 3 days × 3 eggs
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6); // not depleted a second time
@@ -280,7 +288,7 @@ describe("POS orders → revenue entries", () => {
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6);
   });
 
-  it("unlinking a dish puts its sales back in the bucket and its stock back on the shelf", async () => {
+  it("unlinking a dish moves its sales to the product's own dish and its stock back on the shelf", async () => {
     const { owner, mix } = await setup();
     const { body } = await get<{ links: { id: string; externalId: string }[] }>("/integrations/square/links", owner.token);
     const link = body.links.find((l) => l.externalId === "mock-var-croquetas")!;
@@ -288,8 +296,9 @@ describe("POS orders → revenue entries", () => {
     expect(res.status).toBe(200);
 
     for (const e of await entries(owner)) {
-      expect(e.itemsSold).toEqual([]);
-      expect(e.unattributed?.count).toBe(6);
+      // "No es este plato": the product became a dish of its own (no recipe yet).
+      expect(e.itemsSold).toContainEqual({ menuItemId: "pos-square_mock-var-croquetas", qty: 2 });
+      expect(e.unattributed?.count).toBe(1);
       expect(e.amount).toBe(44.18);
     }
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(100, 6);
@@ -309,7 +318,7 @@ describe("POS orders → revenue entries", () => {
     const refunded = (await entries(owner)).find((e) => e.date === first.date)!;
     expect(refunded.refunded).toBe(7.73);
     expect(refunded.amount).toBe(36.45); // 44.18 − 7.73
-    expect(refunded.itemsSold).toEqual([{ menuItemId: dish.id, qty: 2 }]);
+    expect(refunded.itemsSold).toContainEqual({ menuItemId: dish.id, qty: 2 });
     expect(await stock(owner.rid, mix.id)).toBeCloseTo(99.4, 6);
   });
 

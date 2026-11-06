@@ -19,8 +19,10 @@ import {
   localeSchema,
   menuItemKindSchema,
   menuItemOriginSchema,
+  menuPriceSourceSchema,
   permsSchema,
   POS_AI_CATALOG,
+  POS_DECISION_SOURCES,
   POS_IGNORE_REASONS,
   POS_SALES_SYNC,
   POS_SECTION_SOURCES,
@@ -243,6 +245,18 @@ export const menuItemSchema = z.object({
   // A drink (from a POS drinks category, docs/pos.md §Categories).
   beverage: z.boolean().optional().catch(undefined),
   origin: menuItemOriginSchema.optional().catch(undefined),
+  // Who owns the price (docs/pos.md §Price follows the POS): "pos" = the
+  // POS sync writes it (read-only here), "owner" = taken over on a
+  // POS-linked dish. Carried through edits like section and origin.
+  priceSource: menuPriceSourceSchema.optional().catch(undefined),
+  // The owner's price from before the POS claimed the dish — given back
+  // if the POS lets it go (server-owned).
+  ownerPrice: z.number().optional().catch(undefined),
+  // The last price change the POS made (server-owned).
+  posPrice: z
+    .object({ provider: z.string(), at: z.number(), previous: z.number().nullable() })
+    .optional()
+    .catch(undefined),
   // dish (absent) or prep — a prep has a yield instead of a price.
   kind: menuItemKindSchema.optional().catch(undefined),
   yield: z.object({ qty: z.number(), unit: unitSchema }).optional().catch(undefined),
@@ -339,8 +353,11 @@ export const posMatchSummarySchema = z.object({
   items: z.number(),
   linked: z.number(),
   pending: z.number(),
-  // In "no son platos" (automatically or by the owner).
+  // Ignored: till keys, "no son platos", the owner's.
   ignored: z.number().catch(0),
+  // Distinct dishes the live products sell as, and the ones this run created.
+  dishes: z.number().catch(0),
+  created: z.number().catch(0),
 })
 
 /** POST /integrations/oauth — outcome of finishing a connect flow.
@@ -370,13 +387,17 @@ export const posLinkSchema = z.object({
   categoryId: z.string().nullable().catch(null),
   status: z.enum(['unmapped', 'auto', 'confirmed', 'ignored']).catch('unmapped'),
   menuItemId: z.string().nullable(),
-  matchedBy: z.enum(['exact', 'fuzzy', 'llm', 'manual']).nullable().catch(null),
+  matchedBy: z.enum(['exact', 'fuzzy', 'llm', 'manual', 'import']).nullable().catch(null),
   candidates: z
     .array(z.object({ menuItemId: z.string(), score: z.number(), by: z.string() }))
     .catch([]),
   removed: z.boolean().catch(false),
-  // Set aside without the owner deciding ("no son platos"); null otherwise.
+  // Ignored without the owner deciding (a till key, "no son platos"); null otherwise.
   ignoredReason: z.enum(POS_IGNORE_REASONS).nullable().catch(null),
+  // The AI's confidence in its answer about this product (0–1).
+  confidence: z.number().nullable().catch(null),
+  // Who settled the link: exact name, the AI alone, the owner; null = the import.
+  source: z.enum(POS_DECISION_SOURCES).nullable().catch(null),
 })
 /** A POS category: its drinks tag (by the name rule, the AI or the owner)
  * and the menu section it pairs with (docs/pos.md §Section pairing). */
@@ -390,15 +411,17 @@ export const posCategorySchema = z.object({
   // The menu section its dishes go in; null = not proposed yet.
   section: z.string().nullable().catch(null),
   sectionBy: z.enum(POS_SECTION_SOURCES).nullable().catch(null),
-  // The owner confirmed the pairing.
+  // Settled: by the owner, or applied without asking (by name, or the AI above its threshold).
   confirmed: z.boolean().catch(false),
+  confidence: z.number().nullable().catch(null),
+  source: z.enum(POS_DECISION_SOURCES).nullable().catch(null),
   // Not a POS category: a group the AI made for a catalog without any.
   synthetic: z.boolean().catch(false),
 })
 export const posLinksResponseSchema = z.object({
   links: z.array(posLinkSchema),
   // Active dishes to map onto (the page may not be able to read /menu-items).
-  dishes: z.array(z.object({ id: z.string(), name: z.string(), price: z.number() })),
+  dishes: z.array(z.object({ id: z.string(), name: z.string(), price: z.number(), hasRecipe: z.boolean().catch(true) })),
   categories: z.array(posCategorySchema).catch([]),
   // The menu's sections, to pair a category with.
   sections: z.array(z.string()).catch([]),

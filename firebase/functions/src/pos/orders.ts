@@ -267,7 +267,7 @@ export async function syncOrders(
   }
 
   const result: OrderSyncResult = { pages: 0, orders: 0, stored: 0, caughtUp: false, nextPollAt: 0, ran: true };
-  let unknownItems = false;
+  let catalogNews = false;
   while (result.pages < maxPages) {
     const page = await withCredentials(integ.connectionId, (c, adapter) =>
       adapter.listOrders(c, location, { since: state.since, cursor: state.cursor }),
@@ -276,7 +276,7 @@ export async function syncOrders(
     result.pages += 1;
     result.orders += page.orders.length;
     result.stored += ingest.stored;
-    if (ingest.stored > 0 && !unknownItems) unknownItems = await sellsUnknownItems(rid, provider, integ, page.orders);
+    if (ingest.stored > 0 && (await noteSales(rid, provider, integ, page.orders))) catalogNews = true;
 
     if (page.cursor) {
       state = { ...state, cursor: page.cursor, nextPollAt: 0 }; // mid-pass: resume on the next tick
@@ -305,9 +305,10 @@ export async function syncOrders(
   if (!result.caughtUp) logger.info("POS order sync paused mid-pass (resumes next tick)", { rid, provider, ...result });
 
   // Without catalog webhooks, a sale of an item we've never seen is the
-  // signal the menu changed: pull the catalog so the new item enters the
-  // review queue (and the matcher may link it) the same hour.
-  if (unknownItems && now - (integ.catalogSyncedAt ?? 0) >= CATALOG_REFRESH_MIN_MS) {
+  // signal the menu changed: pull the catalog so the new item is imported
+  // the same hour. So is the first sale of a filtered open price (a till
+  // key no longer: it comes back as a product).
+  if (catalogNews && now - (integ.catalogSyncedAt ?? 0) >= CATALOG_REFRESH_MIN_MS) {
     try {
       await syncCatalog(rid, provider);
     } catch (err) {
@@ -317,17 +318,36 @@ export async function syncOrders(
   return result;
 }
 
-/** True when some sale line points at a catalog id the link table (this
- * epoch) doesn't have. Custom amounts (no id) never count. */
-async function sellsUnknownItems(rid: string, provider: PosProvider, integ: IntegrationDoc, orders: PosOrder[]): Promise<boolean> {
+/**
+ * Mark the products these sales name as sold (`posLinks.soldAt`, once —
+ * the till-key filter reads it, docs/pos.md §Till keys). True when the
+ * catalog should be pulled again: a line names a catalog id the link
+ * table (this epoch) doesn't have, or a product filtered as a till key
+ * for never selling just sold. Custom amounts (no id) never count.
+ */
+async function noteSales(rid: string, provider: PosProvider, integ: IntegrationDoc, orders: PosOrder[]): Promise<boolean> {
   const ids = new Set<string>();
   for (const o of orders) for (const l of o.lines) if (l.catalogExternalId) ids.add(l.catalogExternalId);
   const refs = [...ids].map((id) => linksCol(rid).doc(linkIdFor(provider, id)));
+  let news = false;
+  const now = Date.now();
   for (let i = 0; i < refs.length; i += 300) {
     const snaps = await db().getAll(...refs.slice(i, i + 300));
-    if (snaps.some((s) => !s.exists || s.get("epoch") !== integ.epoch)) return true;
+    const batch = db().batch();
+    let writes = 0;
+    for (const s of snaps) {
+      if (!s.exists || s.get("epoch") !== integ.epoch) {
+        news = true;
+        continue;
+      }
+      if (s.get("soldAt")) continue;
+      batch.update(s.ref, { soldAt: now });
+      writes += 1;
+      if (s.get("ignoredReason") === "till_key" && !s.get("ownerTouched")) news = true;
+    }
+    if (writes > 0) await batch.commit();
   }
-  return false;
+  return news;
 }
 
 /**

@@ -64,6 +64,17 @@ function editRecipe(): void {
   if (!dish.value) return
   void router.push({ path: '/menu', query: { edit: dish.value.id, from: 'dish' } })
 }
+// ── Price: the POS's, or the owner's (docs/pos.md §Price follows the POS) ──
+const posProvider = computed(() => t('integrations.provider.' + (dish.value?.posPrice?.provider ?? 'square')))
+const priceBusy = ref(false)
+async function setPriceSource(source: 'pos' | 'owner'): Promise<void> {
+  if (!dish.value) return
+  if (source === 'owner' && !confirm(t('menu.posPrice.useOwnConfirm', { provider: posProvider.value }))) return
+  priceBusy.value = true
+  const ok = await kitchen.setMenuItemPriceSource(dish.value.id, source)
+  priceBusy.value = false
+  if (!ok) alert(t('menu.posPrice.failed'))
+}
 // ── Archive: an old menu item leaves the carta, its history stays ──
 const archiveBusy = ref(false)
 const activeUsers = computed(() => new Set(usedIn.value.filter((u) => u.item.active).map((u) => u.item.id)).size)
@@ -173,6 +184,37 @@ async function setActive(active: boolean): Promise<void> {
         <div class="mt-1 text-2xl font-bold">{{ n(dish.price, 'currency') }}</div>
         <div class="mt-1 text-[11px] text-smoke">
           {{ auth.tax.pricesIncludeTax && auth.tax.rate > 0 ? t('menu.editor.priceInclTax', { rate: Math.round(auth.tax.rate * 100) }) : t('menu.editor.pricePreTax') }}
+        </div>
+        <!-- The POS sets this price: read-only here (the owner can take it over) -->
+        <div v-if="dish.priceSource === 'pos'" class="mt-1 space-y-0.5" data-testid="dish-pos-price">
+          <p class="text-[11px] font-medium text-ember-700">
+            <AppIcon name="store" class="icon-inline" /> {{ t('menu.posPrice.readOnly', { provider: posProvider }) }}
+          </p>
+          <p v-if="dish.posPrice?.previous != null" class="text-[11px] text-smoke">
+            {{ t('menu.posPrice.previous', { price: n(dish.posPrice.previous, 'currency') }) }}
+          </p>
+          <p v-if="dish.ownerPrice != null" class="text-[11px] text-smoke" data-testid="dish-owner-price">
+            {{ t('menu.posPrice.ownerPrice', { price: n(dish.ownerPrice, 'currency'), provider: posProvider }) }}
+          </p>
+          <button
+            v-if="canEdit"
+            class="min-h-11 text-left text-[11px] font-medium text-smoke underline hover:text-ink"
+            :disabled="priceBusy"
+            @click="setPriceSource('owner')"
+          >
+            {{ t('menu.posPrice.useOwn') }}
+          </button>
+        </div>
+        <div v-else-if="dish.priceSource === 'owner'" class="mt-1 space-y-0.5" data-testid="dish-own-price">
+          <p class="text-[11px] text-smoke">{{ t('menu.posPrice.own', { provider: posProvider }) }}</p>
+          <button
+            v-if="canEdit"
+            class="min-h-11 text-left text-[11px] font-medium text-ember-700 underline"
+            :disabled="priceBusy"
+            @click="setPriceSource('pos')"
+          >
+            {{ t('menu.posPrice.follow', { provider: posProvider }) }}
+          </button>
         </div>
       </div>
       <div class="card">

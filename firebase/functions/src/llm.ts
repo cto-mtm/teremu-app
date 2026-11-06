@@ -213,7 +213,16 @@ export interface ChatOptions {
   json?: { name: string; schema: z.ZodType };
   /** Where the call goes (see LlmBackend). Default: the configured provider. */
   backend?: LlmBackend;
+  /** How long one HTTP attempt may take before it is aborted (ms; default
+   * LLM_TIMEOUT_MS). A timed-out attempt is not retried — a generation that
+   * did not finish in time will not finish faster the second time — so a
+   * caller inside a request-bound function knows its worst case. */
+  timeoutMs?: number;
 }
+
+/** Default per-attempt timeout: long enough for a multi-page OCR read,
+ * short enough that a hung provider never eats a whole function timeout. */
+export const LLM_TIMEOUT_MS = 90_000;
 
 /** Returns the assistant message text; throws on HTTP or missing-key errors. */
 export async function chatCompletion(
@@ -297,6 +306,7 @@ async function callProvider(
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? LLM_TIMEOUT_MS),
     });
   // Transient provider trouble — rate limits (free tiers throttle bursts:
   // a stack of scans uploaded at once), overloaded workers, dropped
@@ -311,6 +321,8 @@ async function callProvider(
         const after = Number(res.headers.get("retry-after"));
         await sleep(Number.isFinite(after) && after > 0 ? Math.min(after * 1000, 5000) : RETRY_DELAYS_MS[attempt]);
       } catch (err) {
+        // Timed out (AbortSignal.timeout): fail now, never retry.
+        if (err instanceof Error && err.name === "TimeoutError") throw new Error(`LLM API timeout after ${opts.timeoutMs ?? LLM_TIMEOUT_MS} ms`);
         if (attempt >= RETRY_DELAYS_MS.length) throw err;
         await sleep(RETRY_DELAYS_MS[attempt]);
       }

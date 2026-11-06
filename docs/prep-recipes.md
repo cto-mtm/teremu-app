@@ -64,7 +64,7 @@ Preps are never sold, so every surface about **sales, prices or margins** reads
 | Margin alerts, sales sheet, menu-engineering matrix | `PulsePage.vue`, `domain.ts` `menuEngineering` | dishes only |
 | Production planner | `PantryPage.vue` | dishes only (planning by batch is a follow-up) |
 | Imported dishes still without recipe | `MenuPage.vue` | dishes only (imports are dishes) |
-| POS catalog matching, link confirm, daily projection | `pos/catalog.ts`, `pos/project.ts` | dishes only; confirming a prep → `dish_not_found` |
+| POS catalog matching, link confirm, daily projection | `pos/catalog.ts`, `pos/project.ts` | dishes only; confirming a prep → `dish_not_found`; a POS-linked dish turned into a prep sends its product back to the import (it becomes a dish of its own) and loses its POS price (`priceSource`) |
 | Listing menu matching and price updates | `listing/jobs.ts`, `listing/commit.ts` | dishes only; `update_price` on a prep → `unknown_menu_item` |
 | Assistant `getDishCosts`, dish counts | `assistant/code/dishCost.ts`, `counts.ts` | dishes only |
 

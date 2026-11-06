@@ -7,12 +7,12 @@ export type CatalogSummary = z.infer<typeof posMatchSummarySchema>
 
 type Translate = (key: string, plural: number) => string
 
-/** The three pluralized pieces `integrations.success.catalog` /
+/** The pluralized pieces `integrations.success.catalog` /
  * `integrations.links.synced` interpolate. */
 export const summaryParts = (t: Translate, s: CatalogSummary) => ({
-  items: t('integrations.count.items', s.items),
-  linked: t('integrations.count.linked', s.linked),
-  pending: t('integrations.count.pending', s.pending),
+  dishes: t('integrations.count.dishes', s.dishes),
+  created: t('integrations.count.created', s.created),
+  pending: t('integrations.count.toConfirm', s.pending),
 })
 
 /** POS data moved (a bind, a sales sync, a catalog run, a mapping change):

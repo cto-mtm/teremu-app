@@ -89,10 +89,12 @@ function toCatalogItems(item: SquareItem, locationId: string, ctx: CatalogContex
     const pricingType = override?.pricing_type ?? vd.pricing_type;
     const money = override?.price_money ?? vd.price_money;
     const amount = pricingType === "VARIABLE_PRICING" ? null : amountOf(money);
+    const size = variations.length > 1 ? vd.name?.trim() : undefined;
     return {
       externalId: v.id,
       groupExternalId: item.id,
-      name: variations.length > 1 && vd.name?.trim() ? `${itemName} — ${vd.name.trim()}` : itemName,
+      name: size ? `${itemName} — ${size}` : itemName,
+      ...(size ? { itemName, variationName: size } : {}),
       priceMinor: amount,
       currency: money?.currency ?? "",
       ...(priceTaxes ? { priceTaxes } : {}),

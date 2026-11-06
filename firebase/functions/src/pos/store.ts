@@ -49,6 +49,13 @@ export interface IntegrationDoc {
   /** The AI catalog setup ran under this epoch (catalog.ts): Free gets it
    * once per connection (`PLAN_LIMITS.posAiCatalog`). Absent = never. */
   aiSetup?: { epoch: number; at: number } | null;
+  /** The stored sales were scanned once for which products ever sold
+   * (`posLinks.soldAt`, catalog.ts) under this epoch; new sales mark their
+   * products as they arrive (orders.ts). Absent = never scanned. */
+  soldScanEpoch?: number | null;
+  /** Links the old matcher's AI tier asked about (aiAskedAt, no
+   * confidence) were opened to the new analysis under this epoch. */
+  analysisEpoch?: number | null;
   /** Manual "sync now" runs on one business day (the plan's daily allowance). */
   manualSync?: { day: string; count: number } | null;
 }

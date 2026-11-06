@@ -1,53 +1,108 @@
 import { foldName, hasNoLetters } from '@teremu/shared'
 
 /**
- * The POS review page's logic (docs/pos.md §The review page), kept pure
- * so it is unit-tested: which bucket a product is in, the order the owner
- * reads products in, groups by category with variations under their item,
- * the suggestion and why, the dish search, and price drift.
+ * The POS menu page's logic (docs/pos.md §The review page), kept pure so
+ * it is unit-tested. The POS catalog IS the menu: the page summarizes it
+ * and asks only what the import could not settle — which bucket a product
+ * is in, the question it asks, the summary counts, the reading order and
+ * the dish search.
  */
 
 /** The fields of a POS link (`posLinkSchema`) this module reads. */
 export interface ReviewLink {
   id: string
-  groupExternalId: string
   name: string
   price: number | null
   categoryId: string | null
   status: 'unmapped' | 'auto' | 'confirmed' | 'ignored'
   menuItemId: string | null
+  matchedBy: string | null
   candidates: { menuItemId: string; score: number; by: string }[]
   removed: boolean
   ignoredReason: string | null
-}
-
-export interface ReviewCategory {
-  id: string
-  name: string
+  confidence: number | null
+  source: 'exact' | 'ai' | 'owner' | null
 }
 
 export interface ReviewDish {
   id: string
   name: string
   price: number
+  hasRecipe?: boolean
 }
 
-/** The review page's id for "no category" (the API's `NO_CATEGORY`, pos/catalog.ts). */
-export const NO_CATEGORY = 'none'
+/**
+ * Where a product stands:
+ *   linked    sells as a dish
+ *   question  the owner is asked (a dish it may be, or "is this open price a dish?")
+ *   waiting   settled on the next sync that runs the AI
+ *   notDish   "no son platos" (an unmatched open price, or the owner's call)
+ *   tillKey   filtered out: no name, or an open price that never sold
+ *   removed   left the POS catalog (history)
+ */
+export type Bucket = 'linked' | 'question' | 'waiting' | 'notDish' | 'tillKey' | 'removed'
 
-export type Bucket = 'linked' | 'review' | 'notDish' | 'removed'
+export function bucketOf(l: Pick<ReviewLink, 'removed' | 'status' | 'ignoredReason' | 'candidates' | 'price'>): Bucket {
+  if (l.removed) return 'removed'
+  if (l.status === 'ignored') return l.ignoredReason === 'till_key' ? 'tillKey' : 'notDish'
+  if (l.status === 'unmapped') return l.candidates.length > 0 || l.price === null ? 'question' : 'waiting'
+  return 'linked'
+}
 
-export const bucketOf = (l: Pick<ReviewLink, 'removed' | 'status'>): Bucket =>
-  l.removed ? 'removed' : l.status === 'ignored' ? 'notDish' : l.status === 'unmapped' ? 'review' : 'linked'
+export type SuggestionReason = 'sameName' | 'similarName' | 'ai'
 
-/** The plain-language progress: live products only (removed ones are history). */
-export function progress(links: Pick<ReviewLink, 'removed' | 'status'>[]): Record<Exclude<Bucket, 'removed'>, number> & { total: number } {
-  const out = { linked: 0, review: 0, notDish: 0, total: 0 }
+/** The question a product asks: "is it your dish X?" (with why, and the
+ * AI's confidence when it proposed it), or "is this open price a dish?". */
+export type Question =
+  | { kind: 'same'; menuItemId: string; reason: SuggestionReason; confidence: number | null }
+  | { kind: 'isDish' }
+
+export function questionOf(l: Pick<ReviewLink, 'candidates' | 'confidence'>): Question {
+  const top = l.candidates[0]
+  if (!top) return { kind: 'isDish' }
+  const reason: SuggestionReason = top.by === 'exact' ? 'sameName' : top.by === 'llm' ? 'ai' : 'similarName'
+  return { kind: 'same', menuItemId: top.menuItemId, reason, confidence: reason === 'ai' ? top.score : null }
+}
+
+/** A linked product the page lists under "Aplicado automáticamente": a
+ * dish it was matched to without asking (same name, or the AI above its
+ * threshold) — not one the import created, not one the owner settled. */
+export const isAutoApplied = (l: Pick<ReviewLink, 'status' | 'removed' | 'source'>): boolean =>
+  !l.removed && l.status === 'auto' && (l.source === 'exact' || l.source === 'ai')
+
+export interface MenuSummary {
+  /** Distinct dishes the live products sell as. */
+  dishes: number
+  /** …of which have no recipe yet. */
+  withoutRecipe: number
+  questions: number
+  waiting: number
+  notDish: number
+  tillKeys: number
+  removed: number
+  autoApplied: number
+}
+
+export function summarize(links: ReviewLink[], dishes: ReviewDish[]): MenuSummary {
+  const out: MenuSummary = { dishes: 0, withoutRecipe: 0, questions: 0, waiting: 0, notDish: 0, tillKeys: 0, removed: 0, autoApplied: 0 }
+  const byId = new Map(dishes.map((d) => [d.id, d]))
+  const sold = new Set<string>()
   for (const l of links) {
     const b = bucketOf(l)
-    if (b === 'removed') continue
-    out[b] += 1
-    out.total += 1
+    if (b === 'linked' && l.menuItemId) sold.add(l.menuItemId)
+    else if (b === 'question') out.questions += 1
+    else if (b === 'waiting') out.waiting += 1
+    else if (b === 'notDish') out.notDish += 1
+    else if (b === 'tillKey') out.tillKeys += 1
+    else if (b === 'removed') out.removed += 1
+    if (isAutoApplied(l)) out.autoApplied += 1
+  }
+  // Only dishes still on the menu (an archived one is not in `dishes`).
+  for (const id of sold) {
+    const d = byId.get(id)
+    if (!d) continue
+    out.dishes += 1
+    if (d.hasRecipe === false) out.withoutRecipe += 1
   }
   return out
 }
@@ -59,71 +114,6 @@ export function compareProductNames(a: string, b: string): number {
   const keyB = hasNoLetters(b)
   if (keyA !== keyB) return keyA ? 1 : -1
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
-}
-
-/** "Ron Santa Teresa — Copa" → item "Ron Santa Teresa", variation "Copa"
- * (how the API names an item sold in several sizes). */
-export function splitVariation(name: string): { item: string; variation: string | null } {
-  const at = name.lastIndexOf(' — ')
-  return at > 0 ? { item: name.slice(0, at), variation: name.slice(at + 3) } : { item: name, variation: null }
-}
-
-/** One POS item: a single product, or its variations (sizes) together. */
-export interface ReviewItem<L extends ReviewLink> {
-  key: string
-  title: string
-  /** More than one = variations, each with its own decision. */
-  links: L[]
-}
-
-export interface ReviewGroup<L extends ReviewLink, C extends ReviewCategory> {
-  /** The category id, or NO_CATEGORY. */
-  id: string
-  category: C | null
-  items: ReviewItem<L>[]
-  links: L[]
-}
-
-/**
- * Group products by their category (POS order: category name, the
- * uncategorized bucket last), and within each by item, so variations sit
- * under their item. Items read by name — never a raw numeric sort first.
- */
-export function groupForReview<L extends ReviewLink, C extends ReviewCategory>(links: L[], categories: C[]): ReviewGroup<L, C>[] {
-  const categoryById = new Map(categories.map((c) => [c.id, c]))
-  const groups = new Map<string, ReviewGroup<L, C>>()
-  for (const l of links) {
-    const category = (l.categoryId && categoryById.get(l.categoryId)) || null
-    const id = category?.id ?? NO_CATEGORY
-    if (!groups.has(id)) groups.set(id, { id, category, items: [], links: [] })
-    groups.get(id)!.links.push(l)
-  }
-  for (const g of groups.values()) {
-    const byItem = new Map<string, L[]>()
-    for (const l of g.links) {
-      const list = byItem.get(l.groupExternalId) ?? []
-      list.push(l)
-      byItem.set(l.groupExternalId, list)
-    }
-    g.items = [...byItem].map(([key, ls]) => {
-      const sorted = [...ls].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity) || compareProductNames(a.name, b.name))
-      return { key, title: ls.length > 1 ? splitVariation(sorted[0].name).item : sorted[0].name, links: sorted }
-    })
-    g.items.sort((a, b) => compareProductNames(a.title, b.title))
-    g.links = g.items.flatMap((i) => i.links)
-  }
-  return [...groups.values()].sort((a, b) =>
-    !a.category ? 1 : !b.category ? -1 : compareProductNames(a.category.name, b.category.name),
-  )
-}
-
-export type SuggestionReason = 'sameName' | 'similarName' | 'ai'
-
-/** The dish the matcher suggests first, and why (shown to the owner). */
-export function suggestionOf(l: Pick<ReviewLink, 'candidates'>): { menuItemId: string; reason: SuggestionReason } | null {
-  const top = l.candidates[0]
-  if (!top) return null
-  return { menuItemId: top.menuItemId, reason: top.by === 'exact' ? 'sameName' : top.by === 'llm' ? 'ai' : 'similarName' }
 }
 
 /** The dish picker's search: every word of the query somewhere in the
@@ -143,24 +133,10 @@ export function searchDishes<D extends Pick<ReviewDish, 'name'>>(dishes: D[], qu
   return hits.slice(0, limit)
 }
 
-/** The dish's menu price when it differs from the POS price (≥ 1 cent). */
-export function driftOf(l: Pick<ReviewLink, 'price'>, dish: Pick<ReviewDish, 'price'> | undefined): number | null {
-  return dish && l.price !== null && Math.abs(dish.price - l.price) >= 0.01 ? dish.price : null
-}
-
-/** Linked live products whose POS price differs from their dish's. */
-export function driftCount(links: ReviewLink[], dishById: Map<string, ReviewDish>): number {
-  return links.filter(
-    (l) => bucketOf(l) === 'linked' && l.menuItemId && driftOf(l, dishById.get(l.menuItemId)) !== null,
-  ).length
-}
-
-/** Why a product is in "no son platos": a name with no letters (a till
- * key), an open price nothing matches, or the owner's call. */
-export function notDishReason(l: Pick<ReviewLink, 'name' | 'ignoredReason'>): 'tillKey' | 'openPrice' | 'owner' {
-  if (l.ignoredReason !== 'auto_not_a_dish') return 'owner'
-  return hasNoLetters(l.name) ? 'tillKey' : 'openPrice'
-}
+/** Why a product is in "no son platos": an open price nothing matches,
+ * its whole category set aside, or the owner's call on it. */
+export const notDishReason = (l: Pick<ReviewLink, 'ignoredReason'>): 'openPrice' | 'category' | 'owner' =>
+  l.ignoredReason === 'auto_not_a_dish' ? 'openPrice' : l.ignoredReason === 'category' ? 'category' : 'owner'
 
 /** Coarse "how long ago" for the status line. */
 export function agoParts(ms: number): { unit: 'now' | 'min' | 'hour' | 'day'; n: number } {

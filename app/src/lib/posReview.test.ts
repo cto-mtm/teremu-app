@@ -3,90 +3,102 @@ import {
   agoParts,
   bucketOf,
   compareProductNames,
-  driftCount,
-  groupForReview,
+  isAutoApplied,
   notDishReason,
-  progress,
+  questionOf,
   searchDishes,
-  splitVariation,
-  suggestionOf,
+  summarize,
   type ReviewLink,
 } from './posReview'
 
 let seq = 0
 const link = (over: Partial<ReviewLink>): ReviewLink => ({
   id: `l${++seq}`,
-  groupExternalId: `g${seq}`,
   name: 'x',
   price: 1,
   categoryId: null,
   status: 'unmapped',
   menuItemId: null,
+  matchedBy: null,
   candidates: [],
   removed: false,
   ignoredReason: null,
+  confidence: null,
+  source: null,
   ...over,
 })
+const same = (menuItemId: string, by = 'fuzzy', score = 0.7) => [{ menuItemId, score, by }]
 
-describe('buckets and progress', () => {
+describe('buckets', () => {
   it('puts each product in one bucket; removed ones are history', () => {
-    expect(bucketOf(link({ status: 'auto' }))).toBe('linked')
-    expect(bucketOf(link({ status: 'confirmed' }))).toBe('linked')
-    expect(bucketOf(link({ status: 'unmapped' }))).toBe('review')
+    expect(bucketOf(link({ status: 'auto', menuItemId: 'd' }))).toBe('linked')
+    expect(bucketOf(link({ status: 'confirmed', menuItemId: 'd' }))).toBe('linked')
+    expect(bucketOf(link({ candidates: same('d') }))).toBe('question')
+    // An open price nobody said is a dish: asked.
+    expect(bucketOf(link({ price: null }))).toBe('question')
+    // No question and no dish yet: the next AI sync settles it.
+    expect(bucketOf(link({}))).toBe('waiting')
     expect(bucketOf(link({ status: 'ignored' }))).toBe('notDish')
+    expect(bucketOf(link({ status: 'ignored', ignoredReason: 'auto_not_a_dish' }))).toBe('notDish')
+    expect(bucketOf(link({ status: 'ignored', ignoredReason: 'till_key' }))).toBe('tillKey')
     expect(bucketOf(link({ status: 'auto', removed: true }))).toBe('removed')
-    const p = progress([link({ status: 'auto' }), link({}), link({ status: 'ignored' }), link({ removed: true })])
-    expect(p).toEqual({ linked: 1, review: 1, notDish: 1, total: 3 })
   })
 })
 
-describe('reading order', () => {
+describe('questions', () => {
+  it('asks "is it this dish?" with why, and the AI its confidence', () => {
+    expect(questionOf(link({ candidates: same('d', 'exact', 1) }))).toEqual({ kind: 'same', menuItemId: 'd', reason: 'sameName', confidence: null })
+    expect(questionOf(link({ candidates: same('d') }))).toMatchObject({ reason: 'similarName', confidence: null })
+    expect(questionOf(link({ candidates: same('d', 'llm', 0.6) }))).toEqual({ kind: 'same', menuItemId: 'd', reason: 'ai', confidence: 0.6 })
+  })
+
+  it('asks an open price with no dish whether it is one', () => {
+    expect(questionOf(link({ price: null }))).toEqual({ kind: 'isDish' })
+  })
+})
+
+describe('summary', () => {
+  it('counts dishes (archived ones aside), those without a recipe, and what waits for the owner', () => {
+    const dishes = [
+      { id: 'a', name: 'A', price: 10, hasRecipe: true },
+      { id: 'b', name: 'B', price: 5, hasRecipe: false },
+    ]
+    const links = [
+      link({ status: 'auto', menuItemId: 'a', source: 'exact' }),
+      link({ status: 'auto', menuItemId: 'b', matchedBy: 'import' }),
+      link({ status: 'auto', menuItemId: 'b', matchedBy: 'import' }), // a second size on the same dish counts once
+      link({ status: 'auto', menuItemId: 'gone', matchedBy: 'import' }), // archived: not on the menu
+      link({ candidates: same('a') }),
+      link({}),
+      link({ status: 'ignored', ignoredReason: 'till_key' }),
+      link({ status: 'ignored' }),
+      link({ status: 'auto', menuItemId: 'a', removed: true }),
+    ]
+    expect(summarize(links, dishes)).toEqual({
+      dishes: 2,
+      withoutRecipe: 1,
+      questions: 1,
+      waiting: 1,
+      notDish: 1,
+      tillKeys: 1,
+      removed: 1,
+      autoApplied: 1,
+    })
+  })
+
+  it('lists as applied automatically only what was matched without asking', () => {
+    expect(isAutoApplied(link({ status: 'auto', source: 'exact' }))).toBe(true)
+    expect(isAutoApplied(link({ status: 'auto', source: 'ai' }))).toBe(true)
+    expect(isAutoApplied(link({ status: 'auto', source: null, matchedBy: 'import' }))).toBe(false)
+    expect(isAutoApplied(link({ status: 'confirmed', source: 'owner' }))).toBe(false)
+    expect(isAutoApplied(link({ status: 'auto', source: 'ai', removed: true }))).toBe(false)
+  })
+})
+
+describe('reading order and search', () => {
   it('names first, then till keys, numbers in numeric order', () => {
     const names = ['100', 'tortilla', '13', 'Croquetas', '0', 'Café', '2']
     expect([...names].sort(compareProductNames)).toEqual(['Café', 'Croquetas', 'tortilla', '0', '2', '13', '100'])
-  })
-
-  it('splits a variation off its item', () => {
-    expect(splitVariation('Ron Santa Teresa — Copa')).toEqual({ item: 'Ron Santa Teresa', variation: 'Copa' })
-    expect(splitVariation('Solomillo')).toEqual({ item: 'Solomillo', variation: null })
-  })
-})
-
-describe('groupForReview', () => {
-  const categories = [
-    { id: 'c-vinos', name: 'Vinos' },
-    { id: 'c-bebidas', name: 'Bebidas' },
-  ]
-
-  it('groups by category name, uncategorized last, items by name with variations together', () => {
-    const groups = groupForReview(
-      [
-        link({ name: '17', categoryId: null }),
-        link({ name: 'Ron Santa Teresa — Copa', groupExternalId: 'ron', price: 6.5, categoryId: 'c-bebidas' }),
-        link({ name: 'Agua', categoryId: 'c-bebidas' }),
-        link({ name: 'Ron Santa Teresa — Chupito', groupExternalId: 'ron', price: 3, categoryId: 'c-bebidas' }),
-        link({ name: 'Albariño', categoryId: 'c-vinos' }),
-        link({ name: 'Tamal De Elote', categoryId: null }),
-        link({ name: 'Mystery', categoryId: 'c-gone' }), // a category the list doesn't have: uncategorized
-      ],
-      categories,
-    )
-    expect(groups.map((g) => g.id)).toEqual(['c-bebidas', 'c-vinos', 'none'])
-    const bebidas = groups[0]
-    expect(bebidas.items.map((i) => i.title)).toEqual(['Agua', 'Ron Santa Teresa'])
-    // Variations under their item, cheapest first.
-    expect(bebidas.items[1].links.map((l) => l.name)).toEqual(['Ron Santa Teresa — Chupito', 'Ron Santa Teresa — Copa'])
-    expect(bebidas.links.map((l) => l.name)).toEqual(['Agua', 'Ron Santa Teresa — Chupito', 'Ron Santa Teresa — Copa'])
-    expect(groups[2].items.map((i) => i.title)).toEqual(['Mystery', 'Tamal De Elote', '17'])
-  })
-})
-
-describe('suggestions, search and drift', () => {
-  it('says why a dish is suggested', () => {
-    expect(suggestionOf(link({ candidates: [{ menuItemId: 'd', score: 1, by: 'exact' }] }))).toEqual({ menuItemId: 'd', reason: 'sameName' })
-    expect(suggestionOf(link({ candidates: [{ menuItemId: 'd', score: 0.7, by: 'fuzzy' }] }))?.reason).toBe('similarName')
-    expect(suggestionOf(link({ candidates: [{ menuItemId: 'd', score: 0.5, by: 'llm' }] }))?.reason).toBe('ai')
-    expect(suggestionOf(link({}))).toBeNull()
   })
 
   it('searches dish names by words, accents folded, prefix matches first', () => {
@@ -96,27 +108,13 @@ describe('suggestions, search and drift', () => {
     expect(searchDishes(dishes, 'croqueta jam').map((d) => d.name)).toEqual(['Croqueta de jamón'])
     expect(searchDishes(dishes, '', 2)).toHaveLength(2)
   })
-
-  it('counts linked products whose price differs from their dish', () => {
-    const dishes = new Map([
-      ['a', { id: 'a', name: 'A', price: 10 }],
-      ['b', { id: 'b', name: 'B', price: 5 }],
-    ])
-    const links = [
-      link({ status: 'auto', menuItemId: 'a', price: 11 }),
-      link({ status: 'confirmed', menuItemId: 'b', price: 5 }),
-      link({ status: 'confirmed', menuItemId: 'b', price: null }), // open price: no drift
-      link({ status: 'auto', menuItemId: 'a', price: 12, removed: true }),
-    ]
-    expect(driftCount(links, dishes)).toBe(1)
-  })
 })
 
 describe('not a dish: why', () => {
-  it('tells a till key from an unmatched open price from the owner', () => {
-    expect(notDishReason({ name: '34', ignoredReason: 'auto_not_a_dish' })).toBe('tillKey')
-    expect(notDishReason({ name: 'Copa Tintos', ignoredReason: 'auto_not_a_dish' })).toBe('openPrice')
-    expect(notDishReason({ name: 'Agua', ignoredReason: null })).toBe('owner')
+  it('tells an unmatched open price from the owner', () => {
+    expect(notDishReason({ ignoredReason: 'auto_not_a_dish' })).toBe('openPrice')
+    expect(notDishReason({ ignoredReason: 'category' })).toBe('category')
+    expect(notDishReason({ ignoredReason: null })).toBe('owner')
   })
 })
 

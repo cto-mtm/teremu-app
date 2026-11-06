@@ -63,6 +63,11 @@ export interface PosCatalogItem {
   /** Display name, size included when the product has several
    * ("Burger — Grande"); a single-size product is just its name. */
   name: string;
+  /** For an item sold in several sizes: the item's own name and this
+   * size's ("Burger", "Grande") — the import names the dish "Burger ·
+   * Grande" (`posDishName`). Absent for a single-size product. */
+  itemName?: string;
+  variationName?: string;
   /** Integer minor units, exactly as the provider stores it for THIS
    * location; null = priced at sale time (open price). The engine turns
    * it into the restaurant's menu convention with `priceTaxes`
