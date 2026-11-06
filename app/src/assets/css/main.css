@@ -140,4 +140,8 @@ h1 {
   .chip-down {
     @apply inline-flex items-center gap-1 rounded-full bg-herb-50 px-2 py-0.5 text-xs font-semibold text-herb-700;
   }
+  /* A quiet status tag (e.g. a dish with no recipe yet on the menu list). */
+  .chip-muted {
+    @apply inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-smoke;
+  }
 }

@@ -50,6 +50,21 @@ const sold14 = computed(() => {
 const breakdown = computed(() =>
   dish.value ? costBreakdown(dish.value, kitchen.ingredientMap, menuMap.value, laborRate.value) : [],
 )
+// No recipe yet: the cost is unknown, not zero — an empty state replaces
+// the breakdown (labor alone still shows in the plate cost card) and the
+// margin shows no number.
+const noRecipe = computed(() => !!dish.value && dish.value.recipe.length === 0)
+/** Nothing at all to cost (no recipe, no labor): a dash, not 0,00 €. */
+const costUnknown = computed(() => noRecipe.value && margin.value.laborCost === 0)
+const canEdit = computed(() => auth.can('menu', 'edit') && !!dish.value?.active)
+/**
+ * The recipe editor on /menu (from=dish brings the user back here when it
+ * closes); `add` also opens its tap-to-add ingredient picker on arrival.
+ */
+function editRecipe(add = false): void {
+  if (!dish.value) return
+  void router.push({ path: '/menu', query: { edit: dish.value.id, from: 'dish', ...(add ? { add: '1' } : {}) } })
+}
 // ── Archive: an old menu item leaves the carta, its history stays ──
 const archiveBusy = ref(false)
 const activeUsers = computed(() => new Set(usedIn.value.filter((u) => u.item.active).map((u) => u.item.id)).size)
@@ -87,11 +102,7 @@ async function setActive(active: boolean): Promise<void> {
       >
         {{ dish.name }}
       </h1>
-      <BaseButton
-        v-if="auth.can('menu', 'edit') && dish.active"
-        variant="ghost"
-        @click="router.push({ path: '/menu', query: { edit: dish.id } })"
-      >
+      <BaseButton v-if="canEdit" variant="ghost" @click="editRecipe()">
         {{ t('menu.detail.edit') }}
       </BaseButton>
     </div>
@@ -106,6 +117,15 @@ async function setActive(active: boolean): Promise<void> {
       </BaseButton>
     </div>
 
+    <!-- No recipe yet: up top (not under the sales chart), with the way to fix it -->
+    <div v-if="noRecipe" class="card space-y-3" data-testid="dish-no-recipe">
+      <div class="text-sm font-semibold">{{ t('menu.detail.breakdownTitle') }}</div>
+      <p class="text-sm text-smoke">{{ t(isPrep ? 'menu.detail.noRecipePrep' : 'menu.detail.noRecipe') }}</p>
+      <BaseButton v-if="canEdit" data-testid="dish-add-ingredients" @click="editRecipe(true)">
+        <AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('menu.editor.addIngredient') }}
+      </BaseButton>
+    </div>
+
     <template v-if="isPrep">
       <div class="grid grid-cols-2 gap-3 md:grid-cols-3">
         <div class="card">
@@ -117,13 +137,13 @@ async function setActive(active: boolean): Promise<void> {
         </div>
         <div class="card">
           <div class="text-xs text-smoke">{{ t('menu.detail.batchCost') }}</div>
-          <div class="mt-1 text-2xl font-bold">{{ n(margin.cost, 'currency') }}</div>
+          <div class="mt-1 text-2xl font-bold">{{ costUnknown ? '—' : n(margin.cost, 'currency') }}</div>
           <div v-if="margin.laborCost > 0" class="text-[11px] text-smoke">
             {{ t('menu.detail.inclLabor', { cost: n(margin.laborCost, 'currency') }) }}
           </div>
           <div v-if="margin.missing" class="text-[11px] text-smoke">{{ t('menu.unpriced') }}</div>
         </div>
-        <div v-if="dish.yield && unitCost != null" class="card">
+        <div v-if="dish.yield && unitCost != null && !costUnknown" class="card">
           <div class="text-xs text-smoke">{{ t('menu.detail.unitCost', { unit: t('common.unit.' + dish.yield.unit) }) }}</div>
           <div class="mt-1 text-2xl font-bold">{{ n(unitCost, 'currency') }}</div>
         </div>
@@ -160,7 +180,7 @@ async function setActive(active: boolean): Promise<void> {
       </div>
       <div class="card">
         <div class="text-xs text-smoke">{{ t('menu.detail.plateCost') }}</div>
-        <div class="mt-1 text-2xl font-bold">{{ n(margin.cost, 'currency') }}</div>
+        <div class="mt-1 text-2xl font-bold">{{ costUnknown ? '—' : n(margin.cost, 'currency') }}</div>
         <div v-if="margin.laborCost > 0" class="text-[11px] text-smoke">
           {{ t('menu.detail.inclLabor', { cost: n(margin.laborCost, 'currency') }) }}
         </div>
@@ -169,9 +189,9 @@ async function setActive(active: boolean): Promise<void> {
         <div class="text-xs text-smoke">{{ t('menu.detail.margin') }}</div>
         <div
           class="mt-1 text-2xl font-bold"
-          :class="margin.margin != null && margin.margin < dish.targetMarginPct ? 'text-coral-600' : 'text-herb-700'"
+          :class="noRecipe ? 'text-smoke' : margin.margin != null && margin.margin < dish.targetMarginPct ? 'text-coral-600' : 'text-herb-700'"
         >
-          {{ margin.margin != null ? n(margin.margin / 100, 'percent') : '—' }}
+          {{ margin.margin != null && !noRecipe ? n(margin.margin / 100, 'percent') : '—' }}
         </div>
         <div class="text-[11px] text-smoke">{{ t('menu.target', { pct: n(dish.targetMarginPct / 100, 'percentWhole') }) }}</div>
       </div>
@@ -188,8 +208,18 @@ async function setActive(active: boolean): Promise<void> {
     </div>
     </template>
 
-    <div class="card">
-      <div class="mb-2 text-sm font-semibold">{{ t('menu.detail.breakdownTitle') }}</div>
+    <div v-if="!noRecipe" class="card" data-testid="dish-breakdown">
+      <div class="mb-2 flex items-center justify-between gap-3">
+        <div class="text-sm font-semibold">{{ t('menu.detail.breakdownTitle') }}</div>
+        <button
+          v-if="canEdit"
+          class="shrink-0 text-xs font-semibold text-ember-700 hover:underline"
+          data-testid="dish-edit-recipe"
+          @click="editRecipe()"
+        >
+          {{ t('menu.detail.editRecipe') }}
+        </button>
+      </div>
       <div class="space-y-2">
         <!-- Labor rows are informational (no detail page to link to) -->
         <component
@@ -240,7 +270,7 @@ async function setActive(active: boolean): Promise<void> {
     </div>
 
     <BaseButton
-      v-if="auth.can('menu', 'edit') && dish.active"
+      v-if="canEdit"
       variant="ghost"
       class="w-full"
       :disabled="archiveBusy"

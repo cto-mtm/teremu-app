@@ -87,7 +87,11 @@ const rows = computed(() => {
   const q = search.value.toLowerCase().trim()
   const list = kitchen.dishes
     .filter((m) => !q || m.name.toLowerCase().includes(q))
-    .map((m) => ({ m, ...actualMarginPct(m, kitchen.ingredientMap, menuMap.value, laborRate.value, auth.tax) }))
+    .map((m) => {
+      const costs = actualMarginPct(m, kitchen.ingredientMap, menuMap.value, laborRate.value, auth.tax)
+      // No recipe yet: the cost is unknown, not zero — no (100 %) margin.
+      return { m, ...costs, margin: m.recipe.length ? costs.margin : null }
+    })
   switch (sortBy.value) {
     case 'name':
       return list.sort((a, b) => a.m.name.localeCompare(b.m.name))
@@ -130,7 +134,8 @@ const busy = ref(false)
 const pickerOpen = ref(false)
 
 // Deep link: /menu?edit=<id> opens the dish editor (used by the
-// Pulse matrix dots and margin alerts).
+// Pulse matrix dots and margin alerts). From the dish page: `from=dish`
+// returns there when the editor closes, `add=1` also opens the picker.
 watch(
   () => [route.query.edit, kitchen.menuItems] as const,
   ([editId]) => {
@@ -139,6 +144,8 @@ watch(
       if (!item) return
       tab.value = item.kind === 'prep' ? 'preps' : 'dishes' // the list behind the sheet
       openEditor(item)
+      // After mount: the sheet's own open watch (focus, Esc) must see it open.
+      if (route.query.add === '1') void nextTick(openAdd)
     }
   },
   { immediate: true },
@@ -160,9 +167,17 @@ useQueryAction('sheet', {
 })
 
 function closeEditor(): void {
+  const item = editing.value
   editing.value = null
   pickerOpen.value = false
-  if (route.query.edit) void router.replace({ query: {} })
+  if (route.query.from === 'dish' && item && item !== 'new') {
+    // Opened from the dish's page: back to it (saved or not), so the new
+    // cost breakdown is right there. Back when it is the previous entry
+    // (so Back from the dish page doesn't reopen the editor), else replace.
+    const detail = `/menu/${item.id}`
+    if (window.history.state?.back === detail) router.back()
+    else void router.replace(detail)
+  } else if (route.query.edit) void router.replace({ query: {} })
 }
 
 /** Archived dishes or preps of the open tab — restored from their page. */
@@ -405,7 +420,9 @@ async function save(): Promise<void> {
               <div class="font-semibold" :style="heroStyle('dish', m.id)">{{ m.name }}</div>
               <div class="mt-0.5 text-xs text-smoke">
                 <template v-if="m.yield">{{ t('menu.prep.yields', { qty: n(m.yield.qty), unit: t('common.unit.' + m.yield.unit) }) }} · </template>
-                {{ t('menu.prep.batchCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template>
+                <!-- No recipe yet: a quiet tag instead of a 0 cost, so the owner can find them -->
+                <span v-if="!m.recipe.length" class="chip-muted" data-testid="dish-no-recipe-chip">{{ t('menu.noRecipe') }}</span>
+                <template v-else>{{ t('menu.prep.batchCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template></template>
               </div>
             </div>
             <div class="shrink-0 text-right">
@@ -460,12 +477,14 @@ async function save(): Promise<void> {
               <AppIcon v-if="margin != null && margin < m.targetMarginPct" name="dot" class="h-3 w-3 shrink-0 text-coral" data-testid="dish-below-target" />
             </div>
             <div class="mt-0.5 text-xs text-smoke">
-              {{ t('menu.plateCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template>
+              <!-- No recipe yet: a quiet tag instead of a 0 cost, so the owner can find them -->
+              <span v-if="!m.recipe.length" class="chip-muted" data-testid="dish-no-recipe-chip">{{ t('menu.noRecipe') }}</span>
+              <template v-else>{{ t('menu.plateCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template></template>
               · {{ t('menu.sellsAt', { price: n(m.price, 'currency') }) }}
             </div>
           </div>
           <div class="shrink-0 text-right">
-            <div class="font-bold" :class="margin != null && margin < m.targetMarginPct ? 'text-coral-600' : 'text-herb-700'">
+            <div class="font-bold" :class="margin == null ? 'text-smoke' : margin < m.targetMarginPct ? 'text-coral-600' : 'text-herb-700'">
               {{ margin != null ? n(margin / 100, 'percent') : '—' }}
             </div>
             <div class="text-[11px] text-smoke">{{ t('menu.target', { pct: n(m.targetMarginPct / 100, 'percentWhole') }) }}</div>

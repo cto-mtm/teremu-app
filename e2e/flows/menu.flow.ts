@@ -82,6 +82,15 @@ export async function createPrep(page: Page, data: PrepData): Promise<void> {
 export async function fillRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
   if (!recipe.length) return
   await page.getByRole('button', { name: 'Añadir ingredientes', exact: true }).click()
+  await pickRecipe(page, recipe)
+}
+
+/**
+ * The picker part of fillRecipe, for when it is already open (the dish
+ * page's empty state opens it on arrival): tap each component, Continue,
+ * then type each row's qty (and unit).
+ */
+export async function pickRecipe(page: Page, recipe: RecipeLine[]): Promise<void> {
   const picker = page.getByRole('dialog', { name: 'Añadir ingredientes' })
   await expect(picker).toBeVisible()
 
