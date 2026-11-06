@@ -7,6 +7,14 @@ any failure and report the error — do NOT continue to the next step.
 
 - The Firebase emulators must NOT be running (the scripts boot their own).
 - You must be in the repo root: `C:\Users\Kitsune\Documents\Github\MTM\teremu-app`
+- **One-time, per project, by a person logged in to it** (not an agent step):
+  the secrets the functions bind must exist in Secret Manager. Bank
+  statements (`docs/bank-feeds.md`) need `BANK_ACCOUNT_KEY`: run
+  `node scripts/bank-secrets.mjs --dry-run`, then `node scripts/bank-secrets.mjs`
+  (it generates the key if missing and never regenerates it). POS and email
+  have their own (`scripts/pos-secrets.mjs`, `scripts/email-secrets.mjs`).
+  `deploy.mjs` checks `BANK_ACCOUNT_KEY` first (a functions or full deploy)
+  and stops with this command if it is missing.
 
 ## Step 1: Integration tests
 

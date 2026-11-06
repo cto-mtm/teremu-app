@@ -8,9 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 // ─── Secret Manager plumbing for the integration secrets scripts ───────
 //
-// Shared by scripts/pos-secrets.mjs and scripts/email-secrets.mjs: each
+// Shared by scripts/pos-secrets.mjs and scripts/email-secrets.mjs (each
 // integration has an app secret (prompted) and an AES key ring
-// (`vN:base64(32 bytes)`, generated — helpers/sealer.ts reads it). The
+// (`vN:base64(32 bytes)`, generated — helpers/sealer.ts reads it)), by
+// scripts/bank-secrets.mjs (one generated HMAC key) and by the deploy
+// preflight in scripts/deploy.mjs (secretState only). The
 // scripts decide WHAT to set; this decides HOW, safely:
 //
 //   - the project comes from --project or firebase/.firebaserc, never a demo-*

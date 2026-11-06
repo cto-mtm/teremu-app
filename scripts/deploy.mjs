@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stage } from './lib/stage.mjs';
+import { secretsRun } from './lib/secrets.mjs';
 
 // ─── Per-app config ─────────────────────────────────────────────────────
 // The only block that differs between dirumed / teremu / pasdiu. Everything
@@ -40,6 +41,11 @@ const CONFIG = {
   testGate: ['npm run test:unit', 'npm run test:integration:exec', 'npm run test:e2e'],
   // Free stale emulator ports before the gate (the gate boots its own).
   killEmulatorPorts: true,
+  // Secrets the functions bind that a script creates once per project: a
+  // functions deploy checks them BEFORE the gate and the build, so a
+  // missing one fails in seconds with the fix, not at the end of the
+  // upload ("secret ... not found"). Empty array = no check.
+  requiredSecrets: [{ name: 'BANK_ACCOUNT_KEY', fix: 'node scripts/bank-secrets.mjs' }],
 };
 // ────────────────────────────────────────────────────────────────────────
 
@@ -89,6 +95,19 @@ if (CONFIG.prodEnvCheck && !isFunctionsOnly) {
   } else if (!fs.readFileSync(envPath, 'utf8').includes(`${key}=`)) {
     console.warn(`⚠  ${key} is not set in ${rel} — the production build may be broken.\n`);
   }
+}
+
+// ─── 2b. Preflight: the secrets the functions bind must exist ───────────
+if (!isHostingOnly && CONFIG.requiredSecrets.length) {
+  const s0 = stage('Preflight: Secret Manager');
+  const { secretState } = secretsRun([]);
+  const missing = CONFIG.requiredSecrets.filter(({ name }) => secretState(name) !== 'present');
+  if (missing.length) {
+    for (const { name, fix } of missing) console.error(`ERROR: secret ${name} is missing or its latest version is not enabled. Run once: ${fix}`);
+    console.error('Nothing was built or deployed.');
+    process.exit(1);
+  }
+  s0.done(CONFIG.requiredSecrets.map((r) => r.name).join(', '));
 }
 
 // ─── 3. Pre-deploy test gate (emulators) ─────────────────────────────────
