@@ -1,9 +1,9 @@
 import { listZip, type ZipEntry } from "../zip.js";
 
 /**
- * Excel statements → a table of cell texts, then the same column logic as
- * CSV (csv.ts detectLayout / readStatementTable). docs/bank-feeds.md
- * §Formats: no spreadsheet library — `.xlsx` is a ZIP of XML read with
+ * Excel statements → a table of cell texts, then the same mapping and
+ * row reading as CSV (mapping.ts, csv.ts readStatementTable).
+ * docs/bank-feeds.md §Reading statements: no spreadsheet library — `.xlsx` is a ZIP of XML read with
  * the shared ZIP reader; many Spanish banks' ".xls" is really an HTML
  * table or SpreadsheetML 2003 XML, both read here; a true BIFF8 binary is
  * refused (the owner is told to download Norma 43 or CSV instead).

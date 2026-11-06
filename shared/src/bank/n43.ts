@@ -18,7 +18,7 @@ import type { ParsedRow, ParsedStatement, StatementWarning } from "./types.js";
  * Norma 43 (AEB / CSB Cuaderno 43): the statement file every Spanish bank
  * offers. Fixed-width 80-character records, Latin-1, one account block per
  * `11` … `33`, the file closed by `88`. Positions below are 1-based as in
- * the published layout (docs/bank-feeds.md §Formats; "verify before
+ * the published layout (docs/bank-feeds.md §Reading statements; "verify before
  * building" item 1 — confirm against a real file per pilot bank).
  *
  *   11 header   3-6 bank · 7-10 branch · 11-20 account · 21-26 from YYMMDD

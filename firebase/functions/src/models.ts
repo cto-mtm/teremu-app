@@ -1,9 +1,15 @@
 import { z } from "zod";
 import {
+  bankDismissReasonSchema,
   bankIntegritySchema,
+  bankLinkKindSchema,
   bankSchemeSchema,
   bankStatementFormatSchema,
   bankTxResolutionSchema,
+  invoicePaymentMethodSchema,
+  SAMPLE_CELL,
+  SAMPLE_COLS,
+  SAMPLE_ROWS,
   categorySchema,
   countryCodeSchema,
   cuisineSchema,
@@ -222,9 +228,17 @@ export const invoiceDocSchema = z.object({
     })
     .optional(),
   // The month (YYYY-MM) whose scan quota this document spent, and whether
-  // it was given back. Emailed documents only: discarding one refunds it.
+  // it was given back. Discarding an EMAILED one refunds it; any document
+  // the classifier routes to bank statements is refunded (docs/bank-feeds.md).
+  // Absent on documents scanned before it was stamped on every read.
   scanPeriod: z.string().optional(),
   scanRefunded: z.boolean().optional(),
+  // The classifier read a bank statement (error "bank_statement"): the
+  // statement it became, on /bank. Absent otherwise.
+  bankStatementId: z.string().optional(),
+  // "Paid another way" (PUT /invoices/:id/payment): out of the bank
+  // reconciliation's "receipt, not paid". Absent = paid through the bank, or unknown.
+  payment: z.object({ method: invoicePaymentMethodSchema, at: z.number(), by: z.string() }).optional(),
   // ── Money (docs/multi-currency.md — "it's timezones") ─────────────
   // `total` and the line amounts are the PRINTED figures, in `currency`,
   // never rewritten. Absent currency = the restaurant's base.
@@ -497,6 +511,12 @@ export const expenseSchema = z.object({
   note: z.string().max(200).optional(),
 });
 
+/** POST /expenses — plus, from the bank page's "quick expense", the
+ * movement it explains: linked by hand in the same request. */
+export const createExpenseSchema = expenseSchema.extend({
+  bankTxKey: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+
 export const expenseDocSchema = z.object({
   date: z.string(),
   amount: z.number(),
@@ -583,10 +603,10 @@ export const restaurantDocSchema = z.object({
   plan: z.enum(["free", "pro", "max"]),
   scanPeriod: z.string().nullable(),
   scanCount: z.number(),
-  // PDF bank statements read this month (docs/bank-feeds.md §Plan gating):
-  // their own small allowance, not the scan meter. Same lazy reset.
-  bankPdfPeriod: z.string().optional(),
-  bankPdfCount: z.number().int().min(0).optional(),
+  // Bank statements a model read this month (docs/bank-feeds.md §Plan
+  // gating): their own small allowance, not the scan meter. Same lazy reset.
+  bankAiPeriod: z.string().optional(),
+  bankAiCount: z.number().int().min(0).optional(),
   // Where the signup came from (`?src=` captured by the client, written once
   // at bootstrap by tenancy.ts). Only ever counted; absent = direct/unknown.
   signupSource: z.string().optional(),
@@ -924,8 +944,8 @@ export const draftRecipesSchema = z.object({
 // Rows arrive already parsed (structured files are read on the device) and
 // are the restaurant's own assertion about its own account — the same
 // trust model as the batch import's X-File-Hash — but every field is
-// re-validated here, descriptions re-masked (bank/statements.ts) and the
-// dedupe keys recomputed server-side.
+// re-validated here, descriptions re-masked, the balance check recomputed
+// (shared verify.ts) and the dedupe keys derived server-side.
 
 const isoDay = z
   .string()
@@ -960,7 +980,7 @@ export const bankRowSchema = z
 export type BankRow = z.infer<typeof bankRowSchema>;
 
 /** A CSV / Excel column mapping (shared/src/bank/types.ts ColumnMapping). */
-const column = z.number().int().min(0).max(80);
+const column = z.number().int().min(0).max(SAMPLE_COLS - 1);
 export const columnMappingSchema = z
   .object({
     date: column,
@@ -970,16 +990,22 @@ export const columnMappingSchema = z
     credit: column.optional(),
     valueDate: column.optional(),
     balance: column.optional(),
-    reference: column.optional(),
-    checkNumber: column.optional(),
     dateOrder: z.enum(["DMY", "MDY"]).optional(),
     decimal: z.enum([",", "."]).optional(),
     invertSign: z.boolean().optional(),
   })
   .strict()
   .refine((m) => m.amount !== undefined || m.debit !== undefined || m.credit !== undefined, "an amount column is required");
-/** shared/src/bank/presets.ts headerSignature: a header hash, or a headerless table's width. */
+/** shared/src/bank/mapping.ts headerSignature: a header hash, or a headerless table's width. */
 export const headerSignatureSchema = z.string().regex(/^h(_[0-9a-f]{8}|0_\d{1,3})$/);
+
+/** POST /bank/mappings — the top of a CSV / Excel table whose layout no account knows yet. */
+export const inferMappingSchema = z
+  .object({
+    format: bankStatementFormatSchema.extract(["csv", "xlsx", "xls_html"]),
+    rows: z.array(z.array(z.string().max(SAMPLE_CELL * 4)).max(SAMPLE_COLS)).min(2).max(SAMPLE_ROWS),
+  })
+  .strict();
 
 /** Which account a statement belongs to: an existing one, or a new one by label. */
 export const bankAccountChoiceSchema = z.union([
@@ -1001,7 +1027,7 @@ export type BankAccountChoice = z.infer<typeof bankAccountChoiceSchema>;
 /** POST /bank/statements — a structured file's rows, after the on-device preview. */
 export const createBankStatementSchema = z
   .object({
-    format: bankStatementFormatSchema.exclude(["pdf"]),
+    format: bankStatementFormatSchema.exclude(["pdf", "scan"]),
     fileName: z.string().max(400),
     fileHash: fileHashSchema,
     account: bankAccountChoiceSchema,
@@ -1009,20 +1035,18 @@ export const createBankStatementSchema = z
     accountNumber: z.string().regex(/^[A-Za-z0-9 -]{6,42}$/).optional(),
     bankCode: z.string().regex(/^[A-Za-z0-9]{1,11}$/).optional(),
     currency: currencySchema,
-    presetId: z.string().regex(/^[a-z0-9_]{1,40}$/).optional(),
-    /** The owner confirmed this mapping in the mapper: saved on the account. */
+    /** The mapping the owner confirmed in the preview (inferred or saved): saved on the account. */
     mapping: z.object({ signature: headerSignatureSchema, columns: columnMappingSchema }).strict().optional(),
     periodFrom: isoDay.optional(),
     periodTo: isoDay.optional(),
     openingMinor: minorUnits.optional(),
     closingMinor: minorUnits.optional(),
-    integrity: bankIntegritySchema,
     rows: z.array(bankRowSchema).min(1).max(5000),
   })
   .strict();
 export type CreateBankStatement = z.infer<typeof createBankStatementSchema>;
 
-/** POST /bank/statements/:id/confirm — a PDF statement out of review. */
+/** POST /bank/statements/:id/confirm — a model-read statement out of preview / review. */
 export const confirmBankStatementSchema = z
   .object({ account: bankAccountChoiceSchema, currency: currencySchema.optional() })
   .strict();
@@ -1053,7 +1077,7 @@ export const bankAccountDocSchema = z.object({
   country: z.string().nullable(),
   /** HMAC-SHA256(BANK_ACCOUNT_KEY, normalized account number) — never the number. */
   fingerprint: z.string().nullable(),
-  /** Confirmed CSV / Excel mappings, by header signature. */
+  /** Confirmed CSV / Excel mappings, by header signature: next month's file needs no model call. */
   mappings: z.record(z.string(), columnMappingSchema),
   coveredFrom: z.string().nullable(),
   /** The latest day any confirmed statement covers: drives the banner. */
@@ -1064,7 +1088,8 @@ export const bankAccountDocSchema = z.object({
 });
 export type BankAccountDoc = z.infer<typeof bankAccountDocSchema>;
 
-export const bankStatementStatusSchema = z.enum(["reading", "review", "confirmed", "failed"]);
+/** reading → (a model read it) preview, or review when its balances break → confirmed. */
+export const bankStatementStatusSchema = z.enum(["reading", "preview", "review", "confirmed"]);
 
 const bankWarningSchema = z.object({
   code: z.string(),
@@ -1075,10 +1100,9 @@ const bankWarningSchema = z.object({
 
 /** restaurants/{rid}/bankStatements/{id} */
 export const bankStatementDocSchema = z.object({
-  /** Null while a PDF waits in review for its account. */
+  /** Null while a model-read statement waits for its account. */
   accountId: z.string().nullable(),
   format: bankStatementFormatSchema,
-  presetId: z.string().nullable(),
   /** Display only: control characters stripped, 200 characters. */
   fileName: z.string(),
   fileHash: fileHashSchema,
@@ -1088,23 +1112,44 @@ export const bankStatementDocSchema = z.object({
   openingMinor: z.number().nullable(),
   closingMinor: z.number().nullable(),
   integrity: bankIntegritySchema,
-  /** The preview's notes (shared StatementWarning), e.g. where a PDF's balance breaks. */
+  /** The preview's notes (shared StatementWarning): the gap, the broken and the sign-corrected rows. */
   warnings: z.array(bankWarningSchema),
   counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
   status: bankStatementStatusSchema,
-  /** A PDF statement: its file lives in Storage only until confirmed (swept at 7 days). */
-  pdf: z.object({ storagePath: z.string(), pages: z.number(), deleteAfter: z.number() }).nullable(),
-  /** A PDF in review: what the model read, until the owner confirms (then the rows go to bankTransactions). */
+  /** A PDF statement: its file lives in Storage only until confirmed. */
+  pdf: z.object({ storagePath: z.string(), pages: z.number() }).nullable(),
+  /** Unconfirmed read statements are swept (with their files) after this; null once confirmed. */
+  deleteAfter: z.number().nullable(),
+  /** Read by a model, awaiting confirmation: the rows (then they go to bankTransactions). */
   pending: z
     .object({ rows: z.array(bankRowSchema), last4: z.string().nullable(), bankName: z.string().nullable() })
     .nullable(),
-  uploadedBy: z.string(),
+  /** A photo or scanned page the scanner's classifier routed here: the invoice doc it came in as. */
+  invoiceId: z.string().optional(),
+  /** Null when the classifier routed it (nobody uploaded it as a statement). */
+  uploadedBy: z.string().nullable(),
   createdAt: z.number(),
   confirmedAt: z.number().nullable(),
 });
 export type BankStatementDoc = z.infer<typeof bankStatementDocSchema>;
 
-/** restaurants/{rid}/bankTransactions/{txKey} — an immutable fact (+ the matcher's layer, 1b). */
+/** A link from a movement to a document (shared bankMatch.ts TxLink). */
+const bankLinkSchema = z.object({ rid: z.string(), kind: bankLinkKindSchema, id: z.string(), amountMinor: z.number().int() }).strict();
+
+/** The reconciliation layer on a transaction (shared bankMatch.ts TxResolution). */
+export const bankResolutionSchema = z
+  .object({
+    status: bankTxResolutionSchema,
+    links: z.array(bankLinkSchema).optional(),
+    by: z.enum(["auto", "manual"]).optional(),
+    candidates: z.array(z.object({ rid: z.string(), kind: bankLinkKindSchema, id: z.string() }).strict()).optional(),
+    dismissReason: bankDismissReasonSchema.optional(),
+    resolvedAt: z.number().optional(),
+    resolvedBy: z.string().optional(),
+  })
+  .strict();
+
+/** restaurants/{rid}/bankTransactions/{txKey} — an immutable fact + the matcher's layer. */
 export const bankTransactionDocSchema = z.object({
   accountId: z.string(),
   bookedOn: z.string(),
@@ -1123,10 +1168,23 @@ export const bankTransactionDocSchema = z.object({
   sourceIds: z.object({ fitid: z.string().optional() }),
   statementIds: z.array(z.string()),
   personal: z.literal(true).optional(),
-  resolution: z.object({ status: bankTxResolutionSchema }).passthrough(),
+  resolution: bankResolutionSchema,
   createdAt: z.number(),
 });
 export type BankTransactionDoc = z.infer<typeof bankTransactionDocSchema>;
+
+/** POST /bank/transactions/:key/resolve — a person's decision on a movement. */
+export const resolveBankTxSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("link"), kind: bankLinkKindSchema, id: z.string().regex(BANK_ID) }).strict(),
+  z.object({ action: z.literal("confirm") }).strict(),
+  z.object({ action: z.literal("unlink") }).strict(),
+  z.object({ action: z.literal("dismiss"), reason: bankDismissReasonSchema }).strict(),
+  z.object({ action: z.literal("reopen") }).strict(),
+]);
+export type ResolveBankTx = z.infer<typeof resolveBankTxSchema>;
+
+/** PUT /invoices/:id/payment — "paid another way", or null to undo it. */
+export const invoicePaymentSchema = z.object({ method: invoicePaymentMethodSchema.nullable() }).strict();
 
 /** restaurants/{rid}/memberNotices/{uid} — per person, per month, server-side so it follows them. */
 export const memberNoticesDocSchema = z.object({

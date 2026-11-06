@@ -5,7 +5,10 @@
 import type { z } from 'zod'
 import type {
   bankAccountSchema,
+  bankDocSchema,
+  bankReconciliationSchema,
   bankStatementSchema,
+  bankTxSchema,
   categorySchema,
   countryProfileSchema,
   currencySchema,
@@ -74,3 +77,6 @@ export type DraftLine = RecipeDraft['lines'][number]
 
 export type BankAccount = z.infer<typeof bankAccountSchema>
 export type BankStatement = z.infer<typeof bankStatementSchema>
+export type BankReconciliation = NonNullable<z.infer<typeof bankReconciliationSchema>>
+export type BankTx = z.infer<typeof bankTxSchema>
+export type BankDoc = z.infer<typeof bankDocSchema>

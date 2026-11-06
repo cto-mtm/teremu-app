@@ -52,15 +52,17 @@ export interface PlanLimits {
   emailClassifyPerDay: number;
   /** Bank accounts per location (docs/bank-feeds.md §Plan gating); archived ones don't count. */
   bankAccounts: number;
-  /** PDF bank statements read per month: their own allowance, not `scans`
-   * (structured files cost no AI and are unmetered). */
-  bankPdfStatements: number;
+  /** Bank statements a model reads per month — a PDF, a photo, or a CSV /
+   * Excel whose column mapping must be inferred: their own allowance, not
+   * `scans`. Norma 43, OFX and a spreadsheet with a saved mapping cost no
+   * AI and are unmetered (docs/bank-feeds.md §Plan gating). */
+  bankAiStatements: number;
 }
 
 export const PLAN_LIMITS: Record<Plan, PlanLimits> = {
-  free: { scans: 25, members: 1, historyDays: 90, expenseTags: 3, assistantTurns: 20, mailsPerDay: 10, posPollMinutes: 60, posAiMatching: false, emailInboxes: 1, emailSyncHours: 24, emailClassifyPerDay: 50, bankAccounts: 1, bankPdfStatements: 1 },
-  pro: { scans: 500, members: 5, historyDays: 3650, expenseTags: Infinity, assistantTurns: 300, mailsPerDay: 50, posPollMinutes: 5, posAiMatching: true, emailInboxes: 1, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 3, bankPdfStatements: 3 },
-  max: { scans: 1500, members: 10, historyDays: 3650, expenseTags: Infinity, assistantTurns: 1000, mailsPerDay: 100, posPollMinutes: 5, posAiMatching: true, emailInboxes: 3, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 10, bankPdfStatements: 10 },
+  free: { scans: 25, members: 1, historyDays: 90, expenseTags: 3, assistantTurns: 20, mailsPerDay: 10, posPollMinutes: 60, posAiMatching: false, emailInboxes: 1, emailSyncHours: 24, emailClassifyPerDay: 50, bankAccounts: 1, bankAiStatements: 1 },
+  pro: { scans: 500, members: 5, historyDays: 3650, expenseTags: Infinity, assistantTurns: 300, mailsPerDay: 50, posPollMinutes: 5, posAiMatching: true, emailInboxes: 1, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 3, bankAiStatements: 3 },
+  max: { scans: 1500, members: 10, historyDays: 3650, expenseTags: Infinity, assistantTurns: 1000, mailsPerDay: 100, posPollMinutes: 5, posAiMatching: true, emailInboxes: 3, emailSyncHours: 6, emailClassifyPerDay: 300, bankAccounts: 10, bankAiStatements: 10 },
 };
 
 /** Free locations one person may own. Creating a location costs nothing,
@@ -229,31 +231,31 @@ function giveBack(
 }
 
 /**
- * The PDF bank statement allowance (docs/bank-feeds.md §Plan gating):
- * `bankPdfPeriod` / `bankPdfCount` on the restaurant doc, like the scan
+ * The bank statement AI allowance (docs/bank-feeds.md §Plan gating):
+ * `bankAiPeriod` / `bankAiCount` on the restaurant doc, like the scan
  * meter, reset lazily when the month changes. Returns the month charged
  * (to refund into) or null when the allowance is spent.
  */
-export async function consumeBankPdf(rid: string): Promise<string | null> {
+export async function consumeBankAi(rid: string): Promise<string | null> {
   const db = getFirestore();
   const ref = db.collection("restaurants").doc(rid);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const period = monthKey(snap.get("timezone"));
-    const used = snap.get("bankPdfPeriod") === period ? ((snap.get("bankPdfCount") as number) ?? 0) : 0;
-    if (used >= PLAN_LIMITS[planOf(snap.get("plan"))].bankPdfStatements) return null;
-    tx.set(ref, { bankPdfPeriod: period, bankPdfCount: used + 1 }, { merge: true });
+    const used = snap.get("bankAiPeriod") === period ? ((snap.get("bankAiCount") as number) ?? 0) : 0;
+    if (used >= PLAN_LIMITS[planOf(snap.get("plan"))].bankAiStatements) return null;
+    tx.set(ref, { bankAiPeriod: period, bankAiCount: used + 1 }, { merge: true });
     return period;
   }, { maxAttempts: CONSUME_SCAN_ATTEMPTS });
 }
 
-/** Give back a PDF statement that could not be read — only into the month it was charged. */
-export async function refundBankPdf(rid: string, period: string): Promise<void> {
+/** Give back a statement read that failed — only into the month it was charged. */
+export async function refundBankAi(rid: string, period: string): Promise<void> {
   const db = getFirestore();
   const ref = db.collection("restaurants").doc(rid);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    const used = snap.get("bankPdfPeriod") === period ? ((snap.get("bankPdfCount") as number) ?? 0) : 0;
-    if (used > 0) tx.set(ref, { bankPdfCount: used - 1 }, { merge: true });
+    const used = snap.get("bankAiPeriod") === period ? ((snap.get("bankAiCount") as number) ?? 0) : 0;
+    if (used > 0) tx.set(ref, { bankAiCount: used - 1 }, { merge: true });
   }, { maxAttempts: CONSUME_SCAN_ATTEMPTS });
 }

@@ -3,7 +3,7 @@ import type { DateOrder } from "../csv.js";
 
 /**
  * The one shape every statement parser returns (docs/bank-feeds.md
- * §Formats and parsers). Structured files are parsed on the device and only
+ * §Reading statements). Structured files are parsed on the device and only
  * these rows go to the API; the server re-validates them strictly
  * (firebase/functions/src/models.ts) and computes the dedupe keys itself.
  *

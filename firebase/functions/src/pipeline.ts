@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { logger } from "firebase-functions/v2";
 import { extractInvoice, extractInvoiceFromText, VENDOR_UNSURE, type ExtractionContext, type OcrResult } from "./ocr.js";
 import { refundScan } from "./plan.js";
+import { createRoutedStatement } from "./bank/statements.js";
 import { storeThumb } from "./thumbs.js";
 import type { LlmBackend } from "./llm.js";
 import { expandUsage, normalizeTaxId, payslipDate, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
@@ -459,7 +461,7 @@ export async function processInvoiceImage(
     );
     if (withThumb && buffers[0]) thumbDone = storeThumb(rid, invoiceId, buffers[0]);
     return extractInvoice(buffers.map((b) => b.toString("base64")), context, backend);
-  });
+  }, { images: imagePaths });
   await thumbDone;
 }
 
@@ -473,6 +475,41 @@ export async function processInvoiceText(rid: string, invoiceId: string, textPat
   await runExtraction(rid, invoiceId, async (context) => {
     const [buffer] = await getStorage().bucket().file(textPath).download();
     return extractInvoiceFromText(buffer.toString("utf8"), context);
+  }, { textPath });
+}
+
+/** What a document was read from — what its statement reader reads again if it is one. */
+type ExtractionSource = { images: string[] } | { textPath: string };
+
+/**
+ * The classifier read the restaurant's own bank statement (docs/bank-feeds.md
+ * §The monthly loop, step 2): never a scan — the scan comes back — and the
+ * statement reader takes it, on the statements' own allowance. The document
+ * stays in Triage as a pointer to /bank (`failed`, error `bank_statement`),
+ * or `bank_statement_limit` when the allowance is spent; it is deleted with
+ * the statement's other files once the statement is confirmed or swept.
+ */
+async function routeStatement(rid: string, ref: FirebaseFirestore.DocumentReference, source: ExtractionSource, context: ExtractionContext): Promise<void> {
+  await refundScan(rid, ref.id);
+  const inv = (await ref.get()).data() as InvoiceDoc | undefined;
+  const material = inv?.imageHashes?.length ? inv.imageHashes : "images" in source ? source.images : [source.textPath];
+  const fileHash = createHash("sha256").update(JSON.stringify(material)).digest("hex");
+  let error = "bank_statement";
+  let statementId: string | null = null;
+  try {
+    statementId = await createRoutedStatement(rid, ref.id, source, fileHash, context.baseCurrency ?? DEFAULT_CURRENCY);
+  } catch (err) {
+    if (err instanceof RequestError && err.code === "bank_ai_limit") error = "bank_statement_limit";
+    else {
+      logger.error(`invoice ${ref.id}: bank statement read failed`, err);
+      error = "processing";
+    }
+  }
+  await ref.update({
+    status: "failed",
+    error,
+    ...(statementId ? { bankStatementId: statementId } : {}),
+    vendorNamePrinted: FieldValue.delete(),
   });
 }
 
@@ -480,11 +517,13 @@ async function runExtraction(
   rid: string,
   invoiceId: string,
   extract: (context: ExtractionContext) => Promise<OcrResult>,
+  source: ExtractionSource,
 ): Promise<void> {
   const ref = restCol(rid, "invoices").doc(invoiceId);
   try {
     const { context, buyer } = await extractionContext(rid);
     const result = await extract(context);
+    if (result.bankStatement) return await routeStatement(rid, ref, source, context);
     const patch = invoicePatchFromOcr(result, todayIn(context.timezone), context.pack);
     // The restaurant's own tax id, as its documents print it in the buyer
     // block: learned here (from two vendors, never a contact's id), and

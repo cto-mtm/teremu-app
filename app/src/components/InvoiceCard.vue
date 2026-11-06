@@ -185,7 +185,11 @@ const clickable = computed(
                 ? t('triage.failedNotDocument')
                 : invoice.error === 'fetch_failed'
                   ? t('triage.failedFetch')
-                  : t('triage.failedProcessing')
+                  : invoice.error === 'bank_statement'
+                    ? t('triage.failedBankStatement')
+                    : invoice.error === 'bank_statement_limit'
+                      ? t('triage.failedBankStatementLimit')
+                      : t('triage.failedProcessing')
           }}
         </template>
       </div>

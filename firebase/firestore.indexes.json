@@ -88,16 +88,16 @@
       "fieldPath": "expireAt",
       "ttl": true,
       "indexes": []
-    },
+    },
     {
       "collectionGroup": "bankStatements",
       "fieldPath": "expireAt",
       "ttl": true,
       "indexes": []
-    },
+    },
     {
       "collectionGroup": "bankStatements",
-      "fieldPath": "pdf.deleteAfter",
+      "fieldPath": "deleteAfter",
       "indexes": [
         {
           "order": "ASCENDING",

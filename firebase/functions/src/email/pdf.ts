@@ -48,7 +48,13 @@ export interface PdfInspection {
   path: Extract<ExtractionPath, "text_layer" | "vision">;
   /** Per page (used pages), only when path is text_layer. */
   text: string[] | null;
+  /** Per page (used pages), whatever the path: a bank statement reads the
+   * pages that have text as text and only the others as images (bank/pdf.ts). */
+  pageTexts: string[];
 }
+
+/** Whether one page's text layer is real text (not a scan's stray characters). */
+export const pageHasText = (t: string): boolean => t.replace(/\s/g, "").length >= MIN_PAGE_CHARS && /\d/.test(t);
 
 const require = createRequire(import.meta.url);
 type Pdfjs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -137,7 +143,7 @@ export async function inspectPdf(data: Buffer, { maxPages = MAX_PDF_PAGES, maxTe
     const allText = text.every((t) => t.replace(/\s/g, "").length >= MIN_PAGE_CHARS) && text.some((t) => /\d/.test(t));
     const fits = text.reduce((n, t) => n + t.length, 0) <= maxTextChars;
     const textLayer = allText && fits;
-    return { pageCount: pdf.numPages, truncated: pdf.numPages > used, path: textLayer ? "text_layer" : "vision", text: textLayer ? text : null };
+    return { pageCount: pdf.numPages, truncated: pdf.numPages > used, path: textLayer ? "text_layer" : "vision", text: textLayer ? text : null, pageTexts: text };
   } finally {
     await task.destroy();
   }
@@ -154,16 +160,17 @@ export async function normalizeImage(data: Buffer): Promise<Buffer> {
   }
 }
 
-/** One JPEG per page (the first `maxPages`, default MAX_PDF_PAGES), long
- * edge ≤ 1600px — the same ceiling as the app's downscaleReceipt, which is
- * what keeps a page at ~1.5K image tokens on the vision path. Throws
- * UnreadableDocumentError. */
-export async function rasterizePdf(data: Buffer, maxPages = MAX_PDF_PAGES): Promise<Buffer[]> {
+/** One JPEG per page (the first `maxPages`, default MAX_PDF_PAGES; only the
+ * 1-based page numbers in `only` when given), long edge ≤ 1600px — the
+ * same ceiling as the app's downscaleReceipt, which is what keeps a page
+ * at ~1.5K image tokens on the vision path. Throws UnreadableDocumentError. */
+export async function rasterizePdf(data: Buffer, maxPages = MAX_PDF_PAGES, only?: ReadonlySet<number>): Promise<Buffer[]> {
   const { createCanvas } = await import("@napi-rs/canvas");
   const { task, pdf } = await open(data);
   try {
     const pages: Buffer[] = [];
     for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n += 1) {
+      if (only && !only.has(n)) continue;
       const page = await pdf.getPage(n);
       const base = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: MAX_EDGE / Math.max(base.width, base.height) });

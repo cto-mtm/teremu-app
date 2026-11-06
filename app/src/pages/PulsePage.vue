@@ -40,6 +40,7 @@ import AxisTicks from '../components/AxisTicks.vue'
 import { useRange } from '../composables/useRange'
 import AppIcon from '../components/AppIcon.vue'
 import BankStatementBanner from '../components/BankStatementBanner.vue'
+import BankCard from '../components/BankCard.vue'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -506,6 +507,8 @@ watch(showExpense, (open) => {
 
     <!-- "Upload last month's statement" (docs/bank-feeds.md): finance editors, from the 1st -->
     <BankStatementBanner />
+    <!-- The statement month's reconciliation counts, once a bank account exists -->
+    <BankCard :key="auth.profile?.restaurantId" />
 
     <!-- Tab strip: Overview / Categories / Providers -->
     <div class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">

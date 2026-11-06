@@ -758,11 +758,19 @@ async function approve(): Promise<void> {
               ? t('triage.failedNotDocument')
               : invoice.error === 'fetch_failed'
                 ? t('triage.failedFetch')
-                : t('triage.failedProcessing')
+                : invoice.error === 'bank_statement'
+                  ? t('triage.failedBankStatement')
+                  : invoice.error === 'bank_statement_limit'
+                    ? t('triage.failedBankStatementLimit')
+                    : t('triage.failedProcessing')
         }}
       </span>
+      <!-- A bank statement lives on /bank (docs/bank-feeds.md), not in Triage. -->
+      <BaseButton v-if="invoice.error === 'bank_statement' && auth.can('finance')" variant="ghost" data-testid="triage-open-bank" @click="router.push('/bank')">
+        {{ t('triage.openBank') }}
+      </BaseButton>
       <!-- An emailed file that was never stored has nothing to re-read. -->
-      <BaseButton v-if="canEdit && rereadable" variant="ghost" :disabled="retrying" @click="retry">
+      <BaseButton v-else-if="canEdit && rereadable" variant="ghost" :disabled="retrying" @click="retry">
         {{ retrying ? t('common.loading') : t('common.action.retry') }}
       </BaseButton>
     </div>

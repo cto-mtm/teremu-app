@@ -132,6 +132,8 @@ export const useKitchenStore = defineStore('kitchen', () => {
     tag: string,
     note?: string,
     vendorName?: string,
+    // The bank movement this expense explains (the /bank quick expense).
+    bankTxKey?: string,
   ): Promise<boolean> {
     const res = await apiFetch<ExpenseEntry>(
       '/expenses',
@@ -143,6 +145,7 @@ export const useKitchenStore = defineStore('kitchen', () => {
           tag,
           note: note || undefined,
           vendorName: vendorName || undefined,
+          bankTxKey,
         }),
       },
       expenseSchema,

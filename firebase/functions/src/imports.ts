@@ -401,7 +401,7 @@ async function claim(rid: string, ref: DocumentReference): Promise<"claimed" | "
     if (count >= releaseCeiling(limit)) return "full" as const;
     tx.set(restRef, { scanPeriod: period, scanCount: count + 1 }, { merge: true });
     leaveQueue(tx, rest, inv.get("batchId") as string | undefined, rid, { imported: true });
-    tx.update(ref, { status: "processing" });
+    tx.update(ref, { status: "processing", scanPeriod: period });
     return "claimed" as const;
   }, { maxAttempts: CONSUME_SCAN_ATTEMPTS });
 }

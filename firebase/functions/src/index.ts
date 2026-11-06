@@ -23,7 +23,7 @@ import { oauthFailureUrl as emailOauthFailureUrl, oauthReturnUrl as emailOauthRe
 import { syncDueInboxes } from "./email/sync.js";
 import { EMAIL_SECRETS } from "./email/index.js";
 import { releaseDeferred } from "./imports.js";
-import { sweepUnconfirmedPdfs } from "./bank/statements.js";
+import { sweepUnconfirmedStatements } from "./bank/statements.js";
 
 initializeApp();
 
@@ -157,14 +157,13 @@ export const importRelease = onSchedule(
 );
 
 /**
- * Bank statements, daily (docs/bank-feeds.md §Alerts): a PDF statement
- * never confirmed is deleted with its record after 7 days. The 3rd-of-the-
- * month reminder mail joins it in Phase 1c.
+ * Bank statements, daily (docs/bank-feeds.md §Privacy): a statement a
+ * model read and nobody confirmed is deleted with its files after 7 days.
  */
 export const bankMonthly = onSchedule(
   { schedule: "every day 04:15", timeZone: "UTC", region: REGION, timeoutSeconds: 300 },
   async () => {
-    logger.info("Bank PDF sweep", { swept: await sweepUnconfirmedPdfs() });
+    logger.info("Bank statement sweep", { swept: await sweepUnconfirmedStatements() });
   },
 );
 

@@ -1,8 +1,11 @@
 import { z } from 'zod'
 import {
+  bankDismissReasonSchema,
   bankIntegritySchema,
+  bankLinkKindSchema,
   bankSchemeSchema,
   bankStatementFormatSchema,
+  bankTxResolutionSchema,
   categorySchema,
   cuisineSchema,
   currencySchema,
@@ -10,6 +13,7 @@ import {
   docTypeSchema,
   extractionPathSchema,
   fxSourceSchema,
+  invoicePaymentMethodSchema,
   invoiceSourceSchema,
   invoiceStatusSchema,
   localeSchema,
@@ -173,6 +177,10 @@ export const invoiceSchema = z.object({
   // Batch import (#14): the batch this document came in, and its file name.
   batchId: z.string().optional().catch(undefined),
   fileName: z.string().optional().catch(undefined),
+  // Bank reconciliation (docs/bank-feeds.md): the statement a document the
+  // classifier routed became, and "paid another way".
+  bankStatementId: z.string().optional().catch(undefined),
+  payment: z.object({ method: invoicePaymentMethodSchema }).optional().catch(undefined),
   error: z.string().nullable(),
   createdAt: z.number(), // ms epoch — plain JSON over the API
   approvedAt: z.number().nullable(),
@@ -808,8 +816,9 @@ export const expenseListSchema = z.array(expenseSchema)
 
 // ── Bank statements (docs/bank-feeds.md) ────────────────────────────
 // Mirrors of firebase/functions/src/models.ts bankAccountDocSchema /
-// bankStatementDocSchema, validated leniently. Amounts are integer minor
-// units in the ACCOUNT's currency (the statement currency).
+// bankStatementDocSchema and the reconciliation view, validated leniently.
+// Amounts are integer minor units in the ACCOUNT's currency (the
+// statement currency).
 
 export const bankAccountSchema = z.object({
   id: z.string(),
@@ -835,24 +844,28 @@ export const bankRowSchema = z.object({
   scheme: bankSchemeSchema.optional().catch(undefined),
 })
 
+const bankWarningSchema = z.object({ code: z.string(), row: z.number().optional(), gapMinor: z.number().optional(), count: z.number().optional() })
+
 export const bankStatementSchema = z.object({
   id: z.string(),
   accountId: z.string().nullable().catch(null),
   format: bankStatementFormatSchema,
-  presetId: z.string().nullable().catch(null),
   fileName: z.string().catch(''),
   currency: currencySchema.nullable().catch(null),
   periodFrom: z.string().nullable().catch(null),
   periodTo: z.string().nullable().catch(null),
   openingMinor: z.number().nullable().catch(null),
   closingMinor: z.number().nullable().catch(null),
-  integrity: bankIntegritySchema.catch('unchecked'),
-  warnings: z.array(z.object({ code: z.string(), row: z.number().optional(), gapMinor: z.number().optional(), count: z.number().optional() })).catch([]),
+  integrity: bankIntegritySchema.catch('unverified'),
+  warnings: z.array(bankWarningSchema).catch([]),
   counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
-  status: z.enum(['reading', 'review', 'confirmed', 'failed']),
+  // preview: read by a model, awaiting the owner; review: its balances break.
+  status: z.enum(['reading', 'preview', 'review', 'confirmed']).catch('preview'),
   pages: z.number().nullable().catch(null),
   pendingRows: z.number().catch(0),
-  // A PDF in review (GET /bank/statements/:id, and the upload's answer).
+  // A photo or scan the classifier routed here (no file name of its own).
+  invoiceId: z.string().optional().catch(undefined),
+  // A read statement awaiting confirmation (GET /bank/statements/:id, and the upload's answer).
   pending: z
     .object({ rows: z.array(bankRowSchema), last4: z.string().nullable().catch(null), bankName: z.string().nullable().catch(null) })
     .optional(),
@@ -860,3 +873,70 @@ export const bankStatementSchema = z.object({
 })
 export const bankStatementListSchema = z.array(bankStatementSchema)
 export const bankNoticeResponseSchema = meSchema.pick({ bankStatementDue: true })
+
+/** POST /bank/mappings — how a CSV / Excel table reads (shared ColumnMapping). */
+export const bankMappingSchema = z.object({
+  headerRow: z.number(),
+  mapping: z.object({
+    date: z.number(),
+    description: z.array(z.number()),
+    amount: z.number().optional(),
+    debit: z.number().optional(),
+    credit: z.number().optional(),
+    valueDate: z.number().optional(),
+    balance: z.number().optional(),
+    dateOrder: z.enum(['DMY', 'MDY']).optional(),
+    decimal: z.enum([',', '.']).optional(),
+    invertSign: z.boolean().optional(),
+  }),
+})
+
+/** A document a movement links to, or may (firebase/functions/src/bank/reconcile.ts DocInfo). */
+export const bankDocSchema = z.object({
+  kind: bankLinkKindSchema,
+  id: z.string(),
+  label: z.enum(['invoice', 'payslip', 'expense']).catch('invoice'),
+  date: z.string().nullable().catch(null),
+  vendorName: z.string().nullable().catch(null),
+  amountMinor: z.number().nullable().catch(null),
+  currency: currencySchema.nullable().catch(null),
+})
+
+export const bankTxSchema = z.object({
+  key: z.string(),
+  accountId: z.string(),
+  bookedOn: z.string(),
+  amountMinor: z.number(),
+  currency: currencySchema.catch(DEFAULT_CURRENCY),
+  description: z.string().catch(''),
+  counterparty: z.string().nullable().catch(null),
+  status: bankTxResolutionSchema,
+  by: z.enum(['auto', 'manual']).nullable().catch(null),
+  dismissReason: bankDismissReasonSchema.nullable().catch(null),
+  links: z.array(bankDocSchema).catch([]),
+  candidates: z.array(bankDocSchema).catch([]),
+})
+
+/** GET /bank/reconciliation — null when the restaurant has no bank account yet. */
+export const bankReconciliationSchema = z
+  .object({
+    month: z.string(),
+    months: z.array(z.string()).catch([]),
+    accounts: z.array(z.object({ id: z.string(), label: z.string(), currency: currencySchema.catch(DEFAULT_CURRENCY), coveredThrough: z.string().nullable().catch(null) })).catch([]),
+    counts: z.object({
+      outflows: z.number(),
+      matched: z.number(),
+      suggested: z.number(),
+      paidNoReceipt: z.number(),
+      paidNoReceiptMinor: z.number(),
+      receiptNotPaid: z.number(),
+      receiptNotPaidMinor: z.number(),
+      dismissed: z.number(),
+    }),
+    paidNoReceipt: z.array(bankTxSchema),
+    receiptNotPaid: z.array(bankDocSchema),
+    matched: z.array(bankTxSchema),
+    dismissed: z.array(bankTxSchema).catch([]),
+    linkable: z.array(bankDocSchema).catch([]),
+  })
+  .nullable()

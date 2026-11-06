@@ -61,6 +61,10 @@ import {
   bankNoticeSchema,
   confirmBankStatementSchema,
   createBankStatementSchema,
+  createExpenseSchema,
+  inferMappingSchema,
+  invoicePaymentSchema,
+  resolveBankTxSchema,
   updateBankAccountSchema,
   type BankAccountDoc,
   vendorContactSchema,
@@ -150,7 +154,9 @@ import { thumbFor } from "./thumbs.js";
 import { contentHash, findDuplicate } from "./dedupe.js";
 import * as batches from "./imports.js";
 import { accountView, BANK_ACCOUNT_KEY, accountsCol, listAccounts, releaseBankClaims, setStatementNotice, statementDue } from "./bank/accounts.js";
-import { confirmPdfStatement, createPdfStatement, createStatement, deleteStatement, getStatement, listStatements, MAX_PDF_BYTES } from "./bank/statements.js";
+import { confirmReadStatement, createPdfStatement, createStatement, deleteStatement, getStatement, listStatements, MAX_PDF_BYTES } from "./bank/statements.js";
+import { inferMapping } from "./bank/mapping.js";
+import { reconcileAfterChange, reconciliationView, resolveTransaction, txRef } from "./bank/reconcile.js";
 
 // LLM provider key (see llm.ts — the secret keeps its historical name
 // but holds whichever provider's key). In the emulator, put it in
@@ -585,6 +591,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
         ...(morePages ? { imagePaths: [imagePath], pagesPending: true } : deferred ? { pagesPending: true } : {}),
         imageHashes: hashes,
         ...(batch ? { batchId: importId, fileName: fileName ?? "" } : {}),
+        // The month this read spent (a deferred one spends it on release):
+        // a document the classifier routes to bank statements gives it back.
+        ...(deferred ? {} : { scanPeriod: monthKey(planInfo.timezone) }),
         lineItems: [],
         total: null,
         warnings: [],
@@ -710,13 +719,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
         );
         // An approved emailed document vouches for its sender (email stage 0)
         // and counts toward its inbox's junk rate (email/stats.ts).
-        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved")]);
+        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved"), reconcileAfterChange(rid)]);
         return json(res, 200, serializeInvoice(id, updated));
       }
       if (m === "PUT" && action === "rate") {
         if (!can(member, "triage", "edit")) return forbidden(res);
         const { rate } = rerateSchema.parse(req.body);
         const updated = await rerateInvoice(rid, id, rate, member.uid);
+        await reconcileAfterChange(rid);
         return json(res, 200, serializeInvoice(id, updated));
       }
       if (m === "PUT" && action === "expense") {
@@ -805,7 +815,18 @@ async function route(req: Request, res: Response): Promise<unknown> {
           error: null,
           approvedAt: Date.now(),
         });
-        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved")]);
+        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), reconcileAfterChange(rid)]);
+        return json(res, 200, invoiceView(await ref.get()));
+      }
+      if (m === "PUT" && action === "payment") {
+        // "Paid another way" (docs/bank-feeds.md §Reconciliation UI): out of
+        // "receipt, not paid" without a bank movement; null undoes it.
+        if (!can(member, "finance", "edit")) return forbidden(res);
+        const { method } = invoicePaymentSchema.parse(req.body);
+        const snap = await ref.get();
+        if (!snap.exists) return json(res, 404, { error: "invoice not found" });
+        await ref.update({ payment: method ? { method, at: Date.now(), by: member.uid } : FieldValue.delete() });
+        await reconcileAfterChange(rid);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "PUT" && action === "reconcile") {
@@ -992,10 +1013,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
   }
 
-  // ── bank statements (docs/bank-feeds.md, Phase 1a) ────────────
-  // Structured files are parsed on the device and arrive as rows; PDFs
-  // are read here and wait in review. finance: read to view, edit to
-  // upload or change. The matcher and the reconciliation lists are 1b.
+  // ── bank statements and reconciliation (docs/bank-feeds.md) ───
+  // Structured files are parsed on the device and arrive as rows (a CSV /
+  // Excel layout no account knows yet asks POST /bank/mappings once); PDFs
+  // are read here and wait in preview / review. finance: read to view,
+  // edit to upload or resolve.
   if (head === "bank") {
     try {
       if (id === "accounts") {
@@ -1010,8 +1032,27 @@ async function route(req: Request, res: Response): Promise<unknown> {
           const ref = accountsCol(rid).doc(action);
           if (!(await ref.get()).exists) return json(res, 404, { error: "account_not_found" });
           if (Object.keys(body).length) await ref.update(body);
+          // An archived account's coverage no longer counts for "receipt, not paid".
+          if (body.status) await reconcileAfterChange(rid);
           return json(res, 200, accountView(action, (await ref.get()).data() as BankAccountDoc));
         }
+      }
+      if (id === "mappings" && m === "POST" && seg.length === 2) {
+        if (!can(member, "finance", "edit")) return forbidden(res);
+        const body = inferMappingSchema.parse(req.body);
+        return json(res, 200, await inferMapping(rid, body.rows));
+      }
+      if (id === "reconciliation" && m === "GET" && seg.length === 2) {
+        if (!can(member, "finance")) return forbidden(res);
+        const month = typeof req.query.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : undefined;
+        return json(res, 200, await reconciliationView(rid, month));
+      }
+      if (id === "transactions" && action && seg[3] === "resolve" && m === "POST" && seg.length === 4) {
+        if (!can(member, "finance", "edit")) return forbidden(res);
+        if (!/^[0-9a-f]{64}$/.test(action)) return json(res, 404, { error: "transaction_not_found" });
+        const body = resolveBankTxSchema.parse(req.body);
+        await resolveTransaction(rid, member.uid, action, body);
+        return json(res, 200, await reconciliationView(rid, typeof req.query.month === "string" ? req.query.month : undefined));
       }
       if (id === "statements") {
         if (m === "GET" && seg.length === 2) {
@@ -1045,13 +1086,13 @@ async function route(req: Request, res: Response): Promise<unknown> {
           if (m === "POST" && seg[3] === "confirm" && seg.length === 4) {
             if (!can(member, "finance", "edit")) return forbidden(res);
             const body = confirmBankStatementSchema.parse(req.body);
-            return json(res, 200, await confirmPdfStatement(rid, member.uid, action, body.account, body.currency, planInfo));
+            return json(res, 200, await confirmReadStatement(rid, member.uid, action, body.account, body.currency, planInfo));
           }
         }
       }
     } catch (err) {
       if (!(err instanceof RequestError)) throw err;
-      // An account or PDF allowance at its plan's cap is a paywall, like scans.
+      // An account or statement allowance at its plan's cap is a paywall, like scans.
       if (err.status === 402) return paywall(err.code);
       const dupId = (err as RequestError & { id?: string }).id;
       return json(res, err.status, { error: err.code, ...(dupId ? { id: dupId } : {}) });
@@ -1285,6 +1326,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         vendorName: body.vendorName?.trim() || null,
         note: body.note?.trim() || null,
       });
+      await reconcileAfterChange(rid);
       const fresh = await ref.get();
       return json(res, 200, { id, ...fresh.data() });
     }
@@ -1294,11 +1336,18 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const snap = await ref.get();
       if (!snap.exists) return json(res, 404, { error: "expense not found" });
       await ref.delete();
+      await reconcileAfterChange(rid);
       return json(res, 200, { ok: true });
     }
     if (m === "POST" && seg.length === 1) {
       if (!can(member, "finance", "edit")) return forbidden(res);
-      const body = expenseSchema.parse(req.body);
+      const body = createExpenseSchema.parse(req.body);
+      // The bank page's quick expense names the movement it explains.
+      if (body.bankTxKey) {
+        const tx = await txRef(rid, body.bankTxKey).get();
+        if (!tx.exists) return json(res, 404, { error: "transaction_not_found" });
+        if ((tx.get("amountMinor") as number) >= 0) return json(res, 409, { error: "not_an_outflow" });
+      }
       // Tag gate (free: 3 distinct tags). Existing tags always pass.
       if (Number.isFinite(planInfo.limits.expenseTags)) {
         const tagKey = normalizeName(body.tag);
@@ -1319,6 +1368,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
         createdAt: Date.now(),
       };
       const ref = await col("expenses").add(doc);
+      if (body.bankTxKey) await resolveTransaction(rid, member.uid, body.bankTxKey, { action: "link", kind: "expense", id: ref.id });
+      await reconcileAfterChange(rid);
       return json(res, 201, { id: ref.id, ...doc });
     }
   }

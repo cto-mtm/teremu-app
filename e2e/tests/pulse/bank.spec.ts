@@ -1,12 +1,15 @@
 /**
- * Bank statements, Phase 1a (docs/bank-feeds.md): a Norma 43 dropped into
- * the normal scanner → preview → saved → listed on /bank; the Pulse banner
- * asks for last month until it is uploaded; a CSV from an unknown bank
- * drives the column mapper once and is read without it the second time.
+ * Bank statements and reconciliation (docs/bank-feeds.md): a Norma 43
+ * dropped into the normal scanner → preview → saved → listed on /bank; the
+ * Pulse banner asks for last month until it is uploaded; a CSV from an
+ * unknown bank has its columns inferred once (the offline stand-in for the
+ * model), confirmed in the preview and read without a call the second
+ * time; then the month's "paid, no receipt" rows are resolved — one as a
+ * quick expense, one dismissed — and the Pulse card shows the month.
  *
  * Both projects share one restaurant, so each uses its own account (and
- * its own CSV header, since a saved mapping is the restaurant's), on Pro
- * so two accounts fit.
+ * its own CSV header, since a saved mapping is the restaurant's), on Max
+ * so two accounts and two inferred layouts fit whatever ran before.
  */
 import { test, expect } from '../../fixtures'
 import { setPlanEverywhere } from '../../flows/plan.flow'
@@ -56,17 +59,17 @@ function csv(project: keyof typeof ACCOUNTS, days: number[]): Buffer {
 }
 
 test.describe('Bank statements', () => {
-  test('a Norma 43 through the scanner, the monthly banner, and an unknown CSV through the mapper', async ({ page }, testInfo) => {
+  test('a Norma 43 through the scanner, the monthly banner, an unknown CSV read once, and the reconciliation', async ({ page }, testInfo) => {
     const project = testInfo.project.name === 'mobile' ? 'mobile' : 'chromium'
     const a = ACCOUNTS[project]
-    await setPlanEverywhere('pro')
+    await setPlanEverywhere('max')
 
     // 1. The statement for the month before last: preview, save, /bank.
     await page.goto('/scan')
     await page.getByTestId('scan-file-input').setInputFiles({ name: 'extracto.n43', mimeType: 'text/plain', buffer: n43(project, 2) })
     const sheet = page.getByTestId('bank-sheet')
     await expect(sheet).toBeVisible()
-    await expect(sheet.getByTestId('bank-integrity')).toContainText('Cuadra con el saldo')
+    await expect(sheet.getByTestId('bank-integrity')).toContainText('Cuadra con los saldos')
     await expect(sheet.getByTestId('bank-row-count')).toHaveText('3')
     await sheet.getByTestId('bank-account').selectOption({ label: 'Cuenta nueva' })
     await sheet.getByTestId('bank-save').click()
@@ -92,26 +95,52 @@ test.describe('Bank statements', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await expect(page.getByTestId('bank-banner')).toHaveCount(0)
 
-    // 4. A CSV from a bank Teremu doesn't know: the mapper, once.
+    // 4. A CSV from a bank Teremu doesn't know: its columns inferred once;
+    //    the first rows in the preview are the owner's check.
     const label = `${a.label} ••${a.account.slice(-4)}`
     await page.goto('/scan')
     await page.getByTestId('scan-file-input').setInputFiles({ name: 'movimientos.csv', mimeType: 'text/csv', buffer: csv(project, [4, 11]) })
-    await expect(sheet.getByTestId('bank-mapper')).toBeVisible()
-    // The guess already reads it; the owner confirms the account and saves.
+    await expect(sheet.getByTestId('bank-inferred')).toBeVisible()
     await expect(sheet.getByTestId('bank-row-count')).toHaveText('2')
+    await expect(sheet.getByTestId('bank-first-rows')).toContainText('COMISION MANTENIMIENTO 4')
     await sheet.getByTestId('bank-account').selectOption({ label })
     await sheet.getByTestId('bank-save').click()
     await expect(page).toHaveURL(/\/bank$/)
 
-    // 5. Same layout next time: read straight away, no mapper.
+    // 5. Same layout next time: the saved mapping reads it, nothing inferred.
     await page.goto('/scan')
     await page.getByTestId('scan-file-input').setInputFiles({ name: 'movimientos-2.csv', mimeType: 'text/csv', buffer: csv(project, [18, 25]) })
     await expect(sheet).toBeVisible()
-    await expect(sheet.getByTestId('bank-mapper')).toHaveCount(0)
+    await expect(sheet.getByTestId('bank-inferred')).toHaveCount(0)
     await expect(sheet.getByTestId('bank-row-count')).toHaveText('2')
     await sheet.getByTestId('bank-account').selectOption({ label })
     await sheet.getByTestId('bank-save').click()
     await expect(page).toHaveURL(/\/bank$/)
     await expect(page.getByTestId('bank-statements')).toContainText('CSV')
+
+    // 6. The reconciliation: last month's payments with no receipt (this
+    //    project's account only — the other project's are in the same list).
+    const unexplained = page.getByTestId('bank-paid-no-receipt')
+    const row = (text: string) => unexplained.locator('li').filter({ hasText: text }).filter({ hasText: label })
+    await expect(row('MERCADO CENTRAL')).toBeVisible()
+    // A quick expense files it through the normal expense path, linked.
+    await row('MERCADO CENTRAL').getByTestId('bank-quick-expense').click()
+    const expense = page.getByTestId('bank-expense-sheet')
+    await expense.getByTestId('bank-expense-tag').fill('Mercado')
+    await expense.getByTestId('bank-expense-save').click()
+    await expect(row('MERCADO CENTRAL')).toHaveCount(0)
+    await expect(page.getByTestId('bank-matched').locator('li').filter({ hasText: 'MERCADO CENTRAL' }).first()).toBeVisible()
+    // Dismissed with a reason: out of the list, kept under "dismissed".
+    await row('ENDESA').getByTestId('bank-dismiss').click()
+    await row('ENDESA').getByTestId('bank-dismiss-reason').selectOption('own_transfer')
+    await row('ENDESA').getByTestId('bank-dismiss-confirm').click()
+    await expect(row('ENDESA')).toHaveCount(0)
+
+    // 7. Pulse shows the month's counts, linking back to /bank.
+    await page.goto('/')
+    const card = page.getByTestId('bank-card')
+    await expect(card).toBeVisible()
+    await card.click()
+    await expect(page).toHaveURL(/\/bank$/)
   })
 })

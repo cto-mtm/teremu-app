@@ -1,26 +1,41 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
+  findSavedMapping,
+  mappingSample,
   readBankFile,
   readStatementTable,
+  signatureAt,
   type ColumnMapping,
   type ParsedStatement,
-  type TableLayout,
 } from '@teremu/shared'
 import { apiFetch, apiUpload } from '../lib/api'
 import { fileHash } from '../lib/batchImport'
 import { dateOrderFor, decimalMarkForCurrency } from '../lib/csv'
-import { bankAccountListSchema, bankAccountSchema, bankNoticeResponseSchema, bankStatementListSchema, bankStatementSchema } from '../lib/schemas'
-import type { BankAccount, BankStatement, Currency } from '../lib/types'
+import {
+  bankAccountListSchema,
+  bankAccountSchema,
+  bankMappingSchema,
+  bankNoticeResponseSchema,
+  bankReconciliationSchema,
+  bankStatementListSchema,
+  bankStatementSchema,
+} from '../lib/schemas'
+import type { BankAccount, BankReconciliation, BankStatement, Currency } from '../lib/types'
+import type { BankDismissReason, BankLinkKind, InvoicePaymentMethod } from '@teremu/shared'
 import { currentLocale } from '../i18n'
 import { useAuthStore } from './auth'
+import { useKitchenStore } from './kitchen'
 
 /**
- * Bank statements, Phase 1a (docs/bank-feeds.md). Structured files are
- * read here, on the device (@teremu/shared bank parsers), and wait in
- * `staged` for the preview sheet (BankStatementSheet.vue) — the file never
- * leaves the device, only its normalized rows. A PDF statement is uploaded
- * and comes back in review, staged the same way.
+ * Bank statements and their reconciliation (docs/bank-feeds.md).
+ * Structured files are read here, on the device (@teremu/shared bank
+ * parsers), and wait in `staged` for the preview sheet
+ * (BankStatementSheet.vue) — the file never leaves the device, only its
+ * normalized rows. A CSV / Excel layout no account knows yet sends its
+ * top rows (masked) to POST /bank/mappings once; every row is then read
+ * here with that mapping. A PDF is uploaded and comes back read, staged
+ * the same way. `recon` is the /bank page and the Pulse card.
  */
 
 /** Which account a statement goes to: an existing one, or a new one. */
@@ -30,10 +45,21 @@ export type AccountChoice = { id: string } | { new: { label?: string; last4?: st
 export type Staged =
   /** Norma 43 / OFX: read, ready. */
   | { kind: 'parsed'; key: number; fileName: string; fileHash: string; statement: ParsedStatement }
-  /** CSV / Excel: a table; `mapping` is the preset's or a saved one, null = the mapper decides. */
-  | { kind: 'table'; key: number; fileName: string; fileHash: string; format: 'csv' | 'xlsx' | 'xls_html'; table: string[][]; layout: TableLayout }
-  /** A PDF the server read: confirm into an account. */
-  | { kind: 'pdf'; key: number; statement: BankStatement }
+  /** CSV / Excel: a table and how it reads; `inferred` = the model's mapping, confirmed in the preview and saved. */
+  | {
+      kind: 'table'
+      key: number
+      fileName: string
+      fileHash: string
+      format: 'csv' | 'xlsx' | 'xls_html'
+      table: string[][]
+      headerRow: number
+      signature: string
+      mapping: ColumnMapping
+      inferred: boolean
+    }
+  /** Read by a model on the server (a PDF; a photo routed by the classifier): confirm into an account. */
+  | { kind: 'read'; key: number; statement: BankStatement }
 
 /** A failed call's error code (`"duplicate_statement"` → duplicate_statement). */
 const codeOf = (error: string): string => error.replace(/^"|"$/g, '')
@@ -45,6 +71,9 @@ export const useBankStore = defineStore('bank', () => {
   const loaded = ref(false)
   const error = ref<string | null>(null)
   const staged = ref<Staged[]>([])
+  const recon = ref<BankReconciliation | null>(null)
+  const reconLoaded = ref(false)
+  const reconError = ref<string | null>(null)
   let nextKey = 1
 
   const activeAccounts = computed(() => accounts.value.filter((a) => a.status === 'active'))
@@ -77,7 +106,7 @@ export const useBankStore = defineStore('bank', () => {
    */
   async function stageFile(file: File): Promise<string | null> {
     if (!loaded.value) await load()
-    const [read, hash] = await Promise.all([readBankFile(file.name, file, savedMappings()), fileHash(file)])
+    const [read, hash] = await Promise.all([readBankFile(file.name, file), fileHash(file)])
     if (!hash) return 'unreadable'
     if (read.kind === 'error') return read.reason
     if (read.kind === 'statements') {
@@ -93,46 +122,61 @@ export const useBankStore = defineStore('bank', () => {
       }
       return null
     }
-    staged.value.push({ kind: 'table', key: nextKey++, fileName: file.name, fileHash: hash, format: read.format, table: read.table, layout: read.layout })
+    // A layout an account already knows reads with no model call.
+    const saved = findSavedMapping(read.table, savedMappings())
+    if (saved) {
+      staged.value.push({ kind: 'table', key: nextKey++, fileName: file.name, fileHash: hash, format: read.format, table: read.table, ...saved, inferred: false })
+      return null
+    }
+    const res = await apiFetch('/bank/mappings', { method: 'POST', body: JSON.stringify({ format: read.format, rows: mappingSample(read.table) }) }, bankMappingSchema)
+    if (!res.ok) return errorKey(res.error)
+    const { headerRow, mapping } = res.data
+    staged.value.push({
+      kind: 'table',
+      key: nextKey++,
+      fileName: file.name,
+      fileHash: hash,
+      format: read.format,
+      table: read.table,
+      headerRow,
+      signature: signatureAt(read.table, headerRow),
+      mapping,
+      inferred: true,
+    })
     return null
   }
 
-  /** The statement a table yields under a mapping. */
-  function readTable(s: Extract<Staged, { kind: 'table' }>, mapping: ColumnMapping): ParsedStatement {
-    return readStatementTable(s.table, s.layout, mapping, s.format, conventions())
+  /** The statement a staged table yields under its mapping. */
+  function readTable(s: Extract<Staged, { kind: 'table' }>): ParsedStatement {
+    return readStatementTable(s.table, s, s.mapping, s.format, conventions())
   }
 
-  /** A PDF statement: the server reads it and it comes back in review. */
+  /** A PDF statement: the server reads it and it comes back for the preview. */
   async function uploadPdf(file: File): Promise<string | null> {
     const res = await apiUpload('/bank/statements/pdf', file, bankStatementSchema, {
       'Content-Type': 'application/pdf',
       'X-File-Name': encodeURIComponent(file.name),
     })
     if (!res.ok) return errorKey(res.error)
-    staged.value.push({ kind: 'pdf', key: nextKey++, statement: res.data })
+    staged.value.push({ kind: 'read', key: nextKey++, statement: res.data })
     return null
   }
 
-  /** A PDF in review from the statement list (its rows come with GET /:id). */
+  /** A read statement from the list (its rows come with GET /:id). */
   async function review(id: string): Promise<string | null> {
     const res = await apiFetch(`/bank/statements/${id}`, undefined, bankStatementSchema)
     if (!res.ok) return errorKey(res.error)
-    staged.value.push({ kind: 'pdf', key: nextKey++, statement: res.data })
+    staged.value.push({ kind: 'read', key: nextKey++, statement: res.data })
     return null
   }
 
   /** Save the head of the queue. Returns an error key or null. */
-  async function confirm(
-    s: Staged,
-    account: AccountChoice,
-    currency: Currency,
-    table?: { statement: ParsedStatement; mapping: ColumnMapping; saveMapping: boolean },
-  ): Promise<string | null> {
+  async function confirm(s: Staged, account: AccountChoice, currency: Currency): Promise<string | null> {
     let res
-    if (s.kind === 'pdf') {
+    if (s.kind === 'read') {
       res = await apiFetch(`/bank/statements/${s.statement.id}/confirm`, { method: 'POST', body: JSON.stringify({ account, currency }) }, bankStatementSchema)
     } else {
-      const statement = s.kind === 'parsed' ? s.statement : table!.statement
+      const statement = s.kind === 'parsed' ? s.statement : readTable(s)
       const body = {
         format: statement.format,
         fileName: s.fileName,
@@ -141,33 +185,32 @@ export const useBankStore = defineStore('bank', () => {
         ...(statement.account.number ? { accountNumber: statement.account.number } : {}),
         ...(statement.account.bankCode ? { bankCode: statement.account.bankCode } : {}),
         currency,
-        ...(statement.presetId ? { presetId: statement.presetId } : {}),
-        ...(s.kind === 'table' && table?.saveMapping && statement.signature ? { mapping: { signature: statement.signature, columns: table.mapping } } : {}),
+        // The owner just confirmed the model's mapping: next month needs no call.
+        ...(s.kind === 'table' && s.inferred ? { mapping: { signature: s.signature, columns: s.mapping } } : {}),
         ...(statement.periodFrom ? { periodFrom: statement.periodFrom } : {}),
         ...(statement.periodTo ? { periodTo: statement.periodTo } : {}),
         ...(statement.openingMinor !== undefined ? { openingMinor: statement.openingMinor } : {}),
         ...(statement.closingMinor !== undefined ? { closingMinor: statement.closingMinor } : {}),
-        integrity: statement.integrity,
         rows: statement.rows,
       }
       res = await apiFetch('/bank/statements', { method: 'POST', body: JSON.stringify(body) }, bankStatementSchema)
     }
     if (!res.ok) return errorKey(res.error)
     drop(s)
-    await load()
+    await Promise.all([load(), reconLoaded.value ? loadRecon(recon.value?.month) : Promise.resolve()])
     // The banner may be satisfied now.
     if (auth.profile?.bankStatementDue) void auth.reloadProfile()
     return null
   }
 
-  /** Leave a staged statement unsaved (a PDF in review stays on the server's list). */
+  /** Leave a staged statement unsaved (a read one stays on the server's list). */
   function drop(s: Staged): void {
     staged.value = staged.value.filter((x) => x.key !== s.key)
   }
 
   async function remove(id: string): Promise<boolean> {
     const res = await apiFetch(`/bank/statements/${id}`, { method: 'DELETE' })
-    if (res.ok) await load()
+    if (res.ok) await Promise.all([load(), reconLoaded.value ? loadRecon(recon.value?.month) : Promise.resolve()])
     return res.ok
   }
 
@@ -185,6 +228,40 @@ export const useBankStore = defineStore('bank', () => {
     auth.profile = { ...auth.profile, bankStatementDue: res.ok ? (res.data.bankStatementDue ?? null) : null }
   }
 
+  // ── Reconciliation ──
+
+  /** One month's lists (the latest month a statement covers by default). */
+  async function loadRecon(month?: string): Promise<void> {
+    const res = await apiFetch(`/bank/reconciliation${month ? `?month=${month}` : ''}`, undefined, bankReconciliationSchema)
+    if (res.ok) recon.value = res.data
+    reconError.value = res.ok ? null : res.error
+    reconLoaded.value = true
+  }
+
+  type Resolve = { action: 'link'; kind: BankLinkKind; id: string } | { action: 'confirm' | 'unlink' | 'reopen' } | { action: 'dismiss'; reason: BankDismissReason }
+
+  /** A person's decision on a movement; the answer is the month re-read. */
+  async function resolve(key: string, body: Resolve): Promise<boolean> {
+    const month = recon.value?.month
+    const res = await apiFetch(`/bank/transactions/${key}/resolve${month ? `?month=${month}` : ''}`, { method: 'POST', body: JSON.stringify(body) }, bankReconciliationSchema)
+    if (res.ok) recon.value = res.data
+    return res.ok
+  }
+
+  /** "Quick expense": the movement filed as an expense through the normal path, linked to it. */
+  async function quickExpense(key: string, form: { date: string; amount: number; tag: string; vendorName?: string }): Promise<boolean> {
+    const ok = await useKitchenStore().addExpense(form.date, form.amount, form.tag, undefined, form.vendorName, key)
+    if (ok) await loadRecon(recon.value?.month)
+    return ok
+  }
+
+  /** "Paid another way" on an invoice (null undoes it). */
+  async function markPaid(invoiceId: string, method: InvoicePaymentMethod | null): Promise<boolean> {
+    const res = await apiFetch(`/invoices/${invoiceId}/payment`, { method: 'PUT', body: JSON.stringify({ method }) })
+    if (res.ok) await loadRecon(recon.value?.month)
+    return res.ok
+  }
+
   /** A location switch: nothing of the previous location stays. */
   function reset(): void {
     accounts.value = []
@@ -192,9 +269,37 @@ export const useBankStore = defineStore('bank', () => {
     staged.value = []
     loaded.value = false
     error.value = null
+    recon.value = null
+    reconLoaded.value = false
+    reconError.value = null
   }
 
-  return { accounts, activeAccounts, statements, loaded, error, staged, reset, load, stageFile, readTable, uploadPdf, review, confirm, drop, remove, updateAccount, notice }
+  return {
+    accounts,
+    activeAccounts,
+    statements,
+    loaded,
+    error,
+    staged,
+    recon,
+    reconLoaded,
+    reconError,
+    reset,
+    load,
+    stageFile,
+    readTable,
+    uploadPdf,
+    review,
+    confirm,
+    drop,
+    remove,
+    updateAccount,
+    notice,
+    loadRecon,
+    resolve,
+    quickExpense,
+    markPaid,
+  }
 })
 
 /** An API error → its `bank.error.<key>`. */
@@ -204,12 +309,13 @@ function errorKey(error: string): string {
     duplicate_statement: 'duplicate',
     account_claimed: 'claimed',
     bank_account_limit: 'accountLimit',
-    bank_pdf_limit: 'pdfLimit',
+    bank_ai_limit: 'aiLimit',
     currency_mismatch: 'currency',
     account_mismatch: 'mismatch',
     pdf_unreadable: 'pdfUnreadable',
     statement_unreadable: 'noRows',
     pdf_too_long: 'pdfTooLong',
+    mapping_failed: 'mappingFailed',
   }
   return known[code] ?? 'failed'
 }

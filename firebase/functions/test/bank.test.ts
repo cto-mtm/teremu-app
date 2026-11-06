@@ -3,19 +3,23 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import {
-  detectLayout,
+  addDays,
   cccControlDigits,
+  findSavedMapping,
   lastDayOf,
+  mappingSample,
   normalizeAccountNumber,
   parseN43,
   previousMonth,
   readCsv,
   readStatementTable,
+  signatureAt,
   todayIn,
+  type ColumnMapping,
   type ParsedStatement,
 } from "@teremu/shared";
 import { FAKE_PDFS } from "../src/email/fake";
-import { sweepUnconfirmedPdfs } from "../src/bank/statements";
+import { sweepUnconfirmedStatements } from "../src/bank/statements";
 import { buildCsv, buildN43, type N43Options } from "../../../shared/src/bank/fixtures/build";
 import {
   api,
@@ -27,22 +31,35 @@ import {
   makeUserToken,
   post,
   put,
+  seedExpense,
+  seedInvoice,
   seedMember,
   setPlan,
+  upload,
   uniqueId,
+  waitForStatus,
   type Owner,
 } from "./helpers";
 import { NO_PERMS } from "./pos-helpers";
 
-// Bank statements, Phase 1a (docs/bank-feeds.md): rows parsed on the device
-// → POST /bank/statements → transactions keyed by (account, day, amount, n);
-// overlapping uploads merge; the same file twice is refused; one account
-// belongs to one location; the account number is never stored; PDFs are
-// read by the offline mock, wait in review, spend their own allowance; the
-// monthly banner in GET /me with snooze and dismiss.
+// Bank statements and reconciliation (docs/bank-feeds.md): rows parsed on
+// the device → POST /bank/statements → transactions keyed by (account, day,
+// amount, n); overlapping uploads merge; the same file twice is refused;
+// one account belongs to one location; the account number is never
+// stored; a CSV layout's mapping inferred once (offline heuristic) and
+// saved; PDFs and classifier-routed photos read by the offline mock, their
+// balances checked in code, spending their own allowance; the two-pass
+// matcher on statement confirm, approval and expenses; the resolution
+// actions; the monthly banner in GET /me with snooze and dismiss.
 
 const db = () => getFirestore();
 const newOwner = () => makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+/** An owner whose base currency is the Norma 43 fixtures' (EUR): the matcher compares like with like. */
+async function euroOwner(): Promise<Owner> {
+  const o = await newOwner();
+  await db().doc(`restaurants/${o.rid}`).set({ currency: "EUR" }, { merge: true });
+  return o;
+}
 const sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 
 /** Days relative to the restaurant's today (UTC: no timezone set). */
@@ -51,7 +68,7 @@ const lastMonth = () => previousMonth(today());
 const monthBefore = () => previousMonth(`${lastMonth()}-01`);
 const day = (period: string, d: number) => `${period}-${String(d).padStart(2, "0")}`;
 
-/** What the app sends for a parsed statement (BankStatementSheet.vue). */
+/** What the app sends for a parsed statement (bank store `confirm`). */
 function body(s: ParsedStatement, file: string, account: unknown = { new: {} }, extra: Record<string, unknown> = {}) {
   return {
     format: s.format,
@@ -65,7 +82,6 @@ function body(s: ParsedStatement, file: string, account: unknown = { new: {} }, 
     ...(s.periodTo ? { periodTo: s.periodTo } : {}),
     ...(s.openingMinor !== undefined ? { openingMinor: s.openingMinor } : {}),
     ...(s.closingMinor !== undefined ? { closingMinor: s.closingMinor } : {}),
-    integrity: s.integrity,
     rows: s.rows,
     ...extra,
   };
@@ -97,7 +113,7 @@ async function uploadN43(o: Owner, opts: N43Options, account: unknown = { new: {
 }
 
 const txCount = async (rid: string) => (await db().collection(`restaurants/${rid}/bankTransactions`).count().get()).data().count;
-const pdfCount = async (rid: string) => ((await db().doc(`restaurants/${rid}`).get()).get("bankPdfCount") as number | undefined) ?? 0;
+const aiCount = async (rid: string) => ((await db().doc(`restaurants/${rid}`).get()).get("bankAiCount") as number | undefined) ?? 0;
 
 beforeEach(async () => {
   account = randomAccount();
@@ -112,6 +128,10 @@ describe("permissions", () => {
       ["POST", "/bank/statements"],
       ["POST", "/bank/statements/pdf"],
       ["DELETE", "/bank/statements/abc"],
+      ["POST", "/bank/mappings"],
+      ["GET", "/bank/reconciliation"],
+      ["POST", `/bank/transactions/${"a".repeat(64)}/resolve`],
+      ["PUT", "/invoices/abc/payment"],
       ["PUT", "/me/notices/bank-statement"],
     ]) {
       expect((await api(path, { method, ...(method === "GET" ? {} : { body: {} }) })).status, `${method} ${path}`).toBe(401);
@@ -128,9 +148,12 @@ describe("permissions", () => {
     const strangerToken = await makeUserToken({ uid: stranger, email: `${stranger}@test.local` });
     const created = await uploadN43(o, n43For(lastMonth()));
     expect(created.status).toBe(201);
+    const [tx] = (await db().collection(`restaurants/${o.rid}/bankTransactions`).limit(1).get()).docs;
+    const inv = await seedInvoice(o.rid, { status: "approved" });
 
     expect((await get("/bank/statements", readerToken, o.rid)).status).toBe(200);
     expect((await get("/bank/accounts", readerToken, o.rid)).status).toBe(200);
+    expect((await get("/bank/reconciliation", readerToken, o.rid)).status).toBe(200);
     expect((await get(`/bank/statements/${created.body.id}`, readerToken, o.rid)).status).toBe(200);
     const file = buildN43(n43For(monthBefore()));
     const [s] = parseN43(file);
@@ -138,21 +161,32 @@ describe("permissions", () => {
     expect((await del(`/bank/statements/${created.body.id}`, readerToken, o.rid)).status).toBe(403);
     expect((await put(`/bank/accounts/${created.body.accountId}`, readerToken, { label: "x" }, o.rid)).status).toBe(403);
     expect((await put("/me/notices/bank-statement", readerToken, { period: lastMonth(), action: "dismiss" }, o.rid)).status).toBe(403);
+    expect((await post("/bank/mappings", readerToken, { format: "csv", rows: [["a"], ["b"]] }, o.rid)).status).toBe(403);
+    expect((await post(`/bank/transactions/${tx.id}/resolve`, readerToken, { action: "dismiss", reason: "personal" }, o.rid)).status).toBe(403);
+    expect((await put(`/invoices/${inv.id}/payment`, readerToken, { method: "cash" }, o.rid)).status).toBe(403);
 
     expect((await get("/bank/statements", strangerToken, o.rid)).status).toBe(403);
     expect((await get("/bank/accounts", strangerToken, o.rid)).status).toBe(403);
+    expect((await get("/bank/reconciliation", strangerToken, o.rid)).status).toBe(403);
     // finance: read never sees the banner either.
     expect((await get("/me", readerToken, o.rid)).body.bankStatementDue).toBeNull();
   });
 
-  it("another location cannot reach a statement by id", async () => {
+  it("another location cannot reach a statement, a movement or an invoice by id", async () => {
     const a = await newOwner();
     const b = await newOwner();
     const created = await uploadN43(a, n43For(lastMonth()));
+    const [tx] = (await db().collection(`restaurants/${a.rid}/bankTransactions`).limit(1).get()).docs;
+    const inv = await seedInvoice(a.rid, { status: "approved" });
     expect((await get(`/bank/statements/${created.body.id}`, b.token, b.rid)).status).toBe(404);
     expect((await del(`/bank/statements/${created.body.id}`, b.token, b.rid)).status).toBe(404);
+    expect((await post(`/bank/transactions/${tx.id}/resolve`, b.token, { action: "dismiss", reason: "other" }, b.rid)).status).toBe(404);
+    expect((await put(`/invoices/${inv.id}/payment`, b.token, { method: "cash" }, b.rid)).status).toBe(404);
     // Naming the other rid in the header doesn't help: membership is checked.
     expect((await get(`/bank/statements/${created.body.id}`, b.token, a.rid)).status).not.toBe(200);
+    // (an rid the caller is not a member of falls back to their own location: never a's data)
+    const theirs = await get("/bank/reconciliation", b.token, a.rid);
+    expect(theirs.status === 200 ? theirs.body : null).toBeNull();
   });
 });
 
@@ -161,7 +195,7 @@ describe("structured statements", () => {
     const o = await newOwner();
     const res = await uploadN43(o, n43For(lastMonth()));
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ format: "n43", status: "confirmed", integrity: "balanced", counts: { rows: 4, added: 4, merged: 0, inflows: 1, outflows: 3 } });
+    expect(res.body).toMatchObject({ format: "n43", status: "confirmed", integrity: "reconciled", counts: { rows: 4, added: 4, merged: 0, inflows: 1, outflows: 3 } });
     expect(res.body.fileHash).toBeUndefined();
     const accounts = await get("/bank/accounts", o.token, o.rid);
     expect(accounts.body).toHaveLength(1);
@@ -171,6 +205,20 @@ describe("structured statements", () => {
     const tx = await db().collection(`restaurants/${o.rid}/bankTransactions`).where("creditorId", "==", "ES12000A81948077").get();
     expect(tx.docs[0].data()).toMatchObject({ amountMinor: -12_345, scheme: "direct_debit", resolution: { status: "unmatched" }, descriptionFrom: "n43" });
     expect(tx.docs[0].get("expireAt")).toBeTruthy();
+    // A Norma 43 costs no AI.
+    expect(await aiCount(o.rid)).toBe(0);
+  });
+
+  it("recomputes the balance check from the rows, whatever the client claims", async () => {
+    const o = await newOwner();
+    const file = buildN43(n43For(lastMonth()));
+    const [s] = parseN43(file);
+    const res = await post("/bank/statements", o.token, { ...body(s, file), closingMinor: (s.closingMinor ?? 0) + 100 }, o.rid);
+    expect(res.status).toBe(201);
+    expect(res.body.integrity).toBe("mismatch");
+    expect(res.body.warnings).toContainEqual({ code: "footer_mismatch", gapMinor: 100 });
+    // The claim field of the old shape is refused outright (strict).
+    expect((await post("/bank/statements", o.token, { ...body(s, buildN43(n43For(monthBefore()))), integrity: "reconciled" }, o.rid)).status).toBe(400);
   });
 
   it("never stores the account number, and masks card numbers in descriptions", async () => {
@@ -250,31 +298,6 @@ describe("structured statements", () => {
     expect((await uploadN43(o, other)).status).toBe(201);
   });
 
-  it("a CSV from an unknown bank: the confirmed mapping is saved on the account", async () => {
-    const o = await newOwner();
-    const csv = buildCsv(["Fecha", "Detalle", "Cargos", "Abonos", "Saldo"], [
-      [`02/${lastMonth().slice(5)}/${lastMonth().slice(0, 4)}`, "COMISION MANTENIMIENTO", "12,00", "", "988,00"],
-      [`28/${lastMonth().slice(5)}/${lastMonth().slice(0, 4)}`, "INGRESO", "", "500,00", "1.488,00"],
-    ]);
-    const table = readCsv(csv);
-    const layout = detectLayout(table);
-    expect(layout.mapping).toBeNull();
-    const s = readStatementTable(table, layout, layout.guess!, "csv", { dateOrder: "DMY", decimal: "," });
-    const res = await post(
-      "/bank/statements",
-      o.token,
-      { ...body(s, csv, { new: { label: "Cuenta del local", last4: "9876" } }), fileName: "movimientos.csv", mapping: { signature: layout.signature, columns: layout.guess } },
-      o.rid,
-    );
-    expect(res.status).toBe(201);
-    expect(res.body.integrity).toBe("balanced");
-    const [account] = (await get("/bank/accounts", o.token, o.rid)).body;
-    expect(account).toMatchObject({ label: "Cuenta del local", last4: "9876" });
-    expect(account.mappings[layout.signature]).toEqual(layout.guess);
-    // Next month, the saved mapping reads the same layout without the mapper.
-    expect(detectLayout(table, account.mappings).mapping).toEqual(layout.guess);
-  });
-
   it("rejects malformed rows and a currency that is not the account's", async () => {
     const o = await newOwner();
     const file = buildN43(n43For(lastMonth()));
@@ -313,15 +336,75 @@ describe("structured statements", () => {
   });
 });
 
+describe("CSV / Excel: the column mapping, inferred once per layout", () => {
+  const ym = () => lastMonth();
+  const csvFor = (header: string[]) =>
+    buildCsv(header, [
+      [`02/${ym().slice(5)}/${ym().slice(0, 4)}`, "COMISION MANTENIMIENTO", "12,00", "", "988,00"],
+      [`28/${ym().slice(5)}/${ym().slice(0, 4)}`, "INGRESO", "", "500,00", "1.488,00"],
+    ], ";", ["Cuenta;ES91 2100 0418 4502 0005 1332", `Periodo;${ym()}`]);
+
+  it("infers the mapping (offline heuristic), the app reads every row with it, and the account saves it", async () => {
+    const o = await newOwner();
+    const csv = csvFor(["Fecha", "Detalle", "Cargos", "Abonos", "Saldo"]);
+    const table = readCsv(csv);
+    const inferred = await post("/bank/mappings", o.token, { format: "csv", rows: mappingSample(table) }, o.rid);
+    expect(inferred.status).toBe(200);
+    expect(inferred.body).toMatchObject({ headerRow: 2, mapping: { date: 0, description: [1], debit: 2, credit: 3, balance: 4 } });
+    // A model call (here its stand-in) spends one statement of the AI allowance.
+    expect(await aiCount(o.rid)).toBe(1);
+
+    const mapping = inferred.body.mapping as ColumnMapping;
+    const signature = signatureAt(table, inferred.body.headerRow);
+    const s = readStatementTable(table, { headerRow: inferred.body.headerRow, signature }, mapping, "csv", { dateOrder: "DMY", decimal: "," });
+    expect(s.rows.map((r) => r.amountMinor)).toEqual([-1_200, 50_000]);
+    const res = await post(
+      "/bank/statements",
+      o.token,
+      { ...body(s, csv, { new: { label: "Cuenta del local", last4: "9876" } }), fileName: "movimientos.csv", format: "csv", mapping: { signature, columns: mapping } },
+      o.rid,
+    );
+    expect(res.status).toBe(201);
+    expect(res.body.integrity).toBe("reconciled");
+    const [acc] = (await get("/bank/accounts", o.token, o.rid)).body;
+    expect(acc).toMatchObject({ label: "Cuenta del local", last4: "9876" });
+    expect(acc.mappings[signature]).toEqual(mapping);
+    // Next month the saved mapping reads the same layout: no call, no allowance.
+    expect(findSavedMapping(readCsv(csvFor(["Fecha", "Detalle", "Cargos", "Abonos", "Saldo"]).replace("Periodo", "Periodo nuevo")), acc.mappings)).toMatchObject({
+      headerRow: 2,
+      mapping,
+    });
+  });
+
+  it("never sends more than the sample, and a table it cannot map gives the allowance back", async () => {
+    const o = await newOwner();
+    const tooMany = Array.from({ length: 30 }, () => ["a", "b"]);
+    expect((await post("/bank/mappings", o.token, { format: "csv", rows: tooMany }, o.rid)).status).toBe(400);
+    const res = await post("/bank/mappings", o.token, { format: "csv", rows: [["hola", "mundo"], ["sin", "fechas"]] }, o.rid);
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("mapping_failed");
+    expect(await aiCount(o.rid)).toBe(0);
+  });
+
+  it("shares the AI allowance with PDFs: Free reads one statement a month", async () => {
+    const o = await newOwner();
+    const rows = mappingSample(readCsv(csvFor(["Fecha", "Detalle", "Cargos", "Abonos", "Saldo"])));
+    expect((await post("/bank/mappings", o.token, { format: "csv", rows }, o.rid)).status).toBe(200);
+    const second = await post("/bank/mappings", o.token, { format: "csv", rows }, o.rid);
+    expect(second.status).toBe(402);
+    expect(second.body).toMatchObject({ error: "bank_ai_limit", upgradeTo: "pro" });
+  });
+});
+
 describe("PDF statements", () => {
-  const statementPdf = (period: string, closing: string) =>
+  const statementPdf = (period: string, closing: string, ingreso = "500,00") =>
     FAKE_PDFS.rows([
       ["EXTRACTO DE MOVIMIENTOS DE LA CUENTA CORRIENTE"],
       ["Banco de Pruebas S.A. - Oficina 0418 - Madrid"],
       ["Cuenta", "", "", "ES91 **** 1332"],
       ["Saldo anterior", "", "", "1.000,00"],
       [`02/${period.slice(5)}/${period.slice(0, 4)}`, "RECIBO", "-123,45", "876,55"],
-      [`10/${period.slice(5)}/${period.slice(0, 4)}`, "INGRESO", "500,00", "1.376,55"],
+      [`10/${period.slice(5)}/${period.slice(0, 4)}`, "INGRESO", ingreso, "1.376,55"],
       [`20/${period.slice(5)}/${period.slice(0, 4)}`, "COMISION", "-6,00", "1.370,55"],
       ["Saldo final", "", "", closing],
     ]);
@@ -335,17 +418,17 @@ describe("PDF statements", () => {
     return { status: res.status, body: (await res.json()) as any };
   };
 
-  it("reads a PDF into review, confirms it into an account, deletes the file", async () => {
+  it("reads a PDF into preview, confirms it into an account, deletes the file", async () => {
     const o = await newOwner();
     const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"));
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ format: "pdf", status: "review", integrity: "balanced", pendingRows: 3, accountId: null });
+    expect(res.body).toMatchObject({ format: "pdf", status: "preview", integrity: "reconciled", pendingRows: 3, accountId: null });
     expect(res.body.pending.rows.map((r: { amountMinor: number }) => r.amountMinor)).toEqual([-12_345, 50_000, -600]);
     expect(res.body.pending.last4).toBe("1332");
     expect(await txCount(o.rid)).toBe(0);
     const [files] = await getStorage().bucket().getFiles({ prefix: `bankStatements/${o.rid}/` });
     expect(files).toHaveLength(1);
-    expect(await pdfCount(o.rid)).toBe(1);
+    expect(await aiCount(o.rid)).toBe(1);
 
     const confirmed = await post(`/bank/statements/${res.body.id}/confirm`, o.token, { account: { new: {} } }, o.rid);
     expect(confirmed.status).toBe(200);
@@ -359,34 +442,53 @@ describe("PDF statements", () => {
     expect((await post(`/bank/statements/${res.body.id}/confirm`, o.token, { account: { id: account.id } }, o.rid)).status).toBe(409);
   });
 
-  it("marks a PDF whose balances don't add up, with the gap", async () => {
+  it("a gap the balances can't explain goes to review, flagged, never corrected", async () => {
     const o = await newOwner();
     const res = await uploadPdf(o, statementPdf(lastMonth(), "1.380,55"));
     expect(res.status).toBe(201);
-    expect(res.body.integrity).toBe("mismatch");
+    expect(res.body).toMatchObject({ status: "review", integrity: "mismatch" });
     expect(res.body.warnings).toContainEqual({ code: "footer_mismatch", gapMinor: 1_000 });
+    expect(res.body.pending.rows.map((r: { amountMinor: number }) => r.amountMinor)).toEqual([-12_345, 50_000, -600]);
+    // A statement in review can still be saved by the owner, knowingly.
+    expect((await post(`/bank/statements/${res.body.id}/confirm`, o.token, { account: { new: {} } }, o.rid)).status).toBe(200);
   });
 
-  it("spends its own allowance (Free: one a month), refunded when the file can't be read", async () => {
+  it("a credit read as a debit is corrected when the printed balances prove it, and says so", async () => {
+    const o = await newOwner();
+    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55", "-500,00"));
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ status: "preview", integrity: "reconciled" });
+    expect(res.body.pending.rows[1].amountMinor).toBe(50_000);
+    expect(res.body.warnings).toContainEqual({ code: "sign_flipped", row: 2 });
+  });
+
+  it("a running balance that breaks flags its row", async () => {
+    const o = await newOwner();
+    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55", "400,00"));
+    expect(res.body).toMatchObject({ status: "review", integrity: "mismatch" });
+    expect(res.body.warnings).toContainEqual({ code: "balance_break", row: 2 });
+  });
+
+  it("spends the AI allowance (Free: one a month), refunded when the file can't be read", async () => {
     const o = await newOwner();
     const locked = await uploadPdf(o, FAKE_PDFS.protected());
     expect(locked.status).toBe(422);
     expect(locked.body.error).toBe("pdf_unreadable");
-    expect(await pdfCount(o.rid)).toBe(0);
+    expect(await aiCount(o.rid)).toBe(0);
     expect((await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"))).status).toBe(201);
     const second = await uploadPdf(o, statementPdf(monthBefore(), "1.370,55"));
     expect(second.status).toBe(402);
-    expect(second.body.error).toBe("bank_pdf_limit");
+    expect(second.body.error).toBe("bank_ai_limit");
     // The scan meter is untouched.
     expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
   });
 
-  it("the daily sweep deletes a PDF never confirmed after 7 days", async () => {
+  it("the daily sweep deletes a statement never confirmed after 7 days", async () => {
     const o = await newOwner();
     const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"));
     const ref = db().doc(`restaurants/${o.rid}/bankStatements/${res.body.id}`);
-    expect(await sweepUnconfirmedPdfs(Date.now())).toBe(0);
-    expect(await sweepUnconfirmedPdfs(Date.now() + 8 * 86_400_000)).toBeGreaterThanOrEqual(1);
+    expect(await sweepUnconfirmedStatements(Date.now())).toBe(0);
+    expect(await sweepUnconfirmedStatements(Date.now() + 8 * 86_400_000)).toBeGreaterThanOrEqual(1);
     expect((await ref.get()).exists).toBe(false);
     const [files] = await getStorage().bucket().getFiles({ prefix: `bankStatements/${o.rid}/` });
     expect(files).toHaveLength(0);
@@ -395,6 +497,192 @@ describe("PDF statements", () => {
   it("refuses a body that is not a PDF", async () => {
     const o = await newOwner();
     expect((await api("/bank/statements/pdf", { token: o.token, rid: o.rid, method: "POST", body: { x: 1 } })).status).toBe(415);
+  });
+});
+
+describe("a statement photographed in the scanner (the classifier routes it)", () => {
+  /** A page the offline classifier reads as a bank statement: a cyan corner tab (ocr.ts pageMark). */
+  async function statementPhoto(): Promise<Buffer> {
+    const { createCanvas } = await import("@napi-rs/canvas");
+    const canvas = createCanvas(600, 800);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 600, 800);
+    ctx.fillStyle = "#00ffff";
+    ctx.fillRect(0, 0, 60, 60);
+    ctx.fillStyle = "#000000";
+    ctx.fillText(`EXTRACTO ${uniqueId()}`, 100, 200);
+    return canvas.encode("jpeg", 90);
+  }
+
+  it("gives the scan back, reads it as a statement in preview, and leaves a pointer in Triage", async () => {
+    const o = await newOwner();
+    const created = await upload<{ id: string }>("/invoices", o.token, await statementPhoto(), o.rid);
+    expect(created.status).toBe(201);
+    const doc = await waitForStatus(o.token, created.body.id, "failed");
+    expect(doc.error).toBe("bank_statement");
+    const statementId = (doc as { bankStatementId?: string }).bankStatementId!;
+    expect(statementId).toBeTruthy();
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
+    expect(await aiCount(o.rid)).toBe(1);
+
+    const statement = await get(`/bank/statements/${statementId}`, o.token, o.rid);
+    expect(statement.body).toMatchObject({ format: "scan", status: "preview", integrity: "reconciled", invoiceId: created.body.id });
+    expect(statement.body.pending.rows.length).toBeGreaterThan(0);
+
+    // Confirmed: the rows land, and the document it came in as goes with its pages.
+    const confirmed = await post(`/bank/statements/${statementId}/confirm`, o.token, { account: { new: { label: "Cuenta" } } }, o.rid);
+    expect(confirmed.status).toBe(200);
+    expect((await db().doc(`restaurants/${o.rid}/invoices/${created.body.id}`).get()).exists).toBe(false);
+    const [pages] = await getStorage().bucket().getFiles({ prefix: `receipts/${o.rid}/${created.body.id}` });
+    expect(pages).toHaveLength(0);
+  });
+
+  it("with the allowance spent: still no scan, and the pointer says why", async () => {
+    const o = await newOwner();
+    await db().doc(`restaurants/${o.rid}`).set({ bankAiPeriod: today().slice(0, 7), bankAiCount: 1 }, { merge: true });
+    const created = await upload<{ id: string }>("/invoices", o.token, await statementPhoto(), o.rid);
+    const doc = await waitForStatus(o.token, created.body.id, "failed");
+    expect(doc.error).toBe("bank_statement_limit");
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
+  });
+});
+
+describe("reconciliation: the two-pass matcher and the three lists", () => {
+  const newOwner = euroOwner;
+  const m = () => lastMonth();
+  /** Last month's statement: an Endesa debit, a Makro debit, a 350 card charge, a transfer in. */
+  const statement = (over: Partial<N43Options> = {}) =>
+    n43For(m(), {
+      movements: [
+        { date: day(m(), 4), amountMinor: -12_345, concept: "03", texts: ["RECIBO ENDESA ENERGIA"] },
+        { date: day(m(), 9), amountMinor: -9_990, concept: "04", texts: ["TRANSFERENCIA 0042"] },
+        { date: day(m(), 12), amountMinor: -350, concept: "12", texts: ["COMPRA TARJETA BAR PEPE"] },
+        { date: day(m(), 20), amountMinor: 250_000, concept: "04", texts: ["TRANSFERENCIA CLIENTE"] },
+      ],
+      ...over,
+    });
+  const recon = (o: Owner, month = m()) => get(`/bank/reconciliation?month=${month}`, o.token, o.rid);
+  const keyOf = (r: { body: any }, description: string) =>
+    [...r.body.paidNoReceipt, ...r.body.matched].find((t: { description: string }) => t.description.includes(description))!.key as string;
+
+  it("is null before any account exists", async () => {
+    const o = await newOwner();
+    const res = await recon(o);
+    expect(res.status).toBe(200);
+    expect(res.body).toBeNull();
+  });
+
+  it("on confirm: a named unique pair matches, an unnamed one is suggested, the rest is paid with no receipt", async () => {
+    const o = await newOwner();
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Endesa Energía SAU", invoiceDate: day(m(), 1), total: 123.45 });
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Makro", invoiceDate: day(m(), 3), total: 99.9 });
+    await uploadN43(o, statement());
+    const res = await recon(o);
+    expect(res.status).toBe(200);
+    expect(res.body.month).toBe(m());
+    expect(res.body.counts).toMatchObject({ outflows: 3, matched: 1, suggested: 1, paidNoReceipt: 1, paidNoReceiptMinor: 350 });
+    expect(res.body.matched.map((t: any) => [t.status, t.links[0].vendorName])).toEqual([
+      ["suggested", "Makro"],
+      ["matched", "Endesa Energía SAU"],
+    ]);
+    expect(res.body.paidNoReceipt[0]).toMatchObject({ amountMinor: -350, description: expect.stringContaining("BAR PEPE") });
+  });
+
+  it("an invoice approved later clears its row: the matcher runs on approval", async () => {
+    const o = await newOwner();
+    await uploadN43(o, statement());
+    expect((await recon(o)).body.counts.paidNoReceipt).toBe(3);
+    const inv = await seedInvoice(o.rid, {
+      status: "needs_review",
+      vendorName: "Endesa",
+      invoiceDate: day(m(), 1),
+      total: 123.45,
+      lineItems: [{ name: "Luz", qty: 1, unit: "each", unitPrice: 123.45, total: 123.45, category: "other", subcategory: null }],
+    });
+    const approved = await put(`/invoices/${inv.id}/approve`, o.token, { vendorName: "Endesa", invoiceDate: day(m(), 1), lineItems: inv.lineItems }, o.rid);
+    expect(approved.status).toBe(200);
+    const tx = await db().collection(`restaurants/${o.rid}/bankTransactions`).where("amountMinor", "==", -12_345).get();
+    expect(tx.docs[0].get("resolution")).toMatchObject({ status: "matched", by: "auto", links: [{ kind: "invoice", id: inv.id }] });
+  });
+
+  it("confirm a suggestion, unlink a match, dismiss with a reason, reopen — a person's decision is kept", async () => {
+    const o = await newOwner();
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Endesa", invoiceDate: day(m(), 1), total: 123.45 });
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Makro", invoiceDate: day(m(), 3), total: 99.9 });
+    await uploadN43(o, statement());
+    let res = await recon(o);
+    const makro = keyOf(res, "0042");
+    const endesa = keyOf(res, "ENDESA");
+    const bar = keyOf(res, "BAR PEPE");
+
+    res = await post(`/bank/transactions/${makro}/resolve?month=${m()}`, o.token, { action: "confirm" }, o.rid);
+    expect(res.status).toBe(200);
+    expect(res.body.matched.find((t: any) => t.key === makro)).toMatchObject({ status: "matched", by: "manual" });
+    // Nothing left to confirm.
+    expect((await post(`/bank/transactions/${makro}/resolve`, o.token, { action: "confirm" }, o.rid)).status).toBe(409);
+
+    res = await post(`/bank/transactions/${endesa}/resolve?month=${m()}`, o.token, { action: "unlink" }, o.rid);
+    expect(res.body.paidNoReceipt.find((t: any) => t.key === endesa)).toMatchObject({ status: "unmatched", by: "manual" });
+    // A re-run (any approval, the page opening) never re-links what a person unlinked.
+    expect((await recon(o)).body.paidNoReceipt.map((t: any) => t.key)).toContain(endesa);
+
+    res = await post(`/bank/transactions/${bar}/resolve?month=${m()}`, o.token, { action: "dismiss", reason: "personal" }, o.rid);
+    expect(res.body.dismissed).toEqual([expect.objectContaining({ key: bar, dismissReason: "personal" })]);
+    expect(res.body.counts.paidNoReceipt).toBe(1);
+
+    res = await post(`/bank/transactions/${endesa}/resolve?month=${m()}`, o.token, { action: "reopen" }, o.rid);
+    // Back to the matcher, which matches it again.
+    expect(res.body.matched.find((t: any) => t.key === endesa)).toMatchObject({ status: "matched", by: "auto" });
+
+    expect((await post(`/bank/transactions/${bar}/resolve`, o.token, { action: "dismiss", reason: "nope" }, o.rid)).status).toBe(400);
+    expect((await post(`/bank/transactions/${"0".repeat(64)}/resolve`, o.token, { action: "unlink" }, o.rid)).status).toBe(404);
+  });
+
+  it("links a row by hand to an expense, and a quick expense files and links in one go", async () => {
+    const o = await newOwner();
+    await setPlan(o.rid, "pro");
+    const expense = await seedExpense(o.rid, { date: day(m(), 1), amount: 50, tag: "Varios", vendorName: "Otro" });
+    await uploadN43(o, statement());
+    let res = await recon(o);
+    const bar = keyOf(res, "BAR PEPE");
+    const makro = keyOf(res, "0042");
+    expect(res.body.linkable.map((d: any) => d.id)).toContain(expense.id);
+    res = await post(`/bank/transactions/${makro}/resolve?month=${m()}`, o.token, { action: "link", kind: "expense", id: expense.id }, o.rid);
+    expect(res.status).toBe(200);
+    expect(res.body.matched.find((t: any) => t.key === makro)).toMatchObject({ status: "matched", by: "manual", links: [expect.objectContaining({ id: expense.id })] });
+    expect((await post(`/bank/transactions/${bar}/resolve`, o.token, { action: "link", kind: "invoice", id: "missing" }, o.rid)).status).toBe(404);
+
+    const quick = await post("/expenses", o.token, { date: day(m(), 12), amount: 3.5, tag: "Café", vendorName: "Bar Pepe", bankTxKey: bar }, o.rid);
+    expect(quick.status).toBe(201);
+    res = await recon(o);
+    expect(res.body.matched.find((t: any) => t.key === bar)).toMatchObject({ status: "matched", by: "manual", links: [expect.objectContaining({ id: quick.body.id, kind: "expense" })] });
+    // An inflow is never filed as an expense, and an unknown movement is a 404 before anything is written.
+    const inflow = (await db().collection(`restaurants/${o.rid}/bankTransactions`).where("amountMinor", ">", 0).get()).docs[0].id;
+    expect((await post("/expenses", o.token, { date: day(m(), 20), amount: 2500, tag: "Café", bankTxKey: inflow }, o.rid)).status).toBe(409);
+    expect((await post("/expenses", o.token, { date: day(m(), 20), amount: 1, tag: "Café", bankTxKey: "f".repeat(64) }, o.rid)).status).toBe(404);
+  });
+
+  it("receipt, not paid: past 35 days with no outflow while the statements cover it; paid another way takes it out", async () => {
+    const o = await newOwner();
+    // Two months of statements cover the month before last entirely.
+    await uploadN43(o, n43For(monthBefore(), { movements: [{ date: day(monthBefore(), 3), amountMinor: -100, concept: "17", texts: ["COMISION"] }] }));
+    await uploadN43(o, n43For(m(), { openingMinor: 499_900, movements: [{ date: day(m(), 3), amountMinor: -100, concept: "17", texts: ["COMISION"] }] }));
+    // Its payment window opens inside the coverage (5 days before its date)
+    // and it was due 35 days later, still covered and before today.
+    const unpaid = await seedInvoice(o.rid, { status: "approved", vendorName: "Pescados Ruiz", invoiceDate: `${monthBefore()}-06`, total: 432.1 });
+    expect(addDays(`${monthBefore()}-06`, 35) <= lastDayOf(m())).toBe(true);
+    const invMonth = monthBefore();
+    let res = await recon(o, invMonth);
+    expect(res.body.receiptNotPaid.map((d: any) => d.id)).toEqual([unpaid.id]);
+    expect(res.body.counts).toMatchObject({ receiptNotPaid: 1, receiptNotPaidMinor: 43_210 });
+    expect((await put(`/invoices/${unpaid.id}/payment`, o.token, { method: "cash" }, o.rid)).status).toBe(200);
+    res = await recon(o, invMonth);
+    expect(res.body.receiptNotPaid).toEqual([]);
+    expect((await put(`/invoices/${unpaid.id}/payment`, o.token, { method: "barter" }, o.rid)).status).toBe(400);
+    // Undone: it is due again.
+    await put(`/invoices/${unpaid.id}/payment`, o.token, { method: null }, o.rid);
+    expect((await recon(o, invMonth)).body.receiptNotPaid).toHaveLength(1);
   });
 });
 

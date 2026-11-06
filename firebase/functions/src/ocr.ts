@@ -25,7 +25,7 @@ import {
 } from "./models.js";
 import type { CountryPack } from "./countries/types.js";
 import { blockForLines, completeTaxBlock, hasTaxBlock } from "./taxes.js";
-import { PAYSLIP_PERIOD, payslipAmount, payslipWarnings, periodEnd, todayIn, type PayslipFigures } from "@teremu/shared";
+import { looksLikeBankStatementText, PAYSLIP_PERIOD, payslipAmount, payslipWarnings, periodEnd, todayIn, type PayslipFigures } from "@teremu/shared";
 
 // "meat: beef|pork|lamb|cured_meats; poultry: chicken|…" — the taxonomy
 // rendered for the prompt straight from the shared vocabulary, so the
@@ -40,7 +40,7 @@ const EXTRACTION_PROMPT = `You are an expert at reading the documents a restaura
 FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdown fences, no commentary) in exactly this shape:
 
 {
-  "kind": "one of: receipt (any document that bills or charges the business: a purchase receipt, vendor invoice or delivery note, and also rent receipts, utility and fuel bills, professional fees, subscriptions, and payroll documents — payslips and payroll summaries), other (anything that is not such a document: people, food photos, menus, screenshots, blank pages)",
+  "kind": "one of: receipt (any document that bills or charges the business: a purchase receipt, vendor invoice or delivery note, and also rent receipts, utility and fuel bills, professional fees, subscriptions, and payroll documents — payslips and payroll summaries), bank_statement (the restaurant's own BANK or CARD ACCOUNT statement: extracto bancario / extracto de cuenta / movimientos / account statement — the bank's list of money in and out with balances; NOT a vendor's statement of account), other (anything that is not such a document: people, food photos, menus, screenshots, blank pages)",
   "title": "the document's own heading as printed (e.g. FACTURA, Factura simplificada, ALBARÁN, Albarán valorado, Nota de entrega, Invoice, Packing slip, Delivery note, Abono), or null",
   "docType": "one of: invoice (factura / bill / ticket / receipt — the vendor charging money), delivery_note (albarán / packing slip / nota de entrega / delivery note — goods handed over, to be billed later; an albarán VALORADO shows prices and is STILL a delivery note), credit_memo (abono / factura rectificativa / credit note / credit memo / return — the vendor crediting money back; report its quantities and amounts as POSITIVE numbers), payslip (nómina / recibo de salarios / recibo de nómina / payslip / pay stub / earnings statement, or a payroll SUMMARY covering every employee: resumen de nóminas, the gestoría's monthly payroll sheet, a payroll register / payroll journal)",
   "confidence": 0.9,
@@ -63,7 +63,7 @@ FIRST classify the image, THEN extract. Reply with ONLY a JSON object (no markdo
 }
 
 Rules:
-- If "kind" is "other", set lineItems to [] and everything else to null — do NOT invent data.
+- If "kind" is "other" or "bank_statement", set lineItems to [] and everything else to null — do NOT invent data (a bank statement is read by its own reader).
 - PAYSLIPS ("docType" "payslip"): report FIGURES ONLY, in "payslip": { "period": "the month the pay covers as YYYY-MM", "employeeCount": the number of employees the document covers (a summary sheet prints it; 1 for a single payslip; null if unclear), "gross": total gross pay (total devengado / gross pay / gross earnings), "netPaid": total net paid to the employees (líquido a percibir / líquido total / net pay), "employerCost": gross pay PLUS the employer's own social security or payroll taxes (coste empresa / total coste empresa / coste total; on a US register: gross + employer taxes such as employer FICA, FUTA, SUTA) — null when the document does not print or add up to it }. A summary sheet's TOTAL row, never one employee's row. Set "lineItems" to [], "taxes" to [], "vendor", "vendorTaxId", "buyer" and "buyerTaxId" to null, "subtotal" and "discount" to null, and "total" to the employer cost (else the gross). NEVER copy any person's name, employee number, NIF / NIE / DNI / SSN, social security number, IBAN or bank account, address or any other personal detail anywhere in the reply — not in "title" either (write just "Nómina" / "Payslip"). For every other document "payslip" is null.
 - "vendorTaxId" / "buyerTaxId": copy each party's tax id from that party's own block (letters, digits and dashes as printed); null when the document prints none for that party. Never copy one party's id into the other's field.
 - "confidence" is how sure you are about the classification AND the extraction overall (0 to 1).
@@ -123,6 +123,9 @@ export interface OcrResult {
   payslip?: PayslipFigures;
   unreadable?: boolean;
   notDocument?: boolean;
+  /** The classifier read the restaurant's own bank statement: the
+   * pipeline refunds the scan and hands it to bank/statements.ts. */
+  bankStatement?: boolean;
 }
 
 /** Everything about the restaurant the extraction is allowed to know. */
@@ -257,7 +260,7 @@ function buildSchemas(convention: NumberConvention) {
   });
   const response = z.object({
     error: z.string().optional().catch(undefined),
-    kind: z.enum(["receipt", "other"]).catch("receipt"),
+    kind: z.enum(["receipt", "bank_statement", "other"]).catch("receipt"),
     title: z.string().nullable().optional().catch(null),
     docType: docTypeSchema.catch("invoice"),
     confidence: z.coerce.number().min(0).max(1).catch(0.5),
@@ -617,7 +620,9 @@ export async function extractInvoice(
 ): Promise<OcrResult> {
   if (!llmEnabled(backend)) {
     logger.warn("LLM backend not configured — returning mock OCR extraction");
-    if (imagesBase64[0] && (await hasPayslipMark(imagesBase64[0]))) return mockPayslip(context);
+    const mark = imagesBase64[0] ? await pageMark(imagesBase64[0]) : null;
+    if (mark === "payslip") return mockPayslip(context);
+    if (mark === "bank_statement") return MOCK_STATEMENT;
     return mockExtraction(context);
   }
 
@@ -687,7 +692,10 @@ export function toResult(raw: string, context: ExtractionContext): OcrResult {
   );
   if (parsed.error)
     return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0, printedFxRate: null, unreadable: true };
-  // Stage 1 verdict: not a purchase document (or the model is guessing).
+  // Stage 1 verdict: a bank statement goes to its own reader.
+  if (parsed.kind === "bank_statement" && parsed.confidence >= 0.3)
+    return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: parsed.confidence, printedFxRate: null, bankStatement: true };
+  // Not a purchase document (or the model is guessing).
   if (parsed.kind === "other" || parsed.confidence < 0.3)
     return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: parsed.confidence, printedFxRate: null, notDocument: true };
   return sanitize(
@@ -739,8 +747,10 @@ export async function extractInvoiceFromText(text: string, context: ExtractionCo
     if (!AMOUNT.test(clipped)) {
       return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0.9, printedFxRate: null, notDocument: true };
     }
-    // A payroll heading in the text reads as a payslip offline too (#16).
+    // A payroll heading in the text reads as a payslip offline too (#16),
+    // a bank statement's wording as a statement (docs/bank-feeds.md).
     if (isPayrollHeading(clipped.slice(0, 600))) return mockPayslip(context);
+    if (looksLikeBankStatementText(clipped.slice(0, 2000))) return MOCK_STATEMENT;
     return mockExtraction(context, seededRandom(clipped));
   }
   const raw = await chatCompletion(
@@ -833,15 +843,19 @@ function mockPayslip(context: ExtractionContext): OcrResult {
   );
 }
 
+/** The offline classifier's verdict on a bank statement (no fields: its own reader reads it). */
+const MOCK_STATEMENT: OcrResult = { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 1, printedFxRate: null, bankStatement: true };
+
 /**
- * The offline mock's ONE deterministic switch for page images: a page
- * whose top-left corner is a solid magenta tab (#FF00FF, the fictional
- * sheets in docs/samples/dummy/payslip-*.jpg) reads as a payslip. A pixel
- * mark, not a file name or a JPEG comment, because the app re-encodes
- * every capture before upload (compress.ts) and only pixels survive it.
- * Mock mode only — a real model never sees this.
+ * The offline mock's deterministic switch for page images: a page whose
+ * top-left corner is a solid colour tab reads as that document — magenta
+ * (#FF00FF, the fictional sheets in docs/samples/dummy/payslip-*.jpg) a
+ * payslip, cyan (#00FFFF) a bank statement. A pixel mark, not a file name
+ * or a JPEG comment, because the app re-encodes every capture before
+ * upload (compress.ts) and only pixels survive it. Mock mode only — a
+ * real model never sees this.
  */
-export async function hasPayslipMark(b64: string): Promise<boolean> {
+export async function pageMark(b64: string): Promise<"payslip" | "bank_statement" | null> {
   try {
     const { createCanvas, loadImage } = await import("@napi-rs/canvas");
     const img = await loadImage(Buffer.from(b64, "base64"));
@@ -859,11 +873,16 @@ export async function hasPayslipMark(b64: string): Promise<boolean> {
       b += px[i + 2];
     }
     const n = px.length / 4;
-    return r / n > 200 && g / n < 70 && b / n > 200;
+    if (r / n > 200 && g / n < 70 && b / n > 200) return "payslip";
+    if (r / n < 70 && g / n > 200 && b / n > 200) return "bank_statement";
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+/** The payslip tab (kept for the payslip tests). */
+export const hasPayslipMark = async (b64: string): Promise<boolean> => (await pageMark(b64)) === "payslip";
 
 /** A deterministic PRNG seeded from a string (FNV-1a → mulberry32). */
 function seededRandom(seed: string): () => number {
