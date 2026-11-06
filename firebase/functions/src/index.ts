@@ -23,7 +23,8 @@ import { oauthFailureUrl as emailOauthFailureUrl, oauthReturnUrl as emailOauthRe
 import { syncDueInboxes } from "./email/sync.js";
 import { EMAIL_SECRETS } from "./email/index.js";
 import { releaseDeferred } from "./imports.js";
-import { sweepUnconfirmedStatements } from "./bank/statements.js";
+import { readQueuedStatement, sweepStatements } from "./bank/statements.js";
+import { currencySchema, DEFAULT_CURRENCY } from "@teremu/shared";
 
 initializeApp();
 
@@ -157,13 +158,15 @@ export const importRelease = onSchedule(
 );
 
 /**
- * Bank statements, daily (docs/bank-feeds.md §Privacy): a statement a
- * model read and nobody confirmed is deleted with its files after 7 days.
+ * Bank statements, hourly (docs/bank-feeds.md §Privacy): a read still
+ * `reading` past its deadline fails (allowance back, files gone), and a
+ * statement a model read and nobody confirmed is deleted with its files
+ * after 7 days (a routed one's document goes back to Triage).
  */
-export const bankMonthly = onSchedule(
-  { schedule: "every day 04:15", timeZone: "UTC", region: REGION, timeoutSeconds: 300 },
+export const bankSweep = onSchedule(
+  { schedule: "every 60 minutes", timeZone: "UTC", region: REGION, timeoutSeconds: 300 },
   async () => {
-    logger.info("Bank statement sweep", { swept: await sweepUnconfirmedStatements() });
+    logger.info("Bank statement sweep", { swept: await sweepStatements() });
   },
 );
 
@@ -222,6 +225,25 @@ export const posSync = onSchedule(
  * region us-central1 cannot listen to a bucket in region us-east1" is a
  * hard deploy failure), and the default bucket is us-east1.
  */
+/**
+ * A statement a model reads (docs/bank-feeds.md §Reading statements),
+ * queued by POST /bank/statements/pdf or by the pipeline's routing as
+ * `bankStatements/{rid}/{id}.job.json`: read here, off the api's 120 s
+ * request, with room for 40 pages in ≤ 5-page chunks. Same bucket and
+ * region rule as onReceiptUploaded. Vertex needs no secret.
+ */
+export const onBankStatementQueued = onObjectFinalized(
+  { bucket: RECEIPT_BUCKET, region: REGION, memory: "1GiB", timeoutSeconds: 540 },
+  async (event) => {
+    const match = (event.data.name ?? "").match(/^bankStatements\/([^/]+)\/([^/.]+)\.job\.json$/);
+    if (!match) return;
+    const [, rid, id] = match;
+    await readQueuedStatement(rid, id, async () =>
+      currencySchema.catch(DEFAULT_CURRENCY).parse((await getFirestore().doc(`restaurants/${rid}`).get()).get("currency")),
+    );
+  },
+);
+
 export const onReceiptUploaded = onObjectFinalized(
   { bucket: RECEIPT_BUCKET, region: REGION, secrets: [NVIDIA_API_KEY], memory: "512MiB", timeoutSeconds: 120 },
   async (event) => {

@@ -4,6 +4,7 @@ import { heuristicProposal, mappingSample, validateProposal, type ColumnMapping,
 import { chatCompletion, llmEnabled, parseModelJson } from "../llm.js";
 import { consumeBankAi, refundBankAi } from "../plan.js";
 import { RequestError } from "../pipeline.js";
+import { requireStatementReader } from "./pdf.js";
 
 /**
  * CSV / Excel column mapping inference (docs/bank-feeds.md §Reading
@@ -14,7 +15,8 @@ import { RequestError } from "../pipeline.js";
  * owner confirms it once in the preview; it is saved on the account, so
  * the same layout never costs a call again. One call spends one statement
  * of the AI allowance (refunded when no usable mapping comes back).
- * Without a model (emulator, tests) a synonym heuristic stands in.
+ * Without a model a synonym heuristic stands in — in the emulator and the
+ * suite only; a deployment without Vertex refuses (503).
  */
 
 const reply = z.object({
@@ -60,6 +62,8 @@ async function askModel(sample: string[][]): Promise<MappingProposal> {
 /** POST /bank/mappings: a validated mapping for the table's top rows. */
 export async function inferMapping(rid: string, rows: string[][]): Promise<{ headerRow: number; mapping: ColumnMapping }> {
   const sample = mappingSample(rows);
+  // The heuristic stands in only in the emulator and the suite.
+  requireStatementReader();
   const charged = await consumeBankAi(rid);
   if (!charged) throw new RequestError("bank_ai_limit", 402);
   try {

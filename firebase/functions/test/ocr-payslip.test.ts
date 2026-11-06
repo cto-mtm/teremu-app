@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { packFor } from "../src/countries/index";
-import { docTypeFromTitle, hasPayslipMark, periodFromModel, toResult } from "../src/ocr";
+import { docTypeFromTitle, pageMark, periodFromModel, toResult } from "../src/ocr";
 import { invoicePatchFromOcr } from "../src/pipeline";
 
 /**
@@ -138,11 +138,11 @@ describe("the offline mock's payslip mark", () => {
   const SAMPLES = fileURLToPath(new URL("../../../docs/samples/dummy/", import.meta.url));
   it("is on the fictional payroll sheets and on no other sample", async () => {
     for (const f of ["payslip-summary-a.jpg", "payslip-summary-b.jpg"]) {
-      expect(await hasPayslipMark(readFileSync(SAMPLES + f).toString("base64")), f).toBe(true);
+      expect(await pageMark(readFileSync(SAMPLES + f).toString("base64")), f).toBe("payslip");
     }
     for (const f of ["receipt-produce.jpg", "receipt-bakery.jpg", "delivery-note-albaran.jpg", "receipt-spanish-factura.jpg"]) {
-      expect(await hasPayslipMark(readFileSync(SAMPLES + f).toString("base64")), f).toBe(false);
+      expect(await pageMark(readFileSync(SAMPLES + f).toString("base64")), f).not.toBe("payslip");
     }
-    expect(await hasPayslipMark(Buffer.from("not a jpeg").toString("base64"))).toBe(false);
+    expect(await pageMark(Buffer.from("not a jpeg").toString("base64"))).toBeNull();
   });
 });

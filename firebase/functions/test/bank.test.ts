@@ -19,7 +19,8 @@ import {
   type ParsedStatement,
 } from "@teremu/shared";
 import { FAKE_PDFS } from "../src/email/fake";
-import { sweepUnconfirmedStatements } from "../src/bank/statements";
+import { sweepStatements } from "../src/bank/statements";
+import { processInvoiceText } from "../src/pipeline";
 import { buildCsv, buildN43, type N43Options } from "../../../shared/src/bank/fixtures/build";
 import {
   api,
@@ -29,6 +30,7 @@ import {
   get,
   makeOwner,
   makeUserToken,
+  pollUntil,
   post,
   put,
   seedExpense,
@@ -396,7 +398,17 @@ describe("CSV / Excel: the column mapping, inferred once per layout", () => {
   });
 });
 
-describe("PDF statements", () => {
+/** Poll a queued statement until its background read (onBankStatementQueued) is done. */
+async function untilRead(o: Owner, id: string) {
+  const res = await pollUntil(
+    () => get(`/bank/statements/${id}`, o.token, o.rid),
+    ({ status, body }) => status !== 200 || body.status !== "reading",
+    { timeoutMs: 30_000 },
+  );
+  return res;
+}
+
+describe("PDF statements (read in the background)", () => {
   const statementPdf = (period: string, closing: string, ingreso = "500,00") =>
     FAKE_PDFS.rows([
       ["EXTRACTO DE MOVIMIENTOS DE LA CUENTA CORRIENTE"],
@@ -417,17 +429,25 @@ describe("PDF statements", () => {
     });
     return { status: res.status, body: (await res.json()) as any };
   };
+  /** Upload, then wait for the background read. */
+  const readPdf = async (o: Owner, pdf: Buffer) => {
+    const queued = await uploadPdf(o, pdf);
+    expect(queued.status).toBe(202);
+    expect(queued.body.status).toBe("reading");
+    return untilRead(o, queued.body.id);
+  };
 
-  it("reads a PDF into preview, confirms it into an account, deletes the file", async () => {
+  it("queues the read (202, reading), reads it into preview, confirms it into an account, deletes its files", async () => {
     const o = await newOwner();
-    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"));
-    expect(res.status).toBe(201);
+    const res = await readPdf(o, statementPdf(lastMonth(), "1.370,55"));
     expect(res.body).toMatchObject({ format: "pdf", status: "preview", integrity: "reconciled", pendingRows: 3, accountId: null });
     expect(res.body.pending.rows.map((r: { amountMinor: number }) => r.amountMinor)).toEqual([-12_345, 50_000, -600]);
     expect(res.body.pending.last4).toBe("1332");
     expect(await txCount(o.rid)).toBe(0);
+    // The rows wait in Storage, never on the statement doc (Firestore's 1 MiB).
+    expect((await db().doc(`restaurants/${o.rid}/bankStatements/${res.body.id}`).get()).get("pending")).toEqual({ last4: "1332", bankName: null });
     const [files] = await getStorage().bucket().getFiles({ prefix: `bankStatements/${o.rid}/` });
-    expect(files).toHaveLength(1);
+    expect(files.map((f) => f.name.split(".").slice(1).join(".")).sort()).toEqual(["pdf", "rows.json"]);
     expect(await aiCount(o.rid)).toBe(1);
 
     const confirmed = await post(`/bank/statements/${res.body.id}/confirm`, o.token, { account: { new: {} } }, o.rid);
@@ -444,8 +464,7 @@ describe("PDF statements", () => {
 
   it("a gap the balances can't explain goes to review, flagged, never corrected", async () => {
     const o = await newOwner();
-    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.380,55"));
-    expect(res.status).toBe(201);
+    const res = await readPdf(o, statementPdf(lastMonth(), "1.380,55"));
     expect(res.body).toMatchObject({ status: "review", integrity: "mismatch" });
     expect(res.body.warnings).toContainEqual({ code: "footer_mismatch", gapMinor: 1_000 });
     expect(res.body.pending.rows.map((r: { amountMinor: number }) => r.amountMinor)).toEqual([-12_345, 50_000, -600]);
@@ -455,8 +474,7 @@ describe("PDF statements", () => {
 
   it("a credit read as a debit is corrected when the printed balances prove it, and says so", async () => {
     const o = await newOwner();
-    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55", "-500,00"));
-    expect(res.status).toBe(201);
+    const res = await readPdf(o, statementPdf(lastMonth(), "1.370,55", "-500,00"));
     expect(res.body).toMatchObject({ status: "preview", integrity: "reconciled" });
     expect(res.body.pending.rows[1].amountMinor).toBe(50_000);
     expect(res.body.warnings).toContainEqual({ code: "sign_flipped", row: 2 });
@@ -464,18 +482,18 @@ describe("PDF statements", () => {
 
   it("a running balance that breaks flags its row", async () => {
     const o = await newOwner();
-    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55", "400,00"));
+    const res = await readPdf(o, statementPdf(lastMonth(), "1.370,55", "400,00"));
     expect(res.body).toMatchObject({ status: "review", integrity: "mismatch" });
     expect(res.body.warnings).toContainEqual({ code: "balance_break", row: 2 });
   });
 
-  it("spends the AI allowance (Free: one a month), refunded when the file can't be read", async () => {
+  it("spends the AI allowance (Free: one a month); a file that can't be opened is refused before any charge", async () => {
     const o = await newOwner();
     const locked = await uploadPdf(o, FAKE_PDFS.protected());
     expect(locked.status).toBe(422);
     expect(locked.body.error).toBe("pdf_unreadable");
     expect(await aiCount(o.rid)).toBe(0);
-    expect((await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"))).status).toBe(201);
+    expect((await readPdf(o, statementPdf(lastMonth(), "1.370,55"))).body.status).toBe("preview");
     const second = await uploadPdf(o, statementPdf(monthBefore(), "1.370,55"));
     expect(second.status).toBe(402);
     expect(second.body.error).toBe("bank_ai_limit");
@@ -483,15 +501,34 @@ describe("PDF statements", () => {
     expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
   });
 
-  it("the daily sweep deletes a statement never confirmed after 7 days", async () => {
+  it("a PDF with no movements fails its read: allowance back, file gone, the reason shown", async () => {
     const o = await newOwner();
-    const res = await uploadPdf(o, statementPdf(lastMonth(), "1.370,55"));
+    const empty = FAKE_PDFS.rows([["EXTRACTO DE MOVIMIENTOS"], ["Saldo anterior", "", "", "1.000,00"], ["Saldo final", "", "", "1.000,00"], ["Sin movimientos en este periodo".padEnd(200, ".")]]);
+    const res = await readPdf(o, empty);
+    expect(res.body).toMatchObject({ status: "failed", error: "statement_unreadable" });
+    expect(await aiCount(o.rid)).toBe(0);
+    const [files] = await getStorage().bucket().getFiles({ prefix: `bankStatements/${o.rid}/` });
+    expect(files).toHaveLength(0);
+  });
+
+  it("the sweep fails a read stuck in `reading` (allowance back) and deletes one never confirmed after 7 days", async () => {
+    const o = await newOwner();
+    const res = await readPdf(o, statementPdf(lastMonth(), "1.370,55"));
     const ref = db().doc(`restaurants/${o.rid}/bankStatements/${res.body.id}`);
-    expect(await sweepUnconfirmedStatements(Date.now())).toBe(0);
-    expect(await sweepUnconfirmedStatements(Date.now() + 8 * 86_400_000)).toBeGreaterThanOrEqual(1);
+    expect(await sweepStatements(Date.now())).toBe(0);
+    expect(await sweepStatements(Date.now() + 8 * 86_400_000)).toBeGreaterThanOrEqual(1);
     expect((await ref.get()).exists).toBe(false);
     const [files] = await getStorage().bucket().getFiles({ prefix: `bankStatements/${o.rid}/` });
     expect(files).toHaveLength(0);
+
+    // A read whose trigger died: still `reading` past its deadline.
+    await setPlan(o.rid, "pro");
+    const stuck = db().collection(`restaurants/${o.rid}/bankStatements`).doc();
+    await db().doc(`restaurants/${o.rid}`).set({ bankAiPeriod: today().slice(0, 7), bankAiCount: 2 }, { merge: true });
+    await stuck.set({ status: "reading", format: "pdf", fileName: "x.pdf", fileHash: sha(uniqueId()), uploadedBy: "u", chargedPeriod: today().slice(0, 7), readBy: Date.now() - 1, deleteAfter: Date.now() + 86_400_000, source: { pdf: "nope" }, pending: null, invoiceId: null, createdAt: Date.now() });
+    expect(await sweepStatements(Date.now())).toBeGreaterThanOrEqual(1);
+    expect((await stuck.get()).data()).toMatchObject({ status: "failed", error: "statement_read_timeout" });
+    expect(await aiCount(o.rid)).toBe(1);
   });
 
   it("refuses a body that is not a PDF", async () => {
@@ -514,28 +551,70 @@ describe("a statement photographed in the scanner (the classifier routes it)", (
     ctx.fillText(`EXTRACTO ${uniqueId()}`, 100, 200);
     return canvas.encode("jpeg", 90);
   }
-
-  it("gives the scan back, reads it as a statement in preview, and leaves a pointer in Triage", async () => {
-    const o = await newOwner();
+  /** Scan a statement photo; wait for its Triage pointer and its background read. */
+  async function routed(o: Owner) {
     const created = await upload<{ id: string }>("/invoices", o.token, await statementPhoto(), o.rid);
     expect(created.status).toBe(201);
     const doc = await waitForStatus(o.token, created.body.id, "failed");
     expect(doc.error).toBe("bank_statement");
     const statementId = (doc as { bankStatementId?: string }).bankStatementId!;
-    expect(statementId).toBeTruthy();
+    const statement = await untilRead(o, statementId);
+    return { invoiceId: created.body.id, statementId, statement };
+  }
+  const pagesOf = async (o: Owner, invoiceId: string) => (await getStorage().bucket().getFiles({ prefix: `receipts/${o.rid}/${invoiceId}` }))[0];
+  const invoiceOf = async (o: Owner, id: string) => (await db().doc(`restaurants/${o.rid}/invoices/${id}`).get()).data();
+
+  it("gives the scan back, reads it as a statement in preview, and leaves a pointer in Triage", async () => {
+    const o = await newOwner();
+    const { invoiceId, statementId, statement } = await routed(o);
     expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
     expect(await aiCount(o.rid)).toBe(1);
-
-    const statement = await get(`/bank/statements/${statementId}`, o.token, o.rid);
-    expect(statement.body).toMatchObject({ format: "scan", status: "preview", integrity: "reconciled", invoiceId: created.body.id });
+    expect(statement.body).toMatchObject({ format: "scan", status: "preview", integrity: "reconciled", invoiceId });
     expect(statement.body.pending.rows.length).toBeGreaterThan(0);
 
-    // Confirmed: the rows land, and the document it came in as goes with its pages.
+    // Retry on the pointer: classified again, the same statement, nothing refunded or charged twice.
+    expect((await post(`/invoices/${invoiceId}/reprocess`, o.token, undefined, o.rid)).status).toBe(200);
+    const again = await waitForStatus(o.token, invoiceId, "failed");
+    expect(again).toMatchObject({ error: "bank_statement", bankStatementId: statementId });
+    expect(await aiCount(o.rid)).toBe(1);
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
+
+    // Confirmed: the rows land, and only now the document it came in as goes with its pages.
+    expect(await pagesOf(o, invoiceId)).not.toHaveLength(0);
     const confirmed = await post(`/bank/statements/${statementId}/confirm`, o.token, { account: { new: { label: "Cuenta" } } }, o.rid);
     expect(confirmed.status).toBe(200);
-    expect((await db().doc(`restaurants/${o.rid}/invoices/${created.body.id}`).get()).exists).toBe(false);
-    const [pages] = await getStorage().bucket().getFiles({ prefix: `receipts/${o.rid}/${created.body.id}` });
-    expect(pages).toHaveLength(0);
+    expect(await invoiceOf(o, invoiceId)).toBeUndefined();
+    expect(await pagesOf(o, invoiceId)).toHaveLength(0);
+  });
+
+  it("deleted or expired unsaved: the document comes back to Triage, re-readable, its pages kept", async () => {
+    const o = await newOwner();
+    await setPlan(o.rid, "pro");
+    const first = await routed(o);
+    expect((await del(`/bank/statements/${first.statementId}`, o.token, o.rid)).status).toBe(200);
+    expect(await invoiceOf(o, first.invoiceId)).toMatchObject({ status: "failed", error: "bank_statement_expired" });
+    expect((await invoiceOf(o, first.invoiceId))?.bankStatementId).toBeUndefined();
+    expect(await pagesOf(o, first.invoiceId)).not.toHaveLength(0);
+
+    const second = await routed(o);
+    expect(await sweepStatements(Date.now() + 8 * 86_400_000)).toBeGreaterThanOrEqual(1);
+    expect(await invoiceOf(o, second.invoiceId)).toMatchObject({ status: "failed", error: "bank_statement_expired" });
+    expect(await pagesOf(o, second.invoiceId)).not.toHaveLength(0);
+  });
+
+  it("not a statement: read as an invoice — the statement goes (read refunded), the scan is spent, never routed again", async () => {
+    const o = await newOwner();
+    const { invoiceId, statementId } = await routed(o);
+    const res = await post(`/invoices/${invoiceId}/reprocess`, o.token, { asInvoice: true }, o.rid);
+    expect(res.status).toBe(200);
+    const doc = await waitForStatus(o.token, invoiceId, "needs_review");
+    expect(doc).toMatchObject({ notBankStatement: true });
+    expect((doc as { bankStatementId?: string }).bankStatementId).toBeUndefined();
+    expect((await get(`/bank/statements/${statementId}`, o.token, o.rid)).status).toBe(404);
+    expect(await aiCount(o.rid)).toBe(0);
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(1);
+    // Only a routed document can be read "as an invoice".
+    expect((await post(`/invoices/${invoiceId}/reprocess`, o.token, { asInvoice: true }, o.rid)).status).toBe(409);
   });
 
   it("with the allowance spent: still no scan, and the pointer says why", async () => {
@@ -544,6 +623,30 @@ describe("a statement photographed in the scanner (the classifier routes it)", (
     const created = await upload<{ id: string }>("/invoices", o.token, await statementPhoto(), o.rid);
     const doc = await waitForStatus(o.token, created.body.id, "failed");
     expect(doc.error).toBe("bank_statement_limit");
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
+  });
+
+  it("an emailed statement (its stored text) is routed too; discarding and restoring it never charges a scan", async () => {
+    const o = await newOwner();
+    const textPath = `emailText/${o.rid}/${uniqueId()}.txt`;
+    const text = ["EXTRACTO DE MOVIMIENTOS DE LA CUENTA", "Saldo anterior\t1.000,00", "02/10/2026\tRECIBO LUZ\t-123,45\t876,55", "Saldo final\t876,55"].join("\n");
+    await getStorage().bucket().file(textPath).save(text, { contentType: "text/plain" });
+    const inv = await seedInvoice(o.rid, {
+      status: "processing",
+      source: "email",
+      extraction: "text_layer",
+      scanPeriod: today().slice(0, 7),
+      email: { messageId: "m1", rfc822MessageId: null, from: "banco@example.com", subject: "Extracto", receivedAt: Date.now(), connectionId: "c1", textPath },
+    });
+    // The meter shows the scan the email import spent.
+    await db().doc(`restaurants/${o.rid}`).set({ scanPeriod: today().slice(0, 7), scanCount: 1 }, { merge: true });
+    await processInvoiceText(o.rid, inv.id, textPath);
+    const doc = (await db().doc(`restaurants/${o.rid}/invoices/${inv.id}`).get()).data()!;
+    expect(doc).toMatchObject({ status: "failed", error: "bank_statement", scanRefunded: true });
+    expect((await untilRead(o, doc.bankStatementId)).body).toMatchObject({ format: "pdf", status: "preview" });
+    expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
+    expect((await put(`/invoices/${inv.id}/discard`, o.token, { discarded: true }, o.rid)).status).toBe(200);
+    expect((await put(`/invoices/${inv.id}/discard`, o.token, { discarded: false }, o.rid)).status).toBe(200);
     expect((await get("/me", o.token, o.rid)).body.usage.scans).toBe(0);
   });
 });
@@ -589,7 +692,7 @@ describe("reconciliation: the two-pass matcher and the three lists", () => {
     expect(res.body.paidNoReceipt[0]).toMatchObject({ amountMinor: -350, description: expect.stringContaining("BAR PEPE") });
   });
 
-  it("an invoice approved later clears its row: the matcher runs on approval", async () => {
+  it("an invoice approved later clears its row: approval marks the restaurant dirty, the next view runs the matcher", async () => {
     const o = await newOwner();
     await uploadN43(o, statement());
     expect((await recon(o)).body.counts.paidNoReceipt).toBe(3);
@@ -602,8 +705,46 @@ describe("reconciliation: the two-pass matcher and the three lists", () => {
     });
     const approved = await put(`/invoices/${inv.id}/approve`, o.token, { vendorName: "Endesa", invoiceDate: day(m(), 1), lineItems: inv.lineItems }, o.rid);
     expect(approved.status).toBe(200);
-    const tx = await db().collection(`restaurants/${o.rid}/bankTransactions`).where("amountMinor", "==", -12_345).get();
-    expect(tx.docs[0].get("resolution")).toMatchObject({ status: "matched", by: "auto", links: [{ kind: "invoice", id: inv.id }] });
+    const restaurant = db().doc(`restaurants/${o.rid}`);
+    expect((await restaurant.get()).get("bankDirty")).toBe(true);
+    const tx = () => db().collection(`restaurants/${o.rid}/bankTransactions`).where("amountMinor", "==", -12_345).get();
+    // Nothing ran on the approval itself...
+    expect((await tx()).docs[0].get("resolution")).toMatchObject({ status: "unmatched" });
+    // ...the next view does, and persists it.
+    expect((await recon(o)).body.counts.paidNoReceipt).toBe(2);
+    expect((await tx()).docs[0].get("resolution")).toMatchObject({ status: "matched", by: "auto", links: [{ kind: "invoice", id: inv.id }] });
+    expect((await restaurant.get()).get("bankDirty")).toBe(false);
+    // A document dated far from every statement's coverage marks nothing.
+    const old = await seedExpense(o.rid, { date: "2020-01-15", amount: 9, tag: "Varios" });
+    expect((await del(`/expenses/${old.id}`, o.token, o.rid)).status).toBe(200);
+    expect((await restaurant.get()).get("bankDirty")).toBe(false);
+  });
+
+  it("two views at once both answer, and the matcher's writes stay consistent", async () => {
+    const o = await newOwner();
+    await seedInvoice(o.rid, { status: "approved", vendorName: "Endesa", invoiceDate: day(m(), 1), total: 123.45 });
+    await uploadN43(o, statement());
+    await db().doc(`restaurants/${o.rid}`).set({ bankDirty: true }, { merge: true });
+    // Make both runs have something to write.
+    const snap = await db().collection(`restaurants/${o.rid}/bankTransactions`).where("amountMinor", "==", -12_345).get();
+    await snap.docs[0].ref.update({ resolution: { status: "unmatched" } });
+    const [a, b] = await Promise.all([recon(o), recon(o)]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body.counts.matched).toBe(1);
+    expect(b.body.counts.matched).toBe(1);
+    expect((await snap.docs[0].ref.get()).get("resolution")).toMatchObject({ status: "matched", by: "auto" });
+  });
+
+  it("refuses a malformed month, a foreign-currency quick expense, and another location's movement", async () => {
+    const o = await newOwner();
+    await uploadN43(o, statement());
+    const key = keyOf(await recon(o), "BAR PEPE");
+    expect((await post(`/bank/transactions/${key}/resolve?month=2026-13`, o.token, { action: "unlink" }, o.rid)).status).toBe(400);
+    // A USD restaurant's EUR account: an expense needs a rate first.
+    await db().doc(`restaurants/${o.rid}`).set({ currency: "USD" }, { merge: true });
+    expect((await post("/expenses", o.token, { date: day(m(), 12), amount: 3.5, tag: "Café", bankTxKey: key }, o.rid)).body.error).toBe("currency_mismatch");
+    const other = await euroOwner();
+    expect((await post("/expenses", other.token, { date: day(m(), 12), amount: 3.5, tag: "Café", bankTxKey: key }, other.rid)).status).toBe(404);
   });
 
   it("confirm a suggestion, unlink a match, dismiss with a reason, reopen — a person's decision is kept", async () => {

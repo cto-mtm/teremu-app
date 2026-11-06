@@ -171,7 +171,7 @@ export const CONSUME_SCAN_ATTEMPTS = 12;
  */
 export async function consumeScan(
   rid: string,
-): Promise<{ ok: boolean; count: number; limit: number }> {
+): Promise<{ ok: boolean; count: number; limit: number; period: string }> {
   const db = getFirestore();
   const ref = db.collection("restaurants").doc(rid);
   return db.runTransaction(async (tx) => {
@@ -180,9 +180,10 @@ export async function consumeScan(
     const limit = PLAN_LIMITS[plan].scans;
     const period = monthKey(snap.get("timezone"));
     const count = snap.get("scanPeriod") === period ? ((snap.get("scanCount") as number) ?? 0) : 0;
-    if (count >= limit) return { ok: false, count, limit };
+    if (count >= limit) return { ok: false, count, limit, period };
     tx.set(ref, { scanPeriod: period, scanCount: count + 1 }, { merge: true });
-    return { ok: true, count: count + 1, limit };
+    // The month charged, for the document to carry (refunds go back into it).
+    return { ok: true, count: count + 1, limit, period };
   }, { maxAttempts: CONSUME_SCAN_ATTEMPTS });
 }
 

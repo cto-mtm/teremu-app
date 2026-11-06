@@ -2,6 +2,7 @@ import { z } from "zod";
 import { logger } from "firebase-functions/v2";
 import {
   cleanDescription,
+  maskNumbers,
   currencySchema,
   flipSigns,
   isPayrollText,
@@ -227,9 +228,27 @@ function chunkPages<T>(pages: T[], kindOf: (p: T) => Chunk["kind"]): { kind: Chu
   return out;
 }
 
-/** The offline read: the mock's one reply, through the same checks (no re-read). */
-const mockRead = (texts: string[] | null, data: Buffer, baseCurrency: Currency): Promise<StatementRead> =>
-  readChunks([{ kind: "text", pages: [] }], async () => mockStatementRead(texts, data, baseCurrency), false);
+/** The emulator and the suite: no model, the offline mock stands in. */
+const offline = (): boolean => process.env.FUNCTIONS_EMULATOR === "true" || Boolean(process.env.TEREMU_TEST_MOCKS);
+
+/**
+ * A statement can be read here: Vertex is configured, or this is the
+ * emulator / the suite (the offline mock). A deployment without Vertex
+ * never reads — and never stores mock rows as a restaurant's movements —
+ * so it refuses before any allowance is spent (like email's emailAvailable).
+ */
+export function requireStatementReader(): void {
+  if (!llmEnabled("vertex") && !offline()) throw new RequestError("statement_reader_unavailable", 503);
+}
+
+/** The offline read: the mock's one reply, through the same checks (no re-read). Emulator and suite only. */
+function mockRead(texts: string[] | null, data: Buffer, baseCurrency: Currency): Promise<StatementRead> {
+  requireStatementReader();
+  return readChunks([{ kind: "text", pages: [] }], async () => mockStatementRead(texts, data, baseCurrency), false);
+}
+
+/** Text as the model may see it: account and card numbers masked to their last 4 first. */
+const masked = (text: string): string => text.split("\n").map(maskNumbers).join("\n");
 
 /** A PDF statement: text layer per page, images only for pages without one. */
 export async function readStatementPdf(data: Buffer, baseCurrency: Currency): Promise<StatementRead & { pages: number }> {
@@ -244,7 +263,7 @@ export async function readStatementPdf(data: Buffer, baseCurrency: Currency): Pr
   const imageNeeded = new Set(inspection.pageTexts.map((t, i) => (pageHasText(t) ? 0 : i + 1)).filter(Boolean));
   const images = imageNeeded.size ? await rasterizePdf(data, MAX_STATEMENT_PAGES, imageNeeded) : [];
   let nextImage = 0;
-  const pages = inspection.pageTexts.map((t, i) => (imageNeeded.has(i + 1) ? { image: images[nextImage++] } : { text: t }));
+  const pages = inspection.pageTexts.map((t, i) => (imageNeeded.has(i + 1) ? { image: images[nextImage++] } : { text: masked(t) }));
   const chunks: Chunk[] = chunkPages(pages, (p) => ("text" in p ? "text" : "images")).map((c) =>
     c.kind === "text" ? { kind: "text", pages: c.pages.map((p) => (p as { text: string }).text) } : { kind: "images", pages: c.pages.map((p) => (p as { image: Buffer }).image) },
   );
@@ -263,7 +282,7 @@ export async function readStatementImages(images: Buffer[], baseCurrency: Curren
 export async function readStatementText(text: string, baseCurrency: Currency): Promise<StatementRead> {
   if (!llmEnabled("vertex")) return mockRead([text], Buffer.from(text), baseCurrency);
   const pages: string[] = [];
-  for (const part of text.split("\f")) {
+  for (const part of masked(text).split("\f")) {
     let page = "";
     for (const line of part.split("\n")) {
       if (page.length + line.length > 3000 && page) {

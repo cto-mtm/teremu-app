@@ -62,6 +62,7 @@ import {
   confirmBankStatementSchema,
   createBankStatementSchema,
   createExpenseSchema,
+  reprocessSchema,
   inferMappingSchema,
   invoicePaymentSchema,
   resolveBankTxSchema,
@@ -156,7 +157,8 @@ import * as batches from "./imports.js";
 import { accountView, BANK_ACCOUNT_KEY, accountsCol, listAccounts, releaseBankClaims, setStatementNotice, statementDue } from "./bank/accounts.js";
 import { confirmReadStatement, createPdfStatement, createStatement, deleteStatement, getStatement, listStatements, MAX_PDF_BYTES } from "./bank/statements.js";
 import { inferMapping } from "./bank/mapping.js";
-import { reconcileAfterChange, reconciliationView, resolveTransaction, txRef } from "./bank/reconcile.js";
+import { markBankDirty, reconcileAfterChange, reconciliationView, resolveTransaction, txRef } from "./bank/reconcile.js";
+import { dropRoutedStatement } from "./bank/statements.js";
 
 // LLM provider key (see llm.ts — the secret keeps its historical name
 // but holds whichever provider's key). In the emulator, put it in
@@ -181,6 +183,8 @@ const LIST_PAGE = 500;
 // date) and its id. startAfter(value, id) needs no lookup read, survives
 // the doc being deleted, and breaks ties on the field by id.
 const CURSOR_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** A `?month=YYYY-MM` the bank routes accept; anything else is ignored (the default month). */
+const monthParam = (raw: unknown): string | undefined => (typeof raw === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw) ? raw : undefined);
 function parseCursor(raw: unknown, kind: "ms" | "day"): { value: number | string; id: string } | null {
   if (typeof raw !== "string") return null;
   const cut = raw.indexOf("_");
@@ -563,6 +567,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // never past the files the batch declared, nor past the deferred
       // queue's cap.
       let deferred = false;
+      // The month this read spends (stamped on the document below).
+      let charged: string | null = null;
       if (batch) {
         const slot = await batches.reserveUpload(rid, importId);
         if (slot === "not_found") return json(res, 404, { error: "import_not_found" });
@@ -570,9 +576,11 @@ async function route(req: Request, res: Response): Promise<unknown> {
         if (slot === "full") return json(res, 409, { error: "import_full" });
         if (slot === "deferred_cap") return paywall("import_deferred_cap");
         deferred = slot === "deferred";
+        if (!deferred) charged = monthKey(planInfo.timezone);
       } else {
         const quota = await consumeScan(rid);
         if (!quota.ok) return paywall("scan_limit");
+        charged = quota.period;
       }
       // Multi-page capture: the client will follow up with
       // POST /invoices/:id/pages and PUT /invoices/:id/complete. The
@@ -593,7 +601,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         ...(batch ? { batchId: importId, fileName: fileName ?? "" } : {}),
         // The month this read spent (a deferred one spends it on release):
         // a document the classifier routes to bank statements gives it back.
-        ...(deferred ? {} : { scanPeriod: monthKey(planInfo.timezone) }),
+        ...(charged ? { scanPeriod: charged } : {}),
         lineItems: [],
         total: null,
         warnings: [],
@@ -719,14 +727,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
         );
         // An approved emailed document vouches for its sender (email stage 0)
         // and counts toward its inbox's junk rate (email/stats.ts).
-        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved"), reconcileAfterChange(rid)]);
+        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved"), markBankDirty(rid, [updated.invoiceDate])]);
         return json(res, 200, serializeInvoice(id, updated));
       }
       if (m === "PUT" && action === "rate") {
         if (!can(member, "triage", "edit")) return forbidden(res);
         const { rate } = rerateSchema.parse(req.body);
         const updated = await rerateInvoice(rid, id, rate, member.uid);
-        await reconcileAfterChange(rid);
+        await markBankDirty(rid, [updated.invoiceDate]);
         return json(res, 200, serializeInvoice(id, updated));
       }
       if (m === "PUT" && action === "expense") {
@@ -815,7 +823,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
           error: null,
           approvedAt: Date.now(),
         });
-        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), reconcileAfterChange(rid)]);
+        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), markBankDirty(rid, [invoiceDate])]);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "PUT" && action === "payment") {
@@ -826,7 +834,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const snap = await ref.get();
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         await ref.update({ payment: method ? { method, at: Date.now(), by: member.uid } : FieldValue.delete() });
-        await reconcileAfterChange(rid);
+        await markBankDirty(rid, [snap.get("invoiceDate") as string | null]);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "PUT" && action === "reconcile") {
@@ -901,11 +909,12 @@ async function route(req: Request, res: Response): Promise<unknown> {
         } else {
           if (inv.status !== "discarded")
             return json(res, 400, { error: "invoice is not discarded" });
-          // Taking a refunded document back spends its scan again.
-          if (inv.source === "email" && inv.scanRefunded) {
+          // Taking a refunded document back spends its scan again — unless
+          // it was refunded because it is a bank statement (never a scan).
+          if (inv.source === "email" && inv.scanRefunded && !inv.error?.startsWith("bank_statement")) {
             const quota = await consumeScan(rid);
             if (!quota.ok) return paywall("scan_limit");
-            await ref.update({ scanRefunded: false, scanPeriod: monthKey(planInfo.timezone) });
+            await ref.update({ scanRefunded: false, scanPeriod: quota.period });
           }
           await recordOutcome(inv, "restored");
           // Back to where it was: OCR either failed or produced a draft.
@@ -930,6 +939,19 @@ async function route(req: Request, res: Response): Promise<unknown> {
         // unreadable file) has nothing to re-read: no extraction call.
         const pages = (inv.imagePaths?.length ? inv.imagePaths : [inv.imagePath]).filter(Boolean);
         if (!pages.length && !inv.email?.textPath) return json(res, 409, { error: "nothing_to_reprocess" });
+        // "Not a bank statement — read it as an invoice" on a document the
+        // classifier routed (docs/bank-feeds.md): its unsaved statement goes,
+        // it is never routed again, and as an invoice it spends its scan.
+        if (reprocessSchema.parse(req.body ?? {}).asInvoice) {
+          if (!inv.error?.startsWith("bank_statement")) return json(res, 409, { error: "not_a_routed_statement" });
+          if (inv.scanRefunded) {
+            const quota = await consumeScan(rid);
+            if (!quota.ok) return paywall("scan_limit");
+            await ref.update({ scanRefunded: false, scanPeriod: quota.period });
+          }
+          if (inv.bankStatementId) await dropRoutedStatement(rid, inv.bankStatementId);
+          await ref.update({ notBankStatement: true, bankStatementId: FieldValue.delete() });
+        }
         // A multi-page capture abandoned mid-upload retries with the
         // pages it has — clearing pagesPending unsticks it for good.
         // A fresh read may see a different currency, so every money
@@ -1033,7 +1055,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
           if (!(await ref.get()).exists) return json(res, 404, { error: "account_not_found" });
           if (Object.keys(body).length) await ref.update(body);
           // An archived account's coverage no longer counts for "receipt, not paid".
-          if (body.status) await reconcileAfterChange(rid);
+          if (body.status) await markBankDirty(rid, []);
           return json(res, 200, accountView(action, (await ref.get()).data() as BankAccountDoc));
         }
       }
@@ -1044,15 +1066,17 @@ async function route(req: Request, res: Response): Promise<unknown> {
       }
       if (id === "reconciliation" && m === "GET" && seg.length === 2) {
         if (!can(member, "finance")) return forbidden(res);
-        const month = typeof req.query.month === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(req.query.month) ? req.query.month : undefined;
-        return json(res, 200, await reconciliationView(rid, month));
+        return json(res, 200, await reconciliationView(rid, monthParam(req.query.month)));
       }
       if (id === "transactions" && action && seg[3] === "resolve" && m === "POST" && seg.length === 4) {
         if (!can(member, "finance", "edit")) return forbidden(res);
         if (!/^[0-9a-f]{64}$/.test(action)) return json(res, 404, { error: "transaction_not_found" });
+        if (req.query.month !== undefined && !monthParam(req.query.month)) return json(res, 400, { error: "invalid month" });
         const body = resolveBankTxSchema.parse(req.body);
         await resolveTransaction(rid, member.uid, action, body);
-        return json(res, 200, await reconciliationView(rid, typeof req.query.month === "string" ? req.query.month : undefined));
+        // A person's decision frees or claims documents: the view re-runs the matcher.
+        await markBankDirty(rid, []);
+        return json(res, 200, await reconciliationView(rid, monthParam(req.query.month)));
       }
       if (id === "statements") {
         if (m === "GET" && seg.length === 2) {
@@ -1071,7 +1095,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
           const buffer = req.rawBody;
           if (!buffer || buffer.length === 0) return json(res, 400, { error: "empty body" });
           if (buffer.length > MAX_PDF_BYTES) return json(res, 413, { error: "pdf_too_large" });
-          return json(res, 201, await createPdfStatement(rid, member.uid, buffer, headerFileName(req.headers["x-file-name"]), planInfo));
+          // Checked and queued here; read in the background (onBankStatementQueued).
+          return json(res, 202, await createPdfStatement(rid, member.uid, buffer, headerFileName(req.headers["x-file-name"])));
         }
         if (action && action !== "pdf") {
           if (!CURSOR_ID.test(action)) return json(res, 404, { error: "statement_not_found" });
@@ -1318,6 +1343,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const ref = col("expenses").doc(id);
       const snap = await ref.get();
       if (!snap.exists) return json(res, 404, { error: "expense not found" });
+      const before = snap.get("date") as string;
       await ref.update({
         date: body.date,
         amount: body.amount,
@@ -1326,7 +1352,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         vendorName: body.vendorName?.trim() || null,
         note: body.note?.trim() || null,
       });
-      await reconcileAfterChange(rid);
+      await markBankDirty(rid, [before, body.date]);
       const fresh = await ref.get();
       return json(res, 200, { id, ...fresh.data() });
     }
@@ -1336,7 +1362,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const snap = await ref.get();
       if (!snap.exists) return json(res, 404, { error: "expense not found" });
       await ref.delete();
-      await reconcileAfterChange(rid);
+      await markBankDirty(rid, [snap.get("date") as string]);
       return json(res, 200, { ok: true });
     }
     if (m === "POST" && seg.length === 1) {
@@ -1347,6 +1373,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const tx = await txRef(rid, body.bankTxKey).get();
         if (!tx.exists) return json(res, 404, { error: "transaction_not_found" });
         if ((tx.get("amountMinor") as number) >= 0) return json(res, 409, { error: "not_an_outflow" });
+        // An expense is in base: a movement of a foreign-currency account
+        // needs a rate first (Triage's step), so it is not filed from here.
+        if (tx.get("currency") !== planInfo.currency) return json(res, 409, { error: "currency_mismatch" });
       }
       // Tag gate (free: 3 distinct tags). Existing tags always pass.
       if (Number.isFinite(planInfo.limits.expenseTags)) {
@@ -1369,7 +1398,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       };
       const ref = await col("expenses").add(doc);
       if (body.bankTxKey) await resolveTransaction(rid, member.uid, body.bankTxKey, { action: "link", kind: "expense", id: ref.id });
-      await reconcileAfterChange(rid);
+      await markBankDirty(rid, [doc.date]);
       return json(res, 201, { id: ref.id, ...doc });
     }
   }

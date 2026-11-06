@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readChunks, type AskChunk, type Chunk, type StatementReply } from "../src/bank/pdf";
+import { readChunks, requireStatementReader, type AskChunk, type Chunk, type StatementReply } from "../src/bank/pdf";
+import { BANK_STATEMENT_CONFIDENCE, toResult } from "../src/ocr";
 
 // The model-read statement's checks, hermetic (docs/bank-feeds.md §Reading
 // statements): a fake model stands in for llm.ts, so the order of the
@@ -92,5 +93,34 @@ describe("readChunks", () => {
     expect(read.rows).toHaveLength(1);
     expect(read.rows[0].description).toBe("TRANSF A ES91 •••• 1332");
     expect(read.warnings).toContainEqual({ code: "rows_skipped", count: 2 });
+  });
+});
+
+describe("routing a scanned page to the statement reader", () => {
+  const reply = (kind: string, confidence: number) =>
+    JSON.stringify({ kind, confidence, title: null, docType: "invoice", vendor: null, vendorTaxId: null, buyer: null, buyerTaxId: null, date: null, currency: null, printedFxRate: null, lineItems: [], subtotal: null, discount: null, taxes: [], linePricesIncludeTax: false, total: 0, payslip: null });
+
+  it("only when the classifier is sure (≥ 0.6), and never once the owner said it is not one", () => {
+    expect(toResult(reply("bank_statement", 0.9), {}).bankStatement).toBe(true);
+    expect(toResult(reply("bank_statement", BANK_STATEMENT_CONFIDENCE), {}).bankStatement).toBe(true);
+    expect(toResult(reply("bank_statement", 0.5), {}).bankStatement).toBeUndefined();
+    expect(toResult(reply("bank_statement", 0.9), { notBankStatement: true }).bankStatement).toBeUndefined();
+  });
+});
+
+describe("requireStatementReader", () => {
+  it("lets the emulator and the suite read with the mock, and refuses a deployment without Vertex", () => {
+    expect(() => requireStatementReader()).not.toThrow();
+    const saved = { mocks: process.env.TEREMU_TEST_MOCKS, emulator: process.env.FUNCTIONS_EMULATOR, vertex: process.env.GOOGLE_VERTEX_PROJECT };
+    delete process.env.TEREMU_TEST_MOCKS;
+    delete process.env.FUNCTIONS_EMULATOR;
+    delete process.env.GOOGLE_VERTEX_PROJECT;
+    try {
+      expect(() => requireStatementReader()).toThrow("statement_reader_unavailable");
+    } finally {
+      if (saved.mocks !== undefined) process.env.TEREMU_TEST_MOCKS = saved.mocks;
+      if (saved.emulator !== undefined) process.env.FUNCTIONS_EMULATOR = saved.emulator;
+      if (saved.vertex !== undefined) process.env.GOOGLE_VERTEX_PROJECT = saved.vertex;
+    }
   });
 });

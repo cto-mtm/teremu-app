@@ -25,11 +25,18 @@ import { toBaseTotal } from "../fx/convert.js";
  * loads the open window — outflows of the last WINDOW_DAYS and the
  * approved documents that could explain them — runs the pure two-pass
  * matcher (@teremu/shared bankMatch.ts) and writes only the transactions
- * whose resolution changed. Runs on statement confirm, on invoice approval
- * (and approve-as-expense, re-rate), on expense create / edit / delete, after
- * a person resolves a row, and when /bank is opened. Never on a person's
- * decision: each write carries the read's update time as a precondition,
- * so a resolution a person saved meanwhile is never overwritten.
+ * whose resolution changed.
+ *
+ * When: a statement confirmed or deleted runs it at once. Everything else
+ * that can change a match (an approval, approve-as-expense, a re-rate, an
+ * expense created / edited / deleted, "paid another way", a person's
+ * resolution) only marks the restaurant `bankDirty` — one field write, and
+ * only when it has a bank account and the document's date is within reach
+ * of a statement — and the matcher runs on the next /bank or Pulse view.
+ * Never over a person's decision: each write carries the read's update time
+ * as a precondition; a conflicting run (two views at once) is re-run once
+ * on fresh data, and otherwise answers the computed view without writing
+ * and leaves the restaurant dirty for the next view.
  */
 
 /** Outflows older than this are settled history: the matcher leaves them be. */
@@ -52,6 +59,8 @@ export interface DocInfo extends DocRef {
 
 export interface ReconContext {
   today: string;
+  /** Something changed since the last run: the next view writes. */
+  dirty: boolean;
   base: Currency;
   accounts: { id: string; doc: BankAccountDoc }[];
   txs: { snap: DocumentSnapshot; tx: MatchTx; doc: BankTransactionDoc }[];
@@ -98,6 +107,7 @@ async function loadContext(rid: string): Promise<ReconContext | null> {
   if (accountsSnap.empty) return null;
   const rest = await db().doc(`restaurants/${rid}`).get();
   const today = todayIn((rest.get("timezone") as string | undefined) ?? null);
+  const dirty = rest.get("bankDirty") === true;
   const base = currencySchema.catch(DEFAULT_CURRENCY).parse(rest.get("currency"));
   const accounts = accountsSnap.docs.map((d) => ({ id: d.id, doc: d.data() as BankAccountDoc }));
   const accountCurrencies = new Set(accounts.map((a) => a.doc.currency));
@@ -141,7 +151,7 @@ async function loadContext(rid: string): Promise<ReconContext | null> {
     docs.push(c);
     info.set(refKey(c), { ...c, label: "expense" });
   }
-  return { today, base, accounts, txs, docs, info };
+  return { today, dirty, base, accounts, txs, docs, info };
 }
 
 /** Each active account's statement coverage. */
@@ -150,43 +160,99 @@ const coverageOf = (ctx: ReconContext): Coverage[] =>
     .filter((a) => a.doc.status === "active" && a.doc.coveredFrom && a.doc.coveredThrough)
     .map((a) => ({ from: a.doc.coveredFrom!, through: a.doc.coveredThrough! }));
 
-/** Run the matcher over a loaded context and write what changed. Returns the unpaid documents. */
-async function runMatcher(rid: string, ctx: ReconContext): Promise<DocRef[]> {
-  const result = matchTransactions({ transactions: ctx.txs.map((t) => t.tx), documents: ctx.docs, coverage: coverageOf(ctx), today: ctx.today });
-  if (result.changed.length) {
-    const byKey = new Map(ctx.txs.map((t) => [t.tx.key, t]));
-    for (let i = 0; i < result.changed.length; i += 400) {
-      const batch = db().batch();
-      for (const c of result.changed.slice(i, i + 400)) {
-        const t = byKey.get(c.key)!;
-        // A person's decision saved since the read wins: the batch fails, the next run redoes it.
-        batch.update(t.snap.ref, { resolution: c.resolution }, { lastUpdateTime: t.snap.updateTime! });
-        t.tx.resolution = c.resolution;
-        t.doc.resolution = c.resolution;
-      }
-      await batch.commit();
-    }
-    logger.info("bank_reconciled", { rid, changed: result.changed.length });
-  }
-  return result.unpaid;
-}
+const restRef = (rid: string) => db().doc(`restaurants/${rid}`);
 
-/** Re-run the matcher for a restaurant (a no-op without bank accounts). */
-export async function reconcileRestaurant(rid: string): Promise<void> {
-  const ctx = await loadContext(rid);
-  if (ctx) await runMatcher(rid, ctx);
+/** A write lost to a concurrent one (the update-time precondition, a contended transaction). */
+const isConflict = (err: unknown): boolean => {
+  const code = (err as { code?: number | string } | null)?.code;
+  return code === 9 || code === 10 || code === "failed-precondition" || code === "aborted";
+};
+
+/**
+ * Run the matcher over a loaded context; apply the result to it (the view
+ * shows it either way) and, with `write`, persist what changed. Returns
+ * the unpaid documents, and whether a write lost to a concurrent one.
+ */
+async function runMatcher(rid: string, ctx: ReconContext, write: boolean): Promise<{ unpaid: DocRef[]; conflict: boolean }> {
+  const result = matchTransactions({ transactions: ctx.txs.map((t) => t.tx), documents: ctx.docs, coverage: coverageOf(ctx), today: ctx.today });
+  const byKey = new Map(ctx.txs.map((t) => [t.tx.key, t]));
+  let conflict = false;
+  if (write && result.changed.length) {
+    try {
+      for (let i = 0; i < result.changed.length; i += 400) {
+        const batch = db().batch();
+        for (const c of result.changed.slice(i, i + 400)) {
+          const t = byKey.get(c.key)!;
+          // A person's decision saved since the read wins: the batch fails.
+          batch.update(t.snap.ref, { resolution: c.resolution }, { lastUpdateTime: t.snap.updateTime! });
+        }
+        await batch.commit();
+      }
+      logger.info("bank_reconciled", { rid, changed: result.changed.length });
+    } catch (err) {
+      if (!isConflict(err)) throw err;
+      conflict = true;
+    }
+  }
+  for (const c of result.changed) {
+    const t = byKey.get(c.key)!;
+    t.tx.resolution = c.resolution;
+    t.doc.resolution = c.resolution;
+  }
+  return { unpaid: result.unpaid, conflict };
 }
 
 /**
- * The hook the document routes call after a change (approval, expense
- * create / edit / delete, a re-rate): the user's action never fails
- * because of the reconciliation; a failed run is redone by the next.
+ * Run and persist, clearing the dirty mark first (a change during the run
+ * marks it again). A conflict re-runs once on fresh data; a second one
+ * leaves the restaurant dirty and answers the computed context unwritten.
+ */
+async function reconcile(rid: string, ctx: ReconContext): Promise<{ ctx: ReconContext; unpaid: DocRef[] }> {
+  if (ctx.dirty) await restRef(rid).update({ bankDirty: false });
+  let run = await runMatcher(rid, ctx, true);
+  if (!run.conflict) return { ctx, unpaid: run.unpaid };
+  const fresh = (await loadContext(rid)) ?? ctx;
+  run = await runMatcher(rid, fresh, true);
+  if (run.conflict) {
+    logger.warn("bank_reconcile_conflict", { rid });
+    await restRef(rid).set({ bankDirty: true }, { merge: true });
+  }
+  return { ctx: fresh, unpaid: run.unpaid };
+}
+
+/**
+ * Run the matcher now (statement confirm and delete): the user's action
+ * never fails because of the reconciliation — a failed run leaves the
+ * restaurant dirty and the next view redoes it.
  */
 export async function reconcileAfterChange(rid: string): Promise<void> {
   try {
-    await reconcileRestaurant(rid);
+    const ctx = await loadContext(rid);
+    if (ctx) await reconcile(rid, ctx);
   } catch (err) {
     logger.warn("bank_reconcile_failed", { rid, err: err instanceof Error ? err.message : String(err) });
+    await restRef(rid).set({ bankDirty: true }, { merge: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * A document that can change a match changed (approval, approve-as-expense,
+ * re-rate, an expense, "paid another way"): mark the restaurant dirty so the
+ * next view runs the matcher — only when it has a bank account and the
+ * document's date can meet a statement (its payment window, −5 … +60
+ * days, overlaps an account's coverage). Unknown dates mark it. Never throws.
+ */
+export async function markBankDirty(rid: string, dates: (string | null | undefined)[]): Promise<void> {
+  try {
+    const accounts = await db().collection(`restaurants/${rid}/bankAccounts`).get();
+    if (accounts.empty) return;
+    const reach = (d: string, from: string | null, through: string | null) => !!from && !!through && addDays(d, 60) >= from && addDays(d, -5) <= through;
+    const relevant =
+      dates.length === 0 ||
+      dates.some((d) => !d || accounts.docs.some((a) => reach(d, a.get("coveredFrom") as string | null, a.get("coveredThrough") as string | null)));
+    if (relevant) await restRef(rid).set({ bankDirty: true }, { merge: true });
+  } catch (err) {
+    logger.warn("bank_mark_dirty_failed", { rid, err: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -222,12 +288,13 @@ const txView = (t: ReconContext["txs"][number], info: Map<string, DocInfo>) => {
  * paid with no receipt (unresolved outflows), receipt not paid (pass 2,
  * documents dated that month), matched and suggested; plus the documents
  * a row may be linked to by hand, and the counts the Pulse card shows.
- * Runs the matcher first, so the page is never staler than its data.
+ * Runs (and persists) the matcher when the restaurant is dirty; otherwise
+ * computes pass 2 in memory with no write.
  */
 export async function reconciliationView(rid: string, month?: string) {
-  const ctx = await loadContext(rid);
-  if (!ctx) return null;
-  const unpaid = await runMatcher(rid, ctx);
+  const loaded = await loadContext(rid);
+  if (!loaded) return null;
+  const { ctx, unpaid } = loaded.dirty ? await reconcile(rid, loaded) : { ctx: loaded, unpaid: (await runMatcher(rid, loaded, false)).unpaid };
   const m = month ?? defaultMonth(ctx);
   const from = `${m}-01`;
   const to = lastDayOf(m);
@@ -243,9 +310,14 @@ export async function reconciliationView(rid: string, month?: string) {
   const linkable = [...ctx.info.values()].filter((d) => !linked.has(refKey(d)) && d.date >= near.from && d.date <= near.to);
   const sortTx = (a: ReconContext["txs"][number], b: ReconContext["txs"][number]) =>
     a.doc.bookedOn < b.doc.bookedOn ? -1 : a.doc.bookedOn > b.doc.bookedOn ? 1 : a.tx.key < b.tx.key ? -1 : 1;
-  const sum = (rows: { amountMinor: number }[]) => rows.reduce((s, r) => s + Math.abs(r.amountMinor), 0);
+  // Totals in the base currency only: a foreign account's or document's
+  // amounts are counted, never added to base ones.
+  const sum = (rows: { amountMinor: number; currency: Currency | null }[]) =>
+    rows.filter((r) => r.currency === ctx.base).reduce((s, r) => s + Math.abs(r.amountMinor), 0);
   return {
     month: m,
+    /** The restaurant's base currency: the counts' amounts are in it. */
+    base: ctx.base,
     // The months a statement covers (the picker's choices), newest first.
     months: monthsCovered(ctx),
     accounts: ctx.accounts.map((a) => ({ id: a.id, label: a.doc.label, currency: a.doc.currency, coveredThrough: a.doc.coveredThrough })),

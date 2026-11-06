@@ -22,7 +22,7 @@ import {
 /**
  * Payroll as figures (docs/client-feedback-2026-11-plan.md #16, decision
  * 6). The offline OCR mock reads a page with the magenta tab
- * (docs/samples/dummy/payslip-*.jpg, ocr.ts hasPayslipMark) as a payslip
+ * (docs/samples/dummy/payslip-*.jpg, ocr.ts pageMark) as a payslip
  * with the fixed MOCK_PAYSLIP figures, and a text whose heading is a
  * payroll one as the same.
  */

@@ -97,6 +97,24 @@
     },
     {
       "collectionGroup": "bankStatements",
+      "fieldPath": "readBy",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "bankStatements",
       "fieldPath": "deleteAfter",
       "indexes": [
         {

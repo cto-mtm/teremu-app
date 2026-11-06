@@ -141,6 +141,9 @@ export interface ExtractionContext {
   baseCurrency?: Currency;
   /** The restaurant's country pack: OCR hints, tax-line names, aliases. */
   pack?: CountryPack;
+  /** The owner said this document is NOT a bank statement ("read it as an
+   * invoice" in Triage): never routed to the statement reader again. */
+  notBankStatement?: boolean;
   /** The restaurant's IANA zone — "today" for a document with no date (A4). */
   timezone?: string | null;
 }
@@ -622,7 +625,7 @@ export async function extractInvoice(
     logger.warn("LLM backend not configured — returning mock OCR extraction");
     const mark = imagesBase64[0] ? await pageMark(imagesBase64[0]) : null;
     if (mark === "payslip") return mockPayslip(context);
-    if (mark === "bank_statement") return MOCK_STATEMENT;
+    if (mark === "bank_statement" && !context.notBankStatement) return MOCK_STATEMENT;
     return mockExtraction(context);
   }
 
@@ -664,6 +667,9 @@ export async function extractInvoice(
  * restaurant (catalog, buyer name, base currency, country pack). */
 function contextPrompt(context: ExtractionContext): string {
   let prompt = "";
+  if (context.notBankStatement) {
+    prompt += `\n\nThe owner checked this document: it is NOT a bank statement. Classify it as receipt or other, never bank_statement.`;
+  }
   const knownIngredients = context.knownIngredients ?? [];
   if (knownIngredients.length > 0) {
     prompt += `\n\nKNOWN INGREDIENTS:\n${JSON.stringify(knownIngredients)}`;
@@ -692,8 +698,10 @@ export function toResult(raw: string, context: ExtractionContext): OcrResult {
   );
   if (parsed.error)
     return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 0, printedFxRate: null, unreadable: true };
-  // Stage 1 verdict: a bank statement goes to its own reader.
-  if (parsed.kind === "bank_statement" && parsed.confidence >= 0.3)
+  // Stage 1 verdict: a bank statement goes to its own reader — only when
+  // the model is sure (a misroute costs the owner a document); below that,
+  // or when the owner said it is not one, it is read as a receipt.
+  if (parsed.kind === "bank_statement" && parsed.confidence >= BANK_STATEMENT_CONFIDENCE && !context.notBankStatement)
     return { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: parsed.confidence, printedFxRate: null, bankStatement: true };
   // Not a purchase document (or the model is guessing).
   if (parsed.kind === "other" || parsed.confidence < 0.3)
@@ -750,7 +758,7 @@ export async function extractInvoiceFromText(text: string, context: ExtractionCo
     // A payroll heading in the text reads as a payslip offline too (#16),
     // a bank statement's wording as a statement (docs/bank-feeds.md).
     if (isPayrollHeading(clipped.slice(0, 600))) return mockPayslip(context);
-    if (looksLikeBankStatementText(clipped.slice(0, 2000))) return MOCK_STATEMENT;
+    if (!context.notBankStatement && looksLikeBankStatementText(clipped.slice(0, 2000))) return MOCK_STATEMENT;
     return mockExtraction(context, seededRandom(clipped));
   }
   const raw = await chatCompletion(
@@ -843,6 +851,9 @@ function mockPayslip(context: ExtractionContext): OcrResult {
   );
 }
 
+/** The classifier's confidence a document needs before it is routed to the statement reader. */
+export const BANK_STATEMENT_CONFIDENCE = 0.6;
+
 /** The offline classifier's verdict on a bank statement (no fields: its own reader reads it). */
 const MOCK_STATEMENT: OcrResult = { vendor: null, date: null, docType: "invoice", lineItems: [], total: 0, confidence: 1, printedFxRate: null, bankStatement: true };
 
@@ -880,9 +891,6 @@ export async function pageMark(b64: string): Promise<"payslip" | "bank_statement
     return null;
   }
 }
-
-/** The payslip tab (kept for the payslip tests). */
-export const hasPayslipMark = async (b64: string): Promise<boolean> => (await pageMark(b64)) === "payslip";
 
 /** A deterministic PRNG seeded from a string (FNV-1a → mulberry32). */
 function seededRandom(seed: string): () => number {

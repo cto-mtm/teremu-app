@@ -236,6 +236,9 @@ export const invoiceDocSchema = z.object({
   // The classifier read a bank statement (error "bank_statement"): the
   // statement it became, on /bank. Absent otherwise.
   bankStatementId: z.string().optional(),
+  // The owner said it is not a bank statement ("read it as an invoice"):
+  // never routed to the statement reader again.
+  notBankStatement: z.boolean().optional(),
   // "Paid another way" (PUT /invoices/:id/payment): out of the bank
   // reconciliation's "receipt, not paid". Absent = paid through the bank, or unknown.
   payment: z.object({ method: invoicePaymentMethodSchema, at: z.number(), by: z.string() }).optional(),
@@ -878,6 +881,9 @@ export const reconcileSchema = z.object({
 });
 
 /** PUT /invoices/:id/discard — drop a scan from Triage, or put it back. */
+/** POST /invoices/:id/reprocess — optionally "not a bank statement: read it as an invoice". */
+export const reprocessSchema = z.object({ asInvoice: z.boolean().optional() }).strict();
+
 export const discardSchema = z.object({
   discarded: z.boolean().default(true),
 });
@@ -1088,8 +1094,8 @@ export const bankAccountDocSchema = z.object({
 });
 export type BankAccountDoc = z.infer<typeof bankAccountDocSchema>;
 
-/** reading → (a model read it) preview, or review when its balances break → confirmed. */
-export const bankStatementStatusSchema = z.enum(["reading", "preview", "review", "confirmed"]);
+/** reading (queued, read in the background) → preview, or review when its balances break → confirmed; failed when the read could not finish. */
+export const bankStatementStatusSchema = z.enum(["reading", "preview", "review", "confirmed", "failed"]);
 
 const bankWarningSchema = z.object({
   code: z.string(),
@@ -1116,14 +1122,23 @@ export const bankStatementDocSchema = z.object({
   warnings: z.array(bankWarningSchema),
   counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
   status: bankStatementStatusSchema,
+  /** Why a read failed (`failed` only): pdf_unreadable, statement_unreadable, statement_read_timeout, … */
+  error: z.string().nullable(),
   /** A PDF statement: its file lives in Storage only until confirmed. */
   pdf: z.object({ storagePath: z.string(), pages: z.number() }).nullable(),
+  /** What a queued read reads (Storage paths). Null once read or confirmed. */
+  source: z
+    .union([z.object({ pdf: z.string() }), z.object({ images: z.array(z.string()) }), z.object({ textPath: z.string() })])
+    .nullable(),
+  /** The month whose AI allowance the read spent, refunded if it fails. */
+  chargedPeriod: z.string().nullable(),
+  /** A read still `reading` after this is stale (the hourly sweep fails it). */
+  readBy: z.number().nullable(),
   /** Unconfirmed read statements are swept (with their files) after this; null once confirmed. */
   deleteAfter: z.number().nullable(),
-  /** Read by a model, awaiting confirmation: the rows (then they go to bankTransactions). */
-  pending: z
-    .object({ rows: z.array(bankRowSchema), last4: z.string().nullable(), bankName: z.string().nullable() })
-    .nullable(),
+  /** Read by a model, awaiting confirmation. Its rows wait in Storage
+   * (bankStatements/{rid}/{id}.rows.json — never this doc, Firestore's 1 MiB). */
+  pending: z.object({ last4: z.string().nullable(), bankName: z.string().nullable() }).nullable(),
   /** A photo or scanned page the scanner's classifier routed here: the invoice doc it came in as. */
   invoiceId: z.string().optional(),
   /** Null when the classifier routed it (nobody uploaded it as a statement). */

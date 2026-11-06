@@ -484,12 +484,16 @@ type ExtractionSource = { images: string[] } | { textPath: string };
 /**
  * The classifier read the restaurant's own bank statement (docs/bank-feeds.md
  * §The monthly loop, step 2): never a scan — the scan comes back — and the
- * statement reader takes it, on the statements' own allowance. The document
- * stays in Triage as a pointer to /bank (`failed`, error `bank_statement`),
- * or `bank_statement_limit` when the allowance is spent; it is deleted with
- * the statement's other files once the statement is confirmed or swept.
+ * statement reader takes it (queued, read in the background), on the
+ * statements' own allowance. The document stays in Triage as a pointer to
+ * /bank (`failed`, error `bank_statement`), or `bank_statement_limit` when
+ * the allowance is spent. It is deleted with its pages only once the
+ * statement is saved; an unsaved statement (failed, deleted, expired)
+ * hands it back as `bank_statement_expired`, re-readable. "Read it as an
+ * invoice" (POST /invoices/:id/reprocess { asInvoice }) sets
+ * `notBankStatement` and it is never routed again.
  */
-async function routeStatement(rid: string, ref: FirebaseFirestore.DocumentReference, source: ExtractionSource, context: ExtractionContext): Promise<void> {
+async function routeStatement(rid: string, ref: FirebaseFirestore.DocumentReference, source: ExtractionSource): Promise<void> {
   await refundScan(rid, ref.id);
   const inv = (await ref.get()).data() as InvoiceDoc | undefined;
   const material = inv?.imageHashes?.length ? inv.imageHashes : "images" in source ? source.images : [source.textPath];
@@ -497,7 +501,7 @@ async function routeStatement(rid: string, ref: FirebaseFirestore.DocumentRefere
   let error = "bank_statement";
   let statementId: string | null = null;
   try {
-    statementId = await createRoutedStatement(rid, ref.id, source, fileHash, context.baseCurrency ?? DEFAULT_CURRENCY);
+    statementId = await createRoutedStatement(rid, ref.id, source, fileHash);
   } catch (err) {
     if (err instanceof RequestError && err.code === "bank_ai_limit") error = "bank_statement_limit";
     else {
@@ -522,8 +526,9 @@ async function runExtraction(
   const ref = restCol(rid, "invoices").doc(invoiceId);
   try {
     const { context, buyer } = await extractionContext(rid);
+    if ((await ref.get()).get("notBankStatement") === true) context.notBankStatement = true;
     const result = await extract(context);
-    if (result.bankStatement) return await routeStatement(rid, ref, source, context);
+    if (result.bankStatement) return await routeStatement(rid, ref, source);
     const patch = invoicePatchFromOcr(result, todayIn(context.timezone), context.pack);
     // The restaurant's own tax id, as its documents print it in the buyer
     // block: learned here (from two vendors, never a contact's id), and
