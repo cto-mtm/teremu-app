@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mergeTx, txKeyMaterials, type MergeableTx } from "./dedupe.js";
 import { lastDayOf, periodCovered, previousMonth } from "./period.js";
 import { parseN43 } from "./n43.js";
-import { detectLayout, readCsv, readStatementTable } from "./csv.js";
+import { readCsv, readStatementTable } from "./csv.js";
 import { buildCsv, buildN43 } from "./fixtures/build.js";
 
 // The dedupe key material: overlapping statements, the occurrence index n,
@@ -48,8 +48,8 @@ describe("txKeyMaterials", () => {
       ["02/10/2026", "02/10/2026", "RECIBO", "ENDESA", "-123,45", "876,55"],
       ["05/10/2026", "05/10/2026", "INGRESO", "", "1.000,00", "1.876,55"],
     ]));
-    const layout = detectLayout(table);
-    const csv = readStatementTable(table, layout, layout.mapping!, "csv", { dateOrder: "DMY", decimal: "," });
+    const mapping = { date: 0, valueDate: 1, description: [2, 3], amount: 4, balance: 5 };
+    const csv = readStatementTable(table, { headerRow: 0, signature: "h_test" }, mapping, "csv", { dateOrder: "DMY", decimal: "," });
     expect(txKeyMaterials("acc", csv.rows)).toEqual(txKeyMaterials("acc", n43.rows));
   });
 });

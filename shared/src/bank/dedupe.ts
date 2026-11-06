@@ -25,7 +25,7 @@ export function txKeyMaterials(accountId: string, rows: Pick<ParsedRow, "bookedO
 
 /** How much a format's description is worth on a merge: the bank's own
  * statement formats over a spreadsheet export over a model's reading. */
-const RICHNESS: Record<BankStatementFormat, number> = { n43: 3, ofx: 3, csv: 2, xlsx: 2, xls_html: 2, pdf: 1 };
+const RICHNESS: Record<BankStatementFormat, number> = { n43: 3, ofx: 3, csv: 2, xlsx: 2, xls_html: 2, pdf: 1, scan: 1 };
 
 /** The fields a stored transaction carries from its rows. */
 export interface MergeableTx {

@@ -256,10 +256,12 @@ export const revenueSourceSchema = z.enum(REVENUE_SOURCES);
 export type RevenueSource = z.infer<typeof revenueSourceSchema>;
 
 // ── Bank statements (docs/bank-feeds.md) ────────────────────────────
-// A statement's file format. Structured files (everything but `pdf`) are
-// parsed on the device by shared/src/bank/; `xls_html` is a bank's
-// ".xls" download that is really an HTML table or SpreadsheetML 2003.
-export const BANK_STATEMENT_FORMATS = ["n43", "csv", "xlsx", "xls_html", "ofx", "pdf"] as const;
+// A statement's file format. Structured files (everything but `pdf` and
+// `scan`) are parsed on the device by shared/src/bank/; `xls_html` is a
+// bank's ".xls" download that is really an HTML table or SpreadsheetML
+// 2003; `scan` is a photographed or scanned statement the scanner's
+// classifier routed to the statement reader.
+export const BANK_STATEMENT_FORMATS = ["n43", "csv", "xlsx", "xls_html", "ofx", "pdf", "scan"] as const;
 export const bankStatementFormatSchema = z.enum(BANK_STATEMENT_FORMATS);
 export type BankStatementFormat = z.infer<typeof bankStatementFormatSchema>;
 
@@ -269,21 +271,38 @@ export const BANK_SCHEMES = ["direct_debit", "transfer", "card", "atm", "fee", "
 export const bankSchemeSchema = z.enum(BANK_SCHEMES);
 export type BankScheme = z.infer<typeof bankSchemeSchema>;
 
-/** Whether the file's own totals were checked: the Norma 43 footer, a
- * running balance column, the PDF's opening + movements = closing. */
-export const BANK_INTEGRITY = ["balanced", "unchecked", "mismatch"] as const;
+/** Whether a statement's balances check (shared/src/bank/verify.ts):
+ * `reconciled` — opening + every row = closing to the cent, and printed
+ * running balances chain; `unverified` — the document prints no balances
+ * to check against (the preview says so); `mismatch` — they don't add up
+ * (the broken rows are flagged; a model-read statement goes to review). */
+export const BANK_INTEGRITY = ["reconciled", "unverified", "mismatch"] as const;
 export const bankIntegritySchema = z.enum(BANK_INTEGRITY);
 export type BankIntegrity = z.infer<typeof bankIntegritySchema>;
 
-/** A transaction's reconciliation state (the matcher, Phase 1b). */
-export const BANK_TX_RESOLUTIONS = ["unmatched", "suggested", "matched", "flagged", "dismissed", "ruled"] as const;
+/** A transaction's reconciliation state (shared/src/bankMatch.ts):
+ * `matched` / `suggested` by the two-pass matcher or a person, `dismissed`
+ * by a person with a reason; `unmatched` = paid, no receipt (yet). */
+export const BANK_TX_RESOLUTIONS = ["unmatched", "suggested", "matched", "dismissed"] as const;
 export const bankTxResolutionSchema = z.enum(BANK_TX_RESOLUTIONS);
 export type BankTxResolution = z.infer<typeof bankTxResolutionSchema>;
+
+/** What a transaction links to: an invoice-collection document (a factura,
+ * a diverted bill, a payslip) or a typed expense. */
+export const BANK_LINK_KINDS = ["invoice", "expense"] as const;
+export const bankLinkKindSchema = z.enum(BANK_LINK_KINDS);
+export type BankLinkKind = z.infer<typeof bankLinkKindSchema>;
 
 /** Why an outflow is not a business cost needing a document. */
 export const BANK_DISMISS_REASONS = ["personal", "own_transfer", "tax", "loan", "other"] as const;
 export const bankDismissReasonSchema = z.enum(BANK_DISMISS_REASONS);
 export type BankDismissReason = z.infer<typeof bankDismissReasonSchema>;
+
+/** "Paid another way" on an invoice (PUT /invoices/:id/payment): takes it
+ * out of "receipt, not paid" without a bank movement. */
+export const INVOICE_PAYMENT_METHODS = ["cash", "card_other", "other_account", "not_tracked"] as const;
+export const invoicePaymentMethodSchema = z.enum(INVOICE_PAYMENT_METHODS);
+export type InvoicePaymentMethod = z.infer<typeof invoicePaymentMethodSchema>;
 
 /** "Find your restaurant" first-run step (docs/restaurant-listing.md).
  * `pending` sends a new owner to /setup/restaurant; absent on a stored

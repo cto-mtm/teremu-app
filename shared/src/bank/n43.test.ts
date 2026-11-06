@@ -25,7 +25,7 @@ describe("parseN43", () => {
   it("reads the header, every movement and balances against the footer", () => {
     const [s] = parseN43(buildN43(october));
     expect(s.format).toBe("n43");
-    expect(s.integrity).toBe("balanced");
+    expect(s.integrity).toBe("reconciled");
     expect(s.warnings).toEqual([]);
     expect(s.periodFrom).toBe("2026-10-01");
     expect(s.periodTo).toBe("2026-10-31");
@@ -92,7 +92,7 @@ describe("parseN43", () => {
     expect(statements).toHaveLength(2);
     expect(statements[1].openingMinor).toBe(-5_000);
     expect(statements[1].closingMinor).toBe(5_000);
-    expect(statements.every((s) => s.integrity === "balanced")).toBe(true);
+    expect(statements.every((s) => s.integrity === "reconciled")).toBe(true);
     expect(statements[0].account.number).not.toBe(statements[1].account.number);
   });
 

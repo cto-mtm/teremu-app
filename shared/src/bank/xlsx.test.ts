@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readHtmlTable, readSpreadsheetMl, readXlsx, xlsKind } from "./xlsx.js";
-import { detectLayout, readStatementTable } from "./csv.js";
+import { readStatementTable } from "./csv.js";
+import { heuristicProposal, mappingSample, signatureAt, validateProposal } from "./mapping.js";
 import { readBankFile } from "./sniff.js";
 import { buildHtmlXls, buildXlsx } from "./fixtures/build.js";
 
@@ -10,6 +11,8 @@ import { buildHtmlXls, buildXlsx } from "./fixtures/build.js";
 
 const blob = (bytes: Uint8Array | string) => new Blob([bytes as BlobPart]);
 const CAIXA_HEADER = ["Fecha", "Fecha valor", "Movimiento", "Más datos", "Importe", "Saldo"];
+/** The offline heuristic's mapping for a table (the model's stand-in). */
+const inferred = (table: string[][]) => validateProposal(heuristicProposal(mappingSample(table))!, mappingSample(table))!;
 
 describe("readXlsx", () => {
   it("reads shared strings, numbers and serial dates of the first sheet", async () => {
@@ -21,16 +24,17 @@ describe("readXlsx", () => {
     ]);
     const table = await readXlsx(blob(xlsx));
     expect(table[2]).toEqual(["46297", "46297", "RECIBO", "ENDESA & CO", "-123.45", "1876.55"]);
-    const layout = detectLayout(table);
-    expect(layout.preset?.id).toBe("es_caixabank");
-    // The preset says decimal comma, but these are numeric cells: the file's
-    // own values settle it.
-    const s = readStatementTable(table, layout, { ...layout.mapping!, decimal: undefined }, "xlsx", { dateOrder: "DMY", decimal: "," });
+    const m = inferred(table);
+    expect(m.headerRow).toBe(1);
+    expect(m.mapping).toMatchObject({ date: 0, valueDate: 1, description: [2, 3], amount: 4, balance: 5 });
+    // Numeric cells print a decimal point whatever the bank's country: with
+    // no decimal in the mapping, the file's own values settle it.
+    const s = readStatementTable(table, { headerRow: 1, signature: signatureAt(table, 1) }, { ...m.mapping, decimal: undefined }, "xlsx", { dateOrder: "DMY", decimal: "," });
     expect(s.rows.map((r) => [r.bookedOn, r.amountMinor])).toEqual([
       ["2026-10-02", -12_345],
       ["2026-10-05", 100_000],
     ]);
-    expect(s.integrity).toBe("balanced");
+    expect(s.integrity).toBe("reconciled");
   });
 
   it("goes through readBankFile as a table", async () => {
@@ -47,7 +51,7 @@ describe("legacy .xls", () => {
     ], ["Últimos movimientos"]);
     expect(xlsKind(new TextEncoder().encode(html), html)).toBe("html");
     const table = readHtmlTable(html);
-    expect(detectLayout(table).preset?.id).toBe("es_bbva");
+    expect(inferred(table)).toMatchObject({ headerRow: 1, mapping: { date: 0, amount: 4, balance: 6 } });
     const read = await readBankFile("extracto.xls", blob(html));
     expect(read.kind === "table" && read.format).toBe("xls_html");
   });

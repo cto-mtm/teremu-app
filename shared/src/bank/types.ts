@@ -48,20 +48,20 @@ export interface ParsedStatement {
   openingMinor?: number;
   closingMinor?: number;
   rows: ParsedRow[];
+  /** The balance check (verify.ts); the server recomputes it from the rows. */
   integrity: BankIntegrity;
   /** Machine-readable notes for the preview (`bank.warning.<code>`). */
   warnings: StatementWarning[];
-  /** CSV / Excel only: the preset or saved mapping that read the table. */
-  presetId?: string;
-  /** CSV / Excel only: the header signature (presets.ts headerSignature). */
+  /** CSV / Excel only: the header signature its mapping is saved under (mapping.ts). */
   signature?: string;
 }
 
 export type StatementWarningCode =
-  | "footer_mismatch" // Norma 43: the 33 record's totals or closing balance disagree with the movements
+  | "footer_mismatch" // opening + rows ≠ closing (Norma 43 footer, a PDF's printed balances)
   | "footer_missing" // Norma 43: no 33 record (a truncated download)
   | "record_count" // Norma 43: the 88 record's count disagrees
-  | "balance_break" // a running balance does not chain
+  | "balance_break" // a printed running balance does not chain at this row
+  | "sign_flipped" // a model-read row's sign was wrong; the printed balances prove the other sign
   | "unknown_currency" // a currency the app has no code for
   | "rows_skipped"; // rows whose date or amount could not be read
 
@@ -73,14 +73,13 @@ export interface StatementWarning {
   count?: number;
 }
 
-/** The roles a CSV / Excel column can play (the mapper's choices). */
-export type ColumnRole = "date" | "valueDate" | "description" | "amount" | "debit" | "credit" | "balance" | "reference" | "checkNumber";
-
 /**
  * How a CSV / Excel table reads: column indexes per role, plus the
- * conventions. Saved on the account per header signature
- * (`bankAccounts/{id}.mappings[signature]`) once the owner confirms it.
- * Either `amount` (one signed column) or `debit` + `credit`.
+ * conventions. Inferred once per layout by the model (or the offline
+ * heuristic) from the header and a few sample rows, then saved on the
+ * account by header signature (`bankAccounts/{id}.mappings[signature]`),
+ * so the next file with that header needs no model call. Either `amount`
+ * (one signed column) or `debit` + `credit`.
  */
 export interface ColumnMapping {
   date: number;
@@ -90,14 +89,12 @@ export interface ColumnMapping {
   credit?: number;
   valueDate?: number;
   balance?: number;
-  reference?: number;
-  checkNumber?: number;
   /** Day/month order of the date columns; absent = settled per file. */
   dateOrder?: DateOrder;
   /** Decimal mark of the amounts; absent = settled per file. */
   decimal?: "," | ".";
   /** The signed amount column counts money OUT as positive (a card
-   * account export: Amex). */
+   * account export). */
   invertSign?: boolean;
 }
 

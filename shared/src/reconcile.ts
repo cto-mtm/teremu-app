@@ -74,10 +74,10 @@ const LISTED_BAND = 0.02
 
 /** The vendor key notes and facturas pair on: vendorKey with accents
  * folded ("JORDÀ" and "JORDA" are one vendor, not "jord") and a trailing
- * founding year dropped ("Jaume Jordà 2018 SLU" is "Jaume Jordà"). Local
- * to reconciliation — stored contact keys and /vendors URLs stay on
- * vendorKey. */
-function reconVendorKey(name: string): string {
+ * founding year dropped ("Jaume Jordà 2018 SLU" is "Jaume Jordà"). Used
+ * by reconciliation only (delivery notes here, bank movements in
+ * bankMatch.ts) — stored contact keys and /vendors URLs stay on vendorKey. */
+export function reconVendorKey(name: string): string {
   const tokens = vendorKey(foldName(name)).split(' ')
   if (tokens.length > 2 && /^(19|20)\d\d$/.test(tokens[tokens.length - 1])) tokens.pop()
   return tokens.join(' ')

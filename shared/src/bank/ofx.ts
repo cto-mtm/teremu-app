@@ -101,11 +101,10 @@ export function parseOfx(input: Uint8Array | string): ParsedStatement[] {
     const periodFrom = ofxDate(leaf(tranList, "DTSTART"));
     const periodTo = ofxDate(leaf(tranList, "DTEND"));
     const number = acctId ? normalizeAccountNumber(acctId) : undefined;
-    // LEDGERBAL is the closing balance; the opening follows from it only
-    // when the ledger date is the statement's end. OFX prints no opening
-    // of its own, so the file can't be checked against itself: unchecked.
+    // LEDGERBAL is the closing balance (kept when it is the statement's
+    // end). OFX prints no opening and no running balances, so the file
+    // can't be checked against itself: unverified.
     const ledgerAtEnd = closing !== null && (!asOf || !periodTo || asOf >= periodTo);
-    const sum = rows.reduce((n, r) => n + r.amountMinor, 0);
     const dates = rows.map((r) => r.bookedOn).sort();
     return {
       format: "ofx" as const,
@@ -116,9 +115,9 @@ export function parseOfx(input: Uint8Array | string): ParsedStatement[] {
       },
       periodFrom: periodFrom ?? dates[0],
       periodTo: periodTo ?? dates[dates.length - 1],
-      ...(ledgerAtEnd && closing !== null ? { closingMinor: closing, openingMinor: closing - sum } : {}),
+      ...(ledgerAtEnd && closing !== null ? { closingMinor: closing } : {}),
       rows,
-      integrity: "unchecked" as const,
+      integrity: "unverified" as const,
       warnings,
     };
   });

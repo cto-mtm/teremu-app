@@ -24,8 +24,9 @@ describe("parseOfx", () => {
     expect(s.periodTo).toBe("2026-10-31");
     expect(s.rows.map((r) => r.amountMinor)).toEqual([-123_456, -25_000, -1_200, 400_000]);
     expect(s.closingMinor).toBe(1_250_344);
-    expect(s.openingMinor).toBe(1_250_344 - (-123_456 - 25_000 - 1_200 + 400_000));
-    expect(s.integrity).toBe("unchecked");
+    // No opening and no running balances: nothing to check the rows against.
+    expect(s.openingMinor).toBeUndefined();
+    expect(s.integrity).toBe("unverified");
     expect(s.rows[0]).toMatchObject({ description: "SYSCO CORP ACH DEBIT 0123", counterparty: "SYSCO CORP", sourceId: "202610020001" });
     expect(s.rows[1]).toMatchObject({ checkNumber: "1042", scheme: "check" });
     expect(s.rows[2].scheme).toBe("fee");

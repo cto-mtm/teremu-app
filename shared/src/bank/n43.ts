@@ -145,7 +145,7 @@ function statementOf(block: Block): ParsedStatement {
   }
   if (skipped) warnings.push({ code: "rows_skipped", count: skipped });
 
-  let integrity: ParsedStatement["integrity"] = "balanced";
+  let integrity: ParsedStatement["integrity"] = "reconciled";
   let closing: number | undefined;
   const f = block.footer;
   if (!f) {
@@ -183,7 +183,9 @@ function statementOf(block: Block): ParsedStatement {
  * (`33`) must reproduce the movements' counts and totals and opening +
  * movements = closing; the end record (`88`) must count the records.
  * Anything off marks the statement `mismatch` with the gap: the preview
- * refuses it (a truncated download is the usual cause).
+ * refuses it (a truncated download is the usual cause). The footer checks
+ * are the file's own; the server re-checks opening + rows = closing with
+ * verify.ts, which is all it can see.
  */
 export function parseN43(input: Uint8Array | string): ParsedStatement[] {
   const text = typeof input === "string" ? input : decodeText(input);
@@ -236,3 +238,29 @@ export function parseN43(input: Uint8Array | string): ParsedStatement[] {
   }
   return statements;
 }
+
+/**
+ * Spanish bank (entidad) codes → the name owners know, for a Norma 43's
+ * account label ("CaixaBank ••1332"). The code is part of every Spanish
+ * account number (the published CCC / IBAN layout), not a per-bank file
+ * layout: data, not translated. The Banco de España register is the
+ * source; an unknown code just labels the account by its last 4.
+ */
+const SPANISH_BANKS: Record<string, string> = {
+  "0049": "Santander",
+  "0073": "Openbank",
+  "0075": "Santander",
+  "0081": "Sabadell",
+  "0128": "Bankinter",
+  "0182": "BBVA",
+  "1465": "ING",
+  "2080": "Abanca",
+  "2085": "Ibercaja",
+  "2095": "Kutxabank",
+  "2100": "CaixaBank",
+  "2103": "Unicaja",
+  "3058": "Cajamar",
+};
+
+/** The bank's name for a Spanish entidad code, if known. */
+export const bankNameForCode = (code: string | undefined): string | undefined => (code ? SPANISH_BANKS[code] : undefined);
