@@ -540,5 +540,6 @@ export function parseModelJson(raw: string, label?: string): unknown {
   }
 }
 
-/** Labels whose replies are documents' contents (never logged verbatim). */
-const SENSITIVE_LABELS = new Set(["ocr", "ocr-text"]);
+/** Labels whose replies are documents' contents (never logged verbatim):
+ * invoices and payslips, and bank statements (docs/bank-feeds.md §Privacy). */
+const SENSITIVE_LABELS = new Set(["ocr", "ocr-text", "bank-statement", "bank-statement-text"]);

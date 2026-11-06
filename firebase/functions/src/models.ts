@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  bankIntegritySchema,
+  bankSchemeSchema,
+  bankStatementFormatSchema,
+  bankTxResolutionSchema,
   categorySchema,
   countryCodeSchema,
   cuisineSchema,
@@ -579,6 +583,10 @@ export const restaurantDocSchema = z.object({
   plan: z.enum(["free", "pro", "max"]),
   scanPeriod: z.string().nullable(),
   scanCount: z.number(),
+  // PDF bank statements read this month (docs/bank-feeds.md §Plan gating):
+  // their own small allowance, not the scan meter. Same lazy reset.
+  bankPdfPeriod: z.string().optional(),
+  bankPdfCount: z.number().int().min(0).optional(),
   // Where the signup came from (`?src=` captured by the client, written once
   // at bootstrap by tenancy.ts). Only ever counted; absent = direct/unknown.
   signupSource: z.string().optional(),
@@ -911,3 +919,219 @@ export const draftRecipesSchema = z.object({
 });
 
 // normalizeName is re-exported from @teremu/shared (via the barrel above).
+
+// ── Bank statements (docs/bank-feeds.md) ─────────────────────────────
+// Rows arrive already parsed (structured files are read on the device) and
+// are the restaurant's own assertion about its own account — the same
+// trust model as the batch import's X-File-Hash — but every field is
+// re-validated here, descriptions re-masked (bank/statements.ts) and the
+// dedupe keys recomputed server-side.
+
+const isoDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }, "not a calendar day");
+/** Signed integer minor units, bounded so no sum overflows a double. */
+const minorUnits = z.number().int().min(-1e12).max(1e12);
+const BANK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** What kind of account it is (entity shape, mirrored in app/src/lib/schemas.ts). */
+export const BANK_ACCOUNT_KINDS = ["checking", "card", "other"] as const;
+export const bankAccountKindSchema = z.enum(BANK_ACCOUNT_KINDS);
+
+export const bankRowSchema = z
+  .object({
+    bookedOn: isoDay,
+    valueOn: isoDay.optional(),
+    amountMinor: minorUnits.refine((n) => n !== 0, "zero amount"),
+    description: z.string().max(400),
+    counterparty: z.string().max(400).optional(),
+    balanceAfterMinor: minorUnits.optional(),
+    scheme: bankSchemeSchema.optional(),
+    creditorId: z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{3}[A-Z0-9]{1,28}$/).optional(),
+    reference: z.string().max(40).optional(),
+    checkNumber: z.string().max(20).optional(),
+    sourceId: z.string().max(100).optional(),
+  })
+  .strict();
+export type BankRow = z.infer<typeof bankRowSchema>;
+
+/** A CSV / Excel column mapping (shared/src/bank/types.ts ColumnMapping). */
+const column = z.number().int().min(0).max(80);
+export const columnMappingSchema = z
+  .object({
+    date: column,
+    description: z.array(column).min(1).max(8),
+    amount: column.optional(),
+    debit: column.optional(),
+    credit: column.optional(),
+    valueDate: column.optional(),
+    balance: column.optional(),
+    reference: column.optional(),
+    checkNumber: column.optional(),
+    dateOrder: z.enum(["DMY", "MDY"]).optional(),
+    decimal: z.enum([",", "."]).optional(),
+    invertSign: z.boolean().optional(),
+  })
+  .strict()
+  .refine((m) => m.amount !== undefined || m.debit !== undefined || m.credit !== undefined, "an amount column is required");
+/** shared/src/bank/presets.ts headerSignature: a header hash, or a headerless table's width. */
+export const headerSignatureSchema = z.string().regex(/^h(_[0-9a-f]{8}|0_\d{1,3})$/);
+
+/** Which account a statement belongs to: an existing one, or a new one by label. */
+export const bankAccountChoiceSchema = z.union([
+  z.object({ id: z.string().regex(BANK_ID) }).strict(),
+  z
+    .object({
+      new: z
+        .object({
+          label: z.string().trim().min(1).max(60).optional(),
+          last4: z.string().regex(/^[A-Za-z0-9]{4}$/).optional(),
+          kind: bankAccountKindSchema.optional(),
+        })
+        .strict(),
+    })
+    .strict(),
+]);
+export type BankAccountChoice = z.infer<typeof bankAccountChoiceSchema>;
+
+/** POST /bank/statements — a structured file's rows, after the on-device preview. */
+export const createBankStatementSchema = z
+  .object({
+    format: bankStatementFormatSchema.exclude(["pdf"]),
+    fileName: z.string().max(400),
+    fileHash: fileHashSchema,
+    account: bankAccountChoiceSchema,
+    /** The full account number, when the file carries one: fingerprinted, never stored. */
+    accountNumber: z.string().regex(/^[A-Za-z0-9 -]{6,42}$/).optional(),
+    bankCode: z.string().regex(/^[A-Za-z0-9]{1,11}$/).optional(),
+    currency: currencySchema,
+    presetId: z.string().regex(/^[a-z0-9_]{1,40}$/).optional(),
+    /** The owner confirmed this mapping in the mapper: saved on the account. */
+    mapping: z.object({ signature: headerSignatureSchema, columns: columnMappingSchema }).strict().optional(),
+    periodFrom: isoDay.optional(),
+    periodTo: isoDay.optional(),
+    openingMinor: minorUnits.optional(),
+    closingMinor: minorUnits.optional(),
+    integrity: bankIntegritySchema,
+    rows: z.array(bankRowSchema).min(1).max(5000),
+  })
+  .strict();
+export type CreateBankStatement = z.infer<typeof createBankStatementSchema>;
+
+/** POST /bank/statements/:id/confirm — a PDF statement out of review. */
+export const confirmBankStatementSchema = z
+  .object({ account: bankAccountChoiceSchema, currency: currencySchema.optional() })
+  .strict();
+
+/** PUT /bank/accounts/:id */
+export const updateBankAccountSchema = z
+  .object({
+    label: z.string().trim().min(1).max(60).optional(),
+    kind: bankAccountKindSchema.optional(),
+    status: z.enum(["active", "archived"]).optional(),
+  })
+  .strict();
+
+/** PUT /me/notices/bank-statement — the banner's "remind me in 3 days" / "not this month". */
+export const bankNoticeSchema = z
+  .object({ period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), action: z.enum(["snooze", "dismiss"]) })
+  .strict();
+
+/** restaurants/{rid}/bankAccounts/{id} */
+export const bankAccountDocSchema = z.object({
+  /** Owner-editable; default "<bank> ••1234". */
+  label: z.string(),
+  bankName: z.string().nullable(),
+  bankCode: z.string().nullable(),
+  last4: z.string().nullable(),
+  kind: bankAccountKindSchema,
+  currency: currencySchema,
+  country: z.string().nullable(),
+  /** HMAC-SHA256(BANK_ACCOUNT_KEY, normalized account number) — never the number. */
+  fingerprint: z.string().nullable(),
+  /** Confirmed CSV / Excel mappings, by header signature. */
+  mappings: z.record(z.string(), columnMappingSchema),
+  coveredFrom: z.string().nullable(),
+  /** The latest day any confirmed statement covers: drives the banner. */
+  coveredThrough: z.string().nullable(),
+  status: z.enum(["active", "archived"]),
+  createdAt: z.number(),
+  createdBy: z.string(),
+});
+export type BankAccountDoc = z.infer<typeof bankAccountDocSchema>;
+
+export const bankStatementStatusSchema = z.enum(["reading", "review", "confirmed", "failed"]);
+
+const bankWarningSchema = z.object({
+  code: z.string(),
+  row: z.number().optional(),
+  gapMinor: z.number().optional(),
+  count: z.number().optional(),
+});
+
+/** restaurants/{rid}/bankStatements/{id} */
+export const bankStatementDocSchema = z.object({
+  /** Null while a PDF waits in review for its account. */
+  accountId: z.string().nullable(),
+  format: bankStatementFormatSchema,
+  presetId: z.string().nullable(),
+  /** Display only: control characters stripped, 200 characters. */
+  fileName: z.string(),
+  fileHash: fileHashSchema,
+  currency: currencySchema.nullable(),
+  periodFrom: z.string().nullable(),
+  periodTo: z.string().nullable(),
+  openingMinor: z.number().nullable(),
+  closingMinor: z.number().nullable(),
+  integrity: bankIntegritySchema,
+  /** The preview's notes (shared StatementWarning), e.g. where a PDF's balance breaks. */
+  warnings: z.array(bankWarningSchema),
+  counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
+  status: bankStatementStatusSchema,
+  /** A PDF statement: its file lives in Storage only until confirmed (swept at 7 days). */
+  pdf: z.object({ storagePath: z.string(), pages: z.number(), deleteAfter: z.number() }).nullable(),
+  /** A PDF in review: what the model read, until the owner confirms (then the rows go to bankTransactions). */
+  pending: z
+    .object({ rows: z.array(bankRowSchema), last4: z.string().nullable(), bankName: z.string().nullable() })
+    .nullable(),
+  uploadedBy: z.string(),
+  createdAt: z.number(),
+  confirmedAt: z.number().nullable(),
+});
+export type BankStatementDoc = z.infer<typeof bankStatementDocSchema>;
+
+/** restaurants/{rid}/bankTransactions/{txKey} — an immutable fact (+ the matcher's layer, 1b). */
+export const bankTransactionDocSchema = z.object({
+  accountId: z.string(),
+  bookedOn: z.string(),
+  valueOn: z.string().optional(),
+  amountMinor: z.number().int(),
+  currency: currencySchema,
+  description: z.string(),
+  /** Which format wrote the description (a richer one replaces it on a merge). */
+  descriptionFrom: bankStatementFormatSchema,
+  counterparty: z.string().optional(),
+  scheme: bankSchemeSchema.optional(),
+  creditorId: z.string().optional(),
+  reference: z.string().optional(),
+  checkNumber: z.string().optional(),
+  balanceAfterMinor: z.number().int().optional(),
+  sourceIds: z.object({ fitid: z.string().optional() }),
+  statementIds: z.array(z.string()),
+  personal: z.literal(true).optional(),
+  resolution: z.object({ status: bankTxResolutionSchema }).passthrough(),
+  createdAt: z.number(),
+});
+export type BankTransactionDoc = z.infer<typeof bankTransactionDocSchema>;
+
+/** restaurants/{rid}/memberNotices/{uid} — per person, per month, server-side so it follows them. */
+export const memberNoticesDocSchema = z.object({
+  bankStatement: z
+    .object({ period: z.string(), snoozedUntil: z.string().optional(), dismissed: z.boolean().optional() })
+    .optional(),
+});
+export type MemberNoticesDoc = z.infer<typeof memberNoticesDocSchema>;

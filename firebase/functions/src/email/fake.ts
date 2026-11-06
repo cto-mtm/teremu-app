@@ -270,6 +270,8 @@ export const FAKE_PDFS = {
   digital: () => invoicePdf("Distribuciones Frescos S.L.", "FV-2026-0931", FRESCOS_LINES),
   scanned: scannedPdf,
   protected: protectedPdf,
+  /** A digital document of tab-separated rows — e.g. a bank statement for bank/pdf.ts. */
+  rows: textPdf,
 };
 
 const byId = new Map(Object.values(INBOXES).flat().map((m) => [m.meta.id, m]));

@@ -4,12 +4,15 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useInvoicesStore } from '../stores/invoices'
 import { useAuthStore } from '../stores/auth'
-import { PDF_MAX_PAGES, isPdf, renderPdfPages, type RenderedPdf } from '../lib/pdf'
+import { PDF_MAX_PAGES, isPdf, pdfFirstPageText, renderPdfPages, type RenderedPdf } from '../lib/pdf'
+import { BANK_FILE_ACCEPT, looksLikeBankStatementText } from '@teremu/shared'
+import { useBankStore } from '../stores/bank'
 import { pendingShare, releaseShared } from '../lib/shareTarget'
 import { fileHash } from '../lib/batchImport'
 import logoWhite from '../assets/logo-white.svg'
 import UpgradeNotice from '../components/UpgradeNotice.vue'
 import AppIcon from '../components/AppIcon.vue'
+import BankStatementSheet from '../components/BankStatementSheet.vue'
 
 /**
  * Continuous Invoice Capture. Snap → brief flash confirmation → the
@@ -21,6 +24,7 @@ const { t } = useI18n()
 const router = useRouter()
 const store = useInvoicesStore()
 const auth = useAuthStore()
+const bank = useBankStore()
 // A max-tier user has no higher plan to upsell — the limit message drops
 // the upgrade CTA and just tells them they've maxed the month.
 const atMaxTier = computed(() => auth.profile?.plan === 'max')
@@ -227,6 +231,16 @@ function enqueuePdf(file: File): void {
 }
 
 async function sendPdf(file: File): Promise<void> {
+  // A digital bank statement goes to the statement reader, not the invoice
+  // OCR: it spends the PDF statement allowance, never a scan
+  // (docs/bank-feeds.md §Plan gating). Only for who may file one.
+  if (auth.can('finance', 'edit') && !multiPage.value && looksLikeBankStatementText(await pdfFirstPageText(file))) {
+    uploading.value += 1
+    const err = await bank.uploadPdf(file)
+    uploading.value -= 1
+    if (err) showError(t(`bank.error.${err}`))
+    return
+  }
   uploading.value += 1 // rendering counts as "in flight" — the spinner shows
   let rendered: RenderedPdf
   try {
@@ -290,7 +304,11 @@ function onFiles(event: Event): void {
  */
 async function ingest(picked: File[]): Promise<void> {
   const pdfs = picked.filter(isPdf)
-  const images = picked.filter((f) => !isPdf(f))
+  const images = picked.filter((f) => !isPdf(f) && isImage(f))
+  // Anything else is read on the device as a bank statement (Norma 43,
+  // CSV, Excel, OFX): its preview opens here, and nothing is uploaded
+  // until it is confirmed (docs/bank-feeds.md §The monthly loop, step 2).
+  const statements = Promise.all(picked.filter((f) => !isPdf(f) && !isImage(f)).map(stageStatement))
   if (images.length > 0) {
     // A PDF can't be an <img>; its thumbnail comes from the rendered page.
     releaseThumb()
@@ -304,7 +322,19 @@ async function ingest(picked: File[]): Promise<void> {
       })()
     : Promise.all(images.map(async (f) => send(f, await fileHeaders(f))))
   pdfs.forEach(enqueuePdf)
-  await Promise.all([sent, pdfQueue])
+  await Promise.all([sent, pdfQueue, statements])
+}
+
+/** A photo by type, or by extension when the picker gave none (HEIC on some Androids). */
+const isImage = (f: File): boolean => f.type.startsWith('image/') || /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(f.name)
+
+async function stageStatement(file: File): Promise<void> {
+  if (!auth.can('finance', 'edit')) {
+    showError(t('bank.error.unreadable'))
+    return
+  }
+  const err = await bank.stageFile(file)
+  if (err) showError(t(`bank.error.${err}`))
 }
 
 /**
@@ -631,7 +661,11 @@ function discardShared(): void {
     <!-- Separate PDF picker: Android labels the picker intent with the FIRST
          accept type, and an `image/*` intent is routed to the Photo Picker,
          which hides PDFs. A PDF-only input lands in the Files picker. -->
-    <input ref="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden @change="onFiles" />
+    <!-- PDFs and bank statement files (Norma 43, CSV, Excel, OFX). -->
+    <input ref="pdfInput" type="file" :accept="`application/pdf,.pdf,${BANK_FILE_ACCEPT}`" multiple hidden data-testid="scan-file-input" @change="onFiles" />
+
+    <!-- A bank statement read from a picked file: its preview, then /bank -->
+    <BankStatementSheet />
   </div>
 </template>
 

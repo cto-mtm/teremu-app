@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeName, listZip, ZipError } from './zip'
+import { decodeName, listZip, ZipError } from './zip.js'
 
 // The batch import's ZIP reader (#14). Archives are built here byte by
 // byte — stored and deflated entries, a directory, an encrypted entry and

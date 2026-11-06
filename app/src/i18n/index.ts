@@ -28,6 +28,7 @@ import setup from './locales/pages/setup'
 import legal from './locales/pages/legal'
 // `import` is a reserved word: the binding is aliased, the namespace key is not.
 import importMessages from './locales/pages/import'
+import bank from './locales/pages/bank'
 
 export const SUPPORTED_LOCALES = LOCALES
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
@@ -57,6 +58,7 @@ const messages = {
     setup: setup.es,
     legal: legal.es,
     import: importMessages.es,
+    bank: bank.es,
   },
   en: {
     common: common.en,
@@ -82,6 +84,7 @@ const messages = {
     setup: setup.en,
     legal: legal.en,
     import: importMessages.en,
+    bank: bank.en,
   },
 } as const
 

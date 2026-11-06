@@ -39,6 +39,7 @@ import RangeTabs from '../components/RangeTabs.vue'
 import AxisTicks from '../components/AxisTicks.vue'
 import { useRange } from '../composables/useRange'
 import AppIcon from '../components/AppIcon.vue'
+import BankStatementBanner from '../components/BankStatementBanner.vue'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -502,6 +503,9 @@ watch(showExpense, (open) => {
         <RouterLink v-if="auth.can('scan')" to="/scan" class="btn-primary">{{ t('pulse.scanCta') }}</RouterLink>
       </div>
     </div>
+
+    <!-- "Upload last month's statement" (docs/bank-feeds.md): finance editors, from the 1st -->
+    <BankStatementBanner />
 
     <!-- Tab strip: Overview / Categories / Providers -->
     <div class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">

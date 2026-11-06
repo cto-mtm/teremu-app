@@ -17,6 +17,7 @@ import type { PermArea, Perms } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import IntegrationsCard from '../components/IntegrationsCard.vue'
 import EmailCard from '../components/EmailCard.vue'
+import BankAccountsCard from '../components/BankAccountsCard.vue'
 import ListingCard from '../components/ListingCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { useQueryAction } from '../composables/useQueryAction'
@@ -560,6 +561,12 @@ async function cancelInvite(emailKey: string): Promise<void> {
       <div class="text-sm font-semibold">{{ t('import.settingsTitle') }}</div>
       <p class="text-xs text-smoke">{{ t('import.settingsDesc') }}</p>
       <RouterLink to="/import" class="btn-ghost inline-block" data-testid="settings-import">{{ t('import.settingsButton') }}</RouterLink>
+    </div>
+
+    <!-- Bank statements (docs/bank-feeds.md): the accounts, and the way to /bank.
+         Keyed on the location, like the email card. -->
+    <div v-if="auth.can('finance')" id="card-bank" class="rounded-2xl" :class="cardClass('bank')">
+      <BankAccountsCard :key="auth.profile?.restaurantId" />
     </div>
 
     <!-- Team & granular permissions (owner only) -->

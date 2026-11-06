@@ -255,6 +255,36 @@ export const REVENUE_SOURCES = ["manual", "pos"] as const;
 export const revenueSourceSchema = z.enum(REVENUE_SOURCES);
 export type RevenueSource = z.infer<typeof revenueSourceSchema>;
 
+// ── Bank statements (docs/bank-feeds.md) ────────────────────────────
+// A statement's file format. Structured files (everything but `pdf`) are
+// parsed on the device by shared/src/bank/; `xls_html` is a bank's
+// ".xls" download that is really an HTML table or SpreadsheetML 2003.
+export const BANK_STATEMENT_FORMATS = ["n43", "csv", "xlsx", "xls_html", "ofx", "pdf"] as const;
+export const bankStatementFormatSchema = z.enum(BANK_STATEMENT_FORMATS);
+export type BankStatementFormat = z.infer<typeof bankStatementFormatSchema>;
+
+/** What kind of movement a transaction is, when the source says (Norma 43
+ * common concept, OFX TRNTYPE, a descriptor such as "BIZUM"). */
+export const BANK_SCHEMES = ["direct_debit", "transfer", "card", "atm", "fee", "payroll", "check", "bizum", "other"] as const;
+export const bankSchemeSchema = z.enum(BANK_SCHEMES);
+export type BankScheme = z.infer<typeof bankSchemeSchema>;
+
+/** Whether the file's own totals were checked: the Norma 43 footer, a
+ * running balance column, the PDF's opening + movements = closing. */
+export const BANK_INTEGRITY = ["balanced", "unchecked", "mismatch"] as const;
+export const bankIntegritySchema = z.enum(BANK_INTEGRITY);
+export type BankIntegrity = z.infer<typeof bankIntegritySchema>;
+
+/** A transaction's reconciliation state (the matcher, Phase 1b). */
+export const BANK_TX_RESOLUTIONS = ["unmatched", "suggested", "matched", "flagged", "dismissed", "ruled"] as const;
+export const bankTxResolutionSchema = z.enum(BANK_TX_RESOLUTIONS);
+export type BankTxResolution = z.infer<typeof bankTxResolutionSchema>;
+
+/** Why an outflow is not a business cost needing a document. */
+export const BANK_DISMISS_REASONS = ["personal", "own_transfer", "tax", "loan", "other"] as const;
+export const bankDismissReasonSchema = z.enum(BANK_DISMISS_REASONS);
+export type BankDismissReason = z.infer<typeof bankDismissReasonSchema>;
+
 /** "Find your restaurant" first-run step (docs/restaurant-listing.md).
  * `pending` sends a new owner to /setup/restaurant; absent on a stored
  * restaurant = `done`, so every pre-existing location is untouched. */
@@ -265,7 +295,7 @@ export type SetupListing = z.infer<typeof setupListingSchema>;
 /** The Settings cards a link may land on (`/settings?card=<name>`): the
  * assistant's openScreen, the email mails, and Stripe Checkout's return
  * (`returnCard`) all name one. Each is `#card-<name>` in SettingsPage. */
-export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "team"] as const;
+export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team"] as const;
 export const settingsCardSchema = z.enum(SETTINGS_CARDS);
 export type SettingsCard = z.infer<typeof settingsCardSchema>;
 

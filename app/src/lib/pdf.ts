@@ -60,3 +60,28 @@ export async function renderPdfPages(file: Blob, maxPages = PDF_MAX_PAGES): Prom
     await task.destroy()
   }
 }
+
+/**
+ * The text layer of a PDF's first page ('' for a scan, or a file pdf.js
+ * can't open) — enough for the scanner to tell a bank statement from an
+ * invoice (@teremu/shared looksLikeBankStatementText) before it renders
+ * anything. A digital statement goes to the statement reader instead of
+ * the invoice OCR (docs/bank-feeds.md §The monthly loop).
+ */
+export async function pdfFirstPageText(file: Blob): Promise<string> {
+  const [pdfjs, { default: workerUrl }] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ])
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+  const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) })
+  try {
+    const page = await (await task.promise).getPage(1)
+    const content = await page.getTextContent()
+    return content.items.map((it) => ('str' in it ? it.str : '')).join(' ')
+  } catch {
+    return ''
+  } finally {
+    await task.destroy()
+  }
+}

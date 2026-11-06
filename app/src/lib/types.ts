@@ -4,6 +4,8 @@
 
 import type { z } from 'zod'
 import type {
+  bankAccountSchema,
+  bankStatementSchema,
   categorySchema,
   countryProfileSchema,
   currencySchema,
@@ -69,3 +71,6 @@ export type VendorContact = z.infer<typeof vendorContactSchema>
 export type MenuScanDish = z.infer<typeof menuScanResponseSchema>['dishes'][number]
 export type RecipeDraft = z.infer<typeof recipeDraftsResponseSchema>['drafts'][number]
 export type DraftLine = RecipeDraft['lines'][number]
+
+export type BankAccount = z.infer<typeof bankAccountSchema>
+export type BankStatement = z.infer<typeof bankStatementSchema>

@@ -60,7 +60,8 @@ e2e/
     ├── menu/                # dish costing, target-margin flagging, prep recipes, archive → restore
     ├── pantry/              # manual ingredient creation, physical count, archive → restore,
     │                        #   possible duplicates → merge
-    ├── pulse/               # revenue entry → pantry depletion
+    ├── pulse/               # revenue entry → pantry depletion; bank statements (Norma 43 via the
+    │                        #   scanner → preview → /bank, the monthly banner, the CSV mapper)
     ├── scan/                # the golden path: scan → triage → approve; batch import (drop → pre-check → summary → Triage batch filter)
     ├── triage/              # dismiss → restore → approve as expense; albarán ↔ factura reconciliation;
     │                        #   payroll sheet → payslip figures → Staff expense → Labour % card;

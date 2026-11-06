@@ -58,6 +58,11 @@ import {
   updateIngredientSchema,
   updateLocaleSchema,
   updateMemberSchema,
+  bankNoticeSchema,
+  confirmBankStatementSchema,
+  createBankStatementSchema,
+  updateBankAccountSchema,
+  type BankAccountDoc,
   vendorContactSchema,
   type ExpenseDoc,
   type InvoiceDoc,
@@ -144,6 +149,8 @@ import { recordOutcome } from "./email/stats.js";
 import { thumbFor } from "./thumbs.js";
 import { contentHash, findDuplicate } from "./dedupe.js";
 import * as batches from "./imports.js";
+import { accountView, BANK_ACCOUNT_KEY, accountsCol, listAccounts, releaseBankClaims, setStatementNotice, statementDue } from "./bank/accounts.js";
+import { confirmPdfStatement, createPdfStatement, createStatement, deleteStatement, getStatement, listStatements, MAX_PDF_BYTES } from "./bank/statements.js";
 
 // LLM provider key (see llm.ts — the secret keeps its historical name
 // but holds whichever provider's key). In the emulator, put it in
@@ -377,6 +384,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // What the app may advertise. emailImport: invite owners to connect
       // an inbox (onboarding prompts) — off while the OAuth app is unverified.
       features: { emailImport: emailImportOffered() },
+      // The monthly "upload last month's statement" banner (docs/bank-feeds.md):
+      // finance editors only, after their own snooze / dismiss; null otherwise.
+      bankStatementDue: can(member, "finance", "edit") ? await statementDue(rid, member.uid, planInfo.timezone) : null,
       locations,
     });
   }
@@ -386,6 +396,14 @@ async function route(req: Request, res: Response): Promise<unknown> {
     const body = updateLocaleSchema.parse(req.body);
     await db.doc(`users/${member.uid}`).set({ locale: body.locale }, { merge: true });
     return json(res, 200, { ok: true });
+  }
+
+  // ── the bank statement banner: snooze / dismiss, per person and month ─
+  if (m === "PUT" && head === "me" && id === "notices" && action === "bank-statement" && seg.length === 3) {
+    if (!can(member, "finance", "edit")) return forbidden(res);
+    const body = bankNoticeSchema.parse(req.body);
+    await setStatementNotice(rid, member.uid, planInfo.timezone, body.period, body.action);
+    return json(res, 200, { bankStatementDue: await statementDue(rid, member.uid, planInfo.timezone) });
   }
 
   // ── "find your restaurant" first-run step (docs/restaurant-listing.md) ─
@@ -974,6 +992,72 @@ async function route(req: Request, res: Response): Promise<unknown> {
     }
   }
 
+  // ── bank statements (docs/bank-feeds.md, Phase 1a) ────────────
+  // Structured files are parsed on the device and arrive as rows; PDFs
+  // are read here and wait in review. finance: read to view, edit to
+  // upload or change. The matcher and the reconciliation lists are 1b.
+  if (head === "bank") {
+    try {
+      if (id === "accounts") {
+        if (m === "GET" && seg.length === 2) {
+          if (!can(member, "finance")) return forbidden(res);
+          return json(res, 200, await listAccounts(rid));
+        }
+        if (m === "PUT" && action && seg.length === 3) {
+          if (!can(member, "finance", "edit")) return forbidden(res);
+          const body = updateBankAccountSchema.parse(req.body);
+          if (!CURSOR_ID.test(action)) return json(res, 404, { error: "account_not_found" });
+          const ref = accountsCol(rid).doc(action);
+          if (!(await ref.get()).exists) return json(res, 404, { error: "account_not_found" });
+          if (Object.keys(body).length) await ref.update(body);
+          return json(res, 200, accountView(action, (await ref.get()).data() as BankAccountDoc));
+        }
+      }
+      if (id === "statements") {
+        if (m === "GET" && seg.length === 2) {
+          if (!can(member, "finance")) return forbidden(res);
+          return json(res, 200, await listStatements(rid));
+        }
+        if (m === "POST" && seg.length === 2) {
+          if (!can(member, "finance", "edit")) return forbidden(res);
+          return json(res, 201, await createStatement(rid, member.uid, createBankStatementSchema.parse(req.body), planInfo));
+        }
+        if (m === "POST" && action === "pdf" && seg.length === 3) {
+          if (!can(member, "finance", "edit")) return forbidden(res);
+          if (!String(req.headers["content-type"] ?? "").startsWith("application/pdf")) {
+            return json(res, 415, { error: "send the statement as a raw application/pdf body" });
+          }
+          const buffer = req.rawBody;
+          if (!buffer || buffer.length === 0) return json(res, 400, { error: "empty body" });
+          if (buffer.length > MAX_PDF_BYTES) return json(res, 413, { error: "pdf_too_large" });
+          return json(res, 201, await createPdfStatement(rid, member.uid, buffer, headerFileName(req.headers["x-file-name"]), planInfo));
+        }
+        if (action && action !== "pdf") {
+          if (!CURSOR_ID.test(action)) return json(res, 404, { error: "statement_not_found" });
+          if (m === "GET" && seg.length === 3) {
+            if (!can(member, "finance")) return forbidden(res);
+            return json(res, 200, await getStatement(rid, action));
+          }
+          if (m === "DELETE" && seg.length === 3) {
+            if (!can(member, "finance", "edit")) return forbidden(res);
+            return json(res, 200, await deleteStatement(rid, action));
+          }
+          if (m === "POST" && seg[3] === "confirm" && seg.length === 4) {
+            if (!can(member, "finance", "edit")) return forbidden(res);
+            const body = confirmBankStatementSchema.parse(req.body);
+            return json(res, 200, await confirmPdfStatement(rid, member.uid, action, body.account, body.currency, planInfo));
+          }
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof RequestError)) throw err;
+      // An account or PDF allowance at its plan's cap is a paywall, like scans.
+      if (err.status === 402) return paywall(err.code);
+      const dupId = (err as RequestError & { id?: string }).id;
+      return json(res, err.status, { error: err.code, ...(dupId ? { id: dupId } : {}) });
+    }
+  }
+
   // ── ingredients ───────────────────────────────────────────────
   if (head === "ingredients") {
     if (m === "GET" && seg.length === 1) {
@@ -1462,9 +1546,12 @@ async function route(req: Request, res: Response): Promise<unknown> {
       await detachEmail(rid);
       // Its Google place is free for whoever really runs it now.
       await releaseClaim(rid, member.uid);
+      // Its bank accounts may be claimed by another location now.
+      await releaseBankClaims(rid);
       await db.recursiveDelete(db.collection("restaurants").doc(rid));
       try {
         await getStorage().bucket().deleteFiles({ prefix: `receipts/${rid}/` });
+        await getStorage().bucket().deleteFiles({ prefix: `bankStatements/${rid}/` });
       } catch (err) {
         logger.warn("Storage cleanup failed for deleted restaurant (continuing)", { rid, err });
       }
@@ -1797,7 +1884,7 @@ export const api = onRequest(
     // locally; `cors: false` is the opt-out (test/cors.test.ts guards it).
     cors: false,
     maxInstances: 10,
-    secrets: [NVIDIA_API_KEY, STRIPE_SECRET_KEY, ...POS_SECRETS, ...EMAIL_SECRETS],
+    secrets: [NVIDIA_API_KEY, STRIPE_SECRET_KEY, BANK_ACCOUNT_KEY, ...POS_SECRETS, ...EMAIL_SECRETS],
     memory: "512MiB",
     timeoutSeconds: 120,
   },

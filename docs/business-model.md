@@ -44,6 +44,7 @@ History depth and proactive intelligence (alerts, digests) reinforce the boundar
 | POS integration (Square — built, `docs/pos.md`) | Hourly sales sync, no AI matching | ✓ (5-min sync, AI matching) | ✓ | ✓, per location |
 | "Find your restaurant" import (Google listing + website menu) | ✓ | ✓ | ✓ | ✓, per location |
 | Email invoice import (Gmail — designed, `docs/email-ingestion.md`) | 1 inbox, daily sync, counts toward the 25 | 1 inbox, every 6 h | Up to 3 inboxes, every 6 h | ✓, per location |
+| Bank statements (upload — Phase 1a built, `docs/bank-feeds.md`) | 1 account; Norma 43 / Excel / CSV / OFX unmetered; 1 PDF statement / month | 3 accounts; 3 PDF / month | 10 accounts; 10 PDF / month | ✓, per location (statements never use the scan meter) |
 | Support | Community | Priority (48 h) | Priority (48 h) | Dedicated |
 
 A failed renewal keeps the plan through Stripe's retry window; the plan drops when Stripe gives up (2026-10-29: `past_due` keeps the tier, `unpaid` / `canceled` / `incomplete` / `paused` are Free — `billing.ts planFromSubscription`). Settings shows the owner the payment problem meanwhile.

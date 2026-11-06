@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import {
+  bankIntegritySchema,
+  bankSchemeSchema,
+  bankStatementFormatSchema,
   categorySchema,
   cuisineSchema,
   currencySchema,
@@ -599,6 +602,13 @@ export const meSchema = z.object({
   // What the app may advertise. emailImport: the onboarding prompts to
   // connect an inbox (off while the Gmail OAuth app is unverified).
   features: z.object({ emailImport: z.boolean().catch(false) }).catch({ emailImport: false }),
+  // The monthly "upload last month's statement" banner (docs/bank-feeds.md):
+  // finance editors only, null when nothing is due. An older API reads as null.
+  bankStatementDue: z
+    .object({ period: z.string(), accounts: z.array(z.object({ id: z.string(), label: z.string() })) })
+    .nullable()
+    .optional()
+    .catch(null),
   locations: z.array(locationSchema),
 })
 
@@ -795,3 +805,58 @@ export const ingredientListSchema = z.array(ingredientSchema)
 export const menuItemListSchema = z.array(menuItemSchema)
 export const revenueListSchema = z.array(revenueEntrySchema)
 export const expenseListSchema = z.array(expenseSchema)
+
+// ── Bank statements (docs/bank-feeds.md) ────────────────────────────
+// Mirrors of firebase/functions/src/models.ts bankAccountDocSchema /
+// bankStatementDocSchema, validated leniently. Amounts are integer minor
+// units in the ACCOUNT's currency (the statement currency).
+
+export const bankAccountSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  bankName: z.string().nullable().catch(null),
+  last4: z.string().nullable().catch(null),
+  kind: z.enum(['checking', 'card', 'other']).catch('checking'),
+  currency: currencySchema.catch(DEFAULT_CURRENCY),
+  mappings: z.record(z.string(), z.any()).catch({}),
+  coveredFrom: z.string().nullable().catch(null),
+  coveredThrough: z.string().nullable().catch(null),
+  status: z.enum(['active', 'archived']).catch('active'),
+})
+export const bankAccountListSchema = z.array(bankAccountSchema)
+
+export const bankRowSchema = z.object({
+  bookedOn: z.string(),
+  valueOn: z.string().optional(),
+  amountMinor: z.number(),
+  description: z.string().catch(''),
+  counterparty: z.string().optional(),
+  balanceAfterMinor: z.number().optional(),
+  scheme: bankSchemeSchema.optional().catch(undefined),
+})
+
+export const bankStatementSchema = z.object({
+  id: z.string(),
+  accountId: z.string().nullable().catch(null),
+  format: bankStatementFormatSchema,
+  presetId: z.string().nullable().catch(null),
+  fileName: z.string().catch(''),
+  currency: currencySchema.nullable().catch(null),
+  periodFrom: z.string().nullable().catch(null),
+  periodTo: z.string().nullable().catch(null),
+  openingMinor: z.number().nullable().catch(null),
+  closingMinor: z.number().nullable().catch(null),
+  integrity: bankIntegritySchema.catch('unchecked'),
+  warnings: z.array(z.object({ code: z.string(), row: z.number().optional(), gapMinor: z.number().optional(), count: z.number().optional() })).catch([]),
+  counts: z.object({ rows: z.number(), added: z.number(), merged: z.number(), inflows: z.number(), outflows: z.number() }),
+  status: z.enum(['reading', 'review', 'confirmed', 'failed']),
+  pages: z.number().nullable().catch(null),
+  pendingRows: z.number().catch(0),
+  // A PDF in review (GET /bank/statements/:id, and the upload's answer).
+  pending: z
+    .object({ rows: z.array(bankRowSchema), last4: z.string().nullable().catch(null), bankName: z.string().nullable().catch(null) })
+    .optional(),
+  createdAt: z.number(),
+})
+export const bankStatementListSchema = z.array(bankStatementSchema)
+export const bankNoticeResponseSchema = meSchema.pick({ bankStatementDue: true })

@@ -8,6 +8,7 @@ import { useAuthStore } from './auth'
 import { useInvoicesStore } from './invoices'
 import { useKitchenStore } from './kitchen'
 import { useListingStore } from './listing'
+import { useBankStore } from './bank'
 
 /**
  * Detail routes carry an id that belongs to one specific location's
@@ -38,6 +39,8 @@ export const useLocationStore = defineStore('location', () => {
     useInvoicesStore().reset()
     // An import in progress belongs to the location it started in.
     useListingStore().reset()
+    // Bank statements (and any statement waiting for its preview) too.
+    useBankStore().reset()
 
     await auth.reloadProfile() // re-reads /me for the new rid's role/perms
 

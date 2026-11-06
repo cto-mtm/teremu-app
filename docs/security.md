@@ -178,6 +178,7 @@ Set each with `firebase functions:secrets:set <NAME>`:
 | `SQUARE_APP_SECRET` | Square OAuth | docs/pos.md |
 | `EMAIL_TOKEN_ENC_KEY` | Sealing Gmail refresh tokens | key ring `ver:base64key[,…]` |
 | `GMAIL_CLIENT_SECRET` | Gmail OAuth | `GMAIL_CLIENT_ID` is public env config |
+| `BANK_ACCOUNT_KEY` | HMAC key of bank account fingerprints (`bank/accounts.ts`, docs/bank-feeds.md) | any long random string; **must exist before the next deploy** (the `api` function binds it); never rotate casually: a new key stops recognising existing accounts. The emulator uses a fixed dev key |
 
 Vertex calls authenticate as the function's service account — no key.
 
@@ -205,6 +206,43 @@ browser (the app imports Auth only). Drop the override once
 7. After a Hosting deploy, sign in with Google once and check the console
    for CSP violations.
 
+## Bank statements (docs/bank-feeds.md)
+
+A statement shows a business's whole money flow, so Phase 1 keeps the
+minimum:
+
+- **Structured files never leave the device.** Norma 43, CSV, Excel and
+  OFX are parsed in the browser (`shared/src/bank/`); only normalized rows
+  are sent, re-validated strictly (`models.ts` `createBankStatementSchema`)
+  and re-masked on the server. Same trust model as the batch import's
+  client-asserted file hash: the restaurant's own assertion about its own
+  account.
+- **No account numbers.** A file's full number is sent once and turned
+  into `HMAC-SHA256(BANK_ACCOUNT_KEY, IBAN)` (a plain hash of a Spanish
+  account number is brute-forceable from bank and branch); the number is
+  never stored, logged or returned, and the fingerprint is never returned
+  either. IBANs and card numbers inside descriptions are masked to their
+  last 4 at parse (`bank/mask.ts`), on the device and again on the server.
+- **No employee names.** Payroll movements (Norma 43 concept 15 or a
+  payroll keyword) keep only the institution or the keyword (`NOMINA`,
+  `TGSS`), never the counterparty.
+- **PDF statements** are read on the `vertex` backend only (labels
+  `bank-statement` / `bank-statement-text`, never logged verbatim), kept in
+  Storage at `bankStatements/{rid}/{id}.pdf` only until confirmed, and
+  deleted by the daily `bankMonthly` sweep after 7 days if never confirmed.
+- **Retention.** Transactions and statement records carry `expireAt`, a
+  Firestore TTL 24 months after the booking / upload date.
+- **One account, one location.** `bankAccountClaims/{fingerprint}` refuses
+  the same account in a second location; deleting a location releases its
+  claims and its statement files.
+- **Access.** Every bank route needs `finance: read` to view and
+  `finance: edit` to upload, confirm, delete or change. Bank data is not in
+  the assistant's tools.
+- **GDPR / DPIA note.** Teremu processes data the restaurant already holds
+  and chooses to upload (no aggregator). Descriptions name third parties
+  (suppliers, sometimes people): minimised as above, deletable with the
+  statement, expired at 24 months.
+
 ## Freemium & entitlements
 
 The billing gate (`free` / `pro` / `max`) is enforced server-side on every
@@ -219,6 +257,10 @@ data — the restaurant can always read and export its own information.
 - Email we rejected beyond its dedup record, or any mail outside the
   31-day window and the new mail since
 - Customer PII beyond what the restaurant already has in its own invoices
+- Bank statement files of the structured formats (parsed on the device), a
+  PDF statement after it is confirmed (at most 7 days unconfirmed), any
+  full bank account or card number, or employee names on payroll
+  transfers (see Bank statements above)
 - Per-employee payroll data. A payslip or payroll summary
   (docs/client-feedback-2026-11-plan.md #16) keeps its FIGURES only —
   period, employee count, gross, net paid, employer cost. The extraction

@@ -72,7 +72,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Scan",
     does: "Capture supplier invoices, receipts and delivery notes with the camera, from the gallery, or as PDF; OCR runs in the background and the result lands in Triage.",
-    actions: "Scan → shutter for one page; 'Pages' to add more pages of the same invoice then 'Finish invoice'; 'Gallery' for photos; 'PDF' for files. Photos or PDFs shared into Teremu from another app arrive here too. Blurry or dark shots can be retaken. Each scan counts against the plan's monthly allowance; at the limit the screen offers an upgrade.",
+    actions: "Scan → shutter for one page; 'Pages' to add more pages of the same invoice then 'Finish invoice'; 'Gallery' for photos; 'File' for PDFs and bank statement files (Norma 43, Excel, CSV, OFX — read on the device, previewed, then listed on the Bank page). Photos or PDFs shared into Teremu from another app arrive here too. Blurry or dark shots can be retaken. Each scan counts against the plan's monthly allowance; at the limit the screen offers an upgrade.",
     where: "Scan (sidebar) or the big Scan / Upload buttons on the phone launcher",
     open: S("scan"),
     aka: ["escanear", "foto", "subir", "camara", "camera", "pdf", "albaran", "ticket", "receipt", "multipagina", "multi-page", "compartir", "share", "upload"],

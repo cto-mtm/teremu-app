@@ -41,6 +41,9 @@ const router = createRouter({
     { path: '/scan', name: 'scan', component: page(() => import('../pages/ScanPage.vue')) },
     // "Import your documents" (#14): a batch through the scanner's upload.
     { path: '/import', name: 'import', component: page(() => import('../pages/ImportPage.vue')) },
+    // Bank statements (docs/bank-feeds.md): reconciliation only, no nav tab —
+    // reached from the Pulse banner, Settings and the scanner.
+    { path: '/bank', name: 'bank', component: page(() => import('../pages/BankPage.vue')) },
     { path: '/triage', name: 'triage', component: page(() => import('../pages/TriagePage.vue')) },
     { path: '/triage/:id', name: 'triage-detail', component: page(() => import('../pages/TriageDetailPage.vue')) },
     { path: '/menu', name: 'menu', component: page(() => import('../pages/MenuPage.vue')) },
@@ -83,6 +86,7 @@ export const REQUIRED: Record<string, [PermArea, PermLevel] | null> = {
   pulse: ['finance', 'read'],
   scan: ['scan', 'read'],
   import: ['scan', 'read'],
+  bank: ['finance', 'read'],
   triage: ['triage', 'read'],
   'triage-detail': ['triage', 'read'],
   menu: ['menu', 'read'],
