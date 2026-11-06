@@ -241,7 +241,12 @@ minimum:
   confirmed; a photo or scan the scanner's classifier routed here keeps its
   page images (`receipts/{rid}/{invoiceId}…`) and its Triage pointer only
   until confirmed too. Unconfirmed read statements (rows, file, pages) are
-  deleted by the daily `bankMonthly` sweep after 7 days (`deleteAfter`).
+  deleted by the hourly `bankSweep` after 7 days (`deleteAfter`); an
+  unsaved routed statement hands its document back to Triage instead.
+  A read's pending rows wait in Storage (`{id}.rows.json`), never in
+  Firestore, and go with the statement. Text pages are masked before the
+  model sees them. Without Vertex a deployment refuses statement reads:
+  the offline mock never writes rows in production.
 - **Reconciliation** stores only links (document kind, id, amount) and a
   person's decisions on the transaction; no document data is copied into
   the bank layer. Quick expenses go through the normal `POST /expenses`.
