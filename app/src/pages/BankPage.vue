@@ -369,9 +369,10 @@ async function remove(s: BankStatement) {
           {{ t('bank.recon.expenseVendor') }}
           <input v-model="expVendor" class="input mt-1" maxlength="80" />
         </label>
-        <div class="flex justify-end gap-2">
-          <BaseButton variant="ghost" @click="expenseFor = null">{{ t('bank.recon.cancel') }}</BaseButton>
-          <BaseButton :disabled="expBusy || !expTag.trim()" data-testid="bank-expense-save" @click="saveExpense">{{ t('bank.recon.save') }}</BaseButton>
+        <!-- Full-width, stacked: the phone's floating menu button sits over the bottom-right corner -->
+        <div class="flex flex-col gap-2 sm:flex-row-reverse">
+          <BaseButton class="w-full sm:w-auto" :disabled="expBusy || !expTag.trim()" data-testid="bank-expense-save" @click="saveExpense">{{ t('bank.recon.save') }}</BaseButton>
+          <BaseButton class="w-full sm:w-auto" variant="ghost" @click="expenseFor = null">{{ t('bank.recon.cancel') }}</BaseButton>
         </div>
       </div>
     </BottomSheet>

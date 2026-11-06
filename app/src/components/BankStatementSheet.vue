@@ -272,11 +272,12 @@ async function save() {
 
       <p v-if="error" class="text-xs font-semibold text-coral" role="alert">{{ t(`bank.error.${error}`) }}</p>
 
-      <div class="flex justify-end gap-2">
-        <BaseButton variant="ghost" @click="open = false">{{ t('bank.preview.cancel') }}</BaseButton>
-        <BaseButton :disabled="!canSave" data-testid="bank-save" @click="save">
+      <!-- Full-width, stacked: the phone's floating menu button sits over the bottom-right corner -->
+      <div class="flex flex-col gap-2 sm:flex-row-reverse">
+        <BaseButton class="w-full sm:w-auto" :disabled="!canSave" data-testid="bank-save" @click="save">
           {{ busy ? t('bank.preview.saving') : view.integrity === 'mismatch' ? t('bank.preview.confirmAnyway') : t('bank.preview.confirm') }}
         </BaseButton>
+        <BaseButton class="w-full sm:w-auto" variant="ghost" @click="open = false">{{ t('bank.preview.cancel') }}</BaseButton>
       </div>
     </div>
   </BottomSheet>
