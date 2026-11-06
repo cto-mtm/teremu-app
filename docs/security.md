@@ -213,10 +213,19 @@ minimum:
 
 - **Structured files never leave the device.** Norma 43, CSV, Excel and
   OFX are parsed in the browser (`shared/src/bank/`); only normalized rows
-  are sent, re-validated strictly (`models.ts` `createBankStatementSchema`)
-  and re-masked on the server. Same trust model as the batch import's
+  are sent, re-validated strictly (`models.ts` `createBankStatementSchema`),
+  re-masked and re-checked (the balance check is recomputed server-side,
+  never taken from the client). Same trust model as the batch import's
   client-asserted file hash: the restaurant's own assertion about its own
   account.
+- **A new CSV / Excel layout: only its top rows reach a model, once.**
+  `POST /bank/mappings` receives at most 20 rows × 30 cells (the preamble,
+  the header and ~10 movements), masked on the device and again on the
+  server (`mappingSample`: IBANs and card numbers to their last 4), and
+  sends them through `llm.ts` on the `vertex` backend (label
+  `bank-mapping`). The model answers column indexes only; code reads every
+  row. The confirmed mapping (indexes, no data) is saved on the account, so
+  that layout never goes to a model again.
 - **No account numbers.** A file's full number is sent once and turned
   into `HMAC-SHA256(BANK_ACCOUNT_KEY, IBAN)` (a plain hash of a Spanish
   account number is brute-forceable from bank and branch); the number is
@@ -226,18 +235,24 @@ minimum:
 - **No employee names.** Payroll movements (Norma 43 concept 15 or a
   payroll keyword) keep only the institution or the keyword (`NOMINA`,
   `TGSS`), never the counterparty.
-- **PDF statements** are read on the `vertex` backend only (labels
-  `bank-statement` / `bank-statement-text`, never logged verbatim), kept in
-  Storage at `bankStatements/{rid}/{id}.pdf` only until confirmed, and
-  deleted by the daily `bankMonthly` sweep after 7 days if never confirmed.
+- **PDF and photographed statements** are read on the `vertex` backend only
+  (labels `bank-statement` / `bank-statement-text`, never logged verbatim).
+  A PDF is kept in Storage at `bankStatements/{rid}/{id}.pdf` only until
+  confirmed; a photo or scan the scanner's classifier routed here keeps its
+  page images (`receipts/{rid}/{invoiceId}…`) and its Triage pointer only
+  until confirmed too. Unconfirmed read statements (rows, file, pages) are
+  deleted by the daily `bankMonthly` sweep after 7 days (`deleteAfter`).
+- **Reconciliation** stores only links (document kind, id, amount) and a
+  person's decisions on the transaction; no document data is copied into
+  the bank layer. Quick expenses go through the normal `POST /expenses`.
 - **Retention.** Transactions and statement records carry `expireAt`, a
   Firestore TTL 24 months after the booking / upload date.
 - **One account, one location.** `bankAccountClaims/{fingerprint}` refuses
   the same account in a second location; deleting a location releases its
   claims and its statement files.
 - **Access.** Every bank route needs `finance: read` to view and
-  `finance: edit` to upload, confirm, delete or change. Bank data is not in
-  the assistant's tools.
+  `finance: edit` to upload, confirm, delete, resolve or change (including
+  `PUT /invoices/:id/payment`). Bank data is not in the assistant's tools.
 - **GDPR / DPIA note.** Teremu processes data the restaurant already holds
   and chooses to upload (no aggregator). Descriptions name third parties
   (suppliers, sometimes people): minimised as above, deletable with the
@@ -258,9 +273,9 @@ data — the restaurant can always read and export its own information.
   31-day window and the new mail since
 - Customer PII beyond what the restaurant already has in its own invoices
 - Bank statement files of the structured formats (parsed on the device), a
-  PDF statement after it is confirmed (at most 7 days unconfirmed), any
-  full bank account or card number, or employee names on payroll
-  transfers (see Bank statements above)
+  PDF or photographed statement after it is confirmed (at most 7 days
+  unconfirmed), any full bank account or card number, or employee names on
+  payroll transfers (see Bank statements above)
 - Per-employee payroll data. A payslip or payroll summary
   (docs/client-feedback-2026-11-plan.md #16) keeps its FIGURES only —
   period, employee count, gross, net paid, employer cost. The extraction

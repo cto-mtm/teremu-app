@@ -44,7 +44,7 @@ History depth and proactive intelligence (alerts, digests) reinforce the boundar
 | POS integration (Square — built, `docs/pos.md`) | Hourly sales sync, no AI matching | ✓ (5-min sync, AI matching) | ✓ | ✓, per location |
 | "Find your restaurant" import (Google listing + website menu) | ✓ | ✓ | ✓ | ✓, per location |
 | Email invoice import (Gmail — designed, `docs/email-ingestion.md`) | 1 inbox, daily sync, counts toward the 25 | 1 inbox, every 6 h | Up to 3 inboxes, every 6 h | ✓, per location |
-| Bank statements (upload — Phase 1a built, `docs/bank-feeds.md`) | 1 account; Norma 43 / Excel / CSV / OFX unmetered; 1 PDF statement / month | 3 accounts; 3 PDF / month | 10 accounts; 10 PDF / month | ✓, per location (statements never use the scan meter) |
+| Bank statements + reconciliation (Phase 1 built, `docs/bank-feeds.md`) | 1 account; 1 AI-read statement / month (PDF, photo, or a CSV / Excel in a new layout); Norma 43, OFX and known layouts unmetered | 3 accounts; 3 AI-read / month | 10 accounts; 10 AI-read / month | ✓, per location (statements never use the scan meter) |
 | Support | Community | Priority (48 h) | Priority (48 h) | Dedicated |
 
 A failed renewal keeps the plan through Stripe's retry window; the plan drops when Stripe gives up (2026-10-29: `past_due` keeps the tier, `unpaid` / `canceled` / `incomplete` / `paused` are Free — `billing.ts planFromSubscription`). Settings shows the owner the payment problem meanwhile.
@@ -172,9 +172,9 @@ Kept here so the margin impact is on file when Plaid comes back (`docs/bank-feed
 - **Plaid must not reach Free.** $0.30 per connected free restaurant is more than the whole blended free-user cost in §9 (~$0.20), so it would roughly halve the free-rider ceiling. The statement upload has no such cost and can be offered more widely.
 - **Plaid's own per-Item minimum or monthly commitment** (if the custom quote has one) is a fixed cost like CASA above. Price it against Pro contributions (~$25 each, §9) before signing.
 
-### Bank statements (reconciliation, Phase 1 — designed, not built)
+### Bank statements (reconciliation, Phase 1 — built 2026-11-05, not deployed)
 
-Every plan uploads last month's statement through the normal scanner (`docs/bank-feeds.md`). The cost depends on the file type, and the code bounds the worst case: the PDF allowance is **Free 1 / Pro 3 / Max 10 statements a month**, and accounts are capped per plan.
+Every plan uploads last month's statement through the normal scanner (`docs/bank-feeds.md`). The cost depends on the file type, and the code bounds the worst case: the AI allowance is **Free 1 / Pro 3 / Max 10 statements a month** (any statement that needs a model call: a PDF, a photo, or a CSV / Excel whose layout no account knows yet), and accounts are capped per plan (Free 1 / Pro 3 / Max 10).
 
 **Prices used** (the same as the rest of §4): Gemini `gemini-3.5-flash-lite` on Vertex at $0.30 per 1M input tokens and $2.50 per 1M output tokens; Firestore at ~$0.06 per 100K reads and ~$0.18 per 100K writes; Storage at ~$0.026 per GB a month.
 
@@ -182,13 +182,16 @@ Every plan uploads last month's statement through the normal scanner (`docs/bank
 
 | | Rows | Model tokens (in / out) | Model | Firestore (writes + reads) | Total |
 |---|---|---|---|---|---|
-| Norma 43 / CSV / Excel / OFX (parsed on the device) | 150–400 | none | $0 | ~500 writes + ~700 reads ≈ $0.001 | **≈ $0.001** |
+| Norma 43 / OFX (published standards, parsed on the device) | 150–400 | none | $0 | ~500 writes + ~700 reads ≈ $0.001 | **≈ $0.001** |
+| CSV / Excel, layout already saved on the account | 150–400 | none | $0 | ≈ $0.001 | **≈ $0.001** |
+| CSV / Excel, a new layout (mapping inferred once per account layout) | 150–400 | ~1.5K / ~100 (header + ~10 masked rows → column indexes) | ~$0.0007 | ≈ $0.001 | **≈ $0.002** (the model part **≈ $0.001**, once) |
 | PDF, digital, typical month | ~150 | ~6K / ~6K | ~$0.017 | ≈ $0.001 | **≈ $0.02** |
 | PDF, digital, busy month | ~400 | ~15K / ~16K | ~$0.045 | ≈ $0.001 | **≈ $0.05** |
 | PDF, scanned (vision), worst allowed (40 pages, ~1,000 rows) | ~1,000 | ~55K / ~40K | ~$0.12 | ≈ $0.003 | **≈ $0.15** |
 
 How the figures are built:
-- **Output dominates the PDF cost.** The model writes every row back as JSON (date, description, amount, balance: ~40 output tokens a row), and output costs 8× input.
+- **CSV / Excel never send their rows to a model.** Only the top of the table (≤ 20 rows, masked) goes, once per layout, and the answer is column indexes; code reads every row, and the mapping saved on the account makes next month's file free.
+- **Output dominates the PDF cost.** The model writes every row back as JSON (date, description, amount, balance: ~40 output tokens a row), and output costs 8× input. The sums are checked in code, not by the model; a chunk whose balances break is read once more (worst case +1 chunk, ≤ +$0.02).
 - **Input** is the text layer (~20 tokens a row) plus a ~2K prompt per 5-page chunk, or ~1.3K tokens a page when a page has to be read as an image.
 - **Firestore** writes one doc per transaction plus the matches and the statement doc. The matcher reads the open invoices, expenses and payslips for the window (~100–300) and the account's existing keys for dedupe.
 - **Retention:** transactions live 24 months at ~1 KB each, so a busy account builds up to ~10 MB, **≈ $0.0003 a month** of storage.
@@ -199,7 +202,7 @@ How the figures are built:
 
 | Scenario | Cost | Against |
 |---|---|---|
-| Free, bank export file (most Spanish banks offer Norma 43 or Excel) | **≈ $0.001** | ~$0.20 free-user cost (§9): no change |
+| Free, bank export file (most Spanish banks offer Norma 43 or Excel) | **≈ $0.001** (+ ≈ $0.001 once, the first month of a new CSV / Excel layout) | ~$0.20 free-user cost (§9): no change |
 | Free, its 1 PDF statement | **≈ $0.02–0.05**, ≤ $0.15 worst | +10–25% of a free user's cost, bounded by the allowance |
 | Typical Pro, 1–2 accounts, export files | **≈ $0.002** | $39: nothing |
 | Typical Pro, 2 PDF statements | **≈ $0.04–0.10** | ~$1.70 serving cost → ~$1.80 |
@@ -208,7 +211,7 @@ How the figures are built:
 
 **Indirect cost, by design.** Each *paid but no receipt* row asks the owner to scan the missing document, so reconciliation drives scans (~$0.003 each, §4). On Free those scans count toward the 25-document meter, which is the upgrade pressure; on paid plans they are inside the plan's scan quota. It is not a new cost line.
 
-**Reading.** On bank export files reconciliation is free to serve on every plan. PDFs are the only real cost, and the allowance caps them: the worst case per plan is under 3% of its price and the typical case is cents. No change to prices or quotas. The `llm_usage` labels `bank-statement-text` / `bank-statement` will replace these estimates once real statements are processed (`docs/bank-feeds.md` §Verify before building, item 4).
+**Reading.** On bank export files reconciliation is free to serve on every plan (a new spreadsheet layout costs ≈ $0.001 once). PDFs and photos are the only real cost, and the allowance caps them: the worst case per plan is under 3% of its price and the typical case is cents. No change to prices or quotas. The `llm_usage` labels `bank-mapping`, `bank-statement-text` and `bank-statement` will replace these estimates once real statements are processed (`docs/bank-feeds.md` §Verify before building, item 4).
 
 ### From scenarios to measured distributions
 
