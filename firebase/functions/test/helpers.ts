@@ -78,6 +78,26 @@ export interface ApiResult<T = any> {
   body: T;
 }
 
+/**
+ * fetch that retries a connection the emulator REFUSED. On Windows the
+ * functions emulator occasionally refuses a connect while it spins up a
+ * worker, failing a test before its request ever arrived. A refused
+ * connect means the server saw nothing, so retrying cannot double a
+ * write; any other error (a reset after the request was sent, a timeout)
+ * is not retried.
+ */
+async function fetchEmulator(url: string, init: RequestInit): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      const code = (err as { cause?: { code?: string } }).cause?.code;
+      if (code !== "ECONNREFUSED" || attempt >= 4) throw err;
+      await new Promise((r) => setTimeout(r, 250 * attempt));
+    }
+  }
+}
+
 /** Low-level request against the emulated `api` function. */
 export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise<ApiResult<T>> {
   const headers: Record<string, string> = { ...opts.headers };
@@ -93,7 +113,7 @@ export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise
     requestBody = JSON.stringify(opts.body);
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await fetchEmulator(`${BASE_URL}${path}`, {
     method: opts.method ?? "GET",
     headers,
     body: requestBody,

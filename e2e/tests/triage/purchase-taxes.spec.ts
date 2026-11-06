@@ -100,5 +100,7 @@ test.describe('Purchase taxes (IVA) on a Spanish restaurant', () => {
     await expect(taxes).toContainText('IVA soportado')
     await expect(taxes).toContainText('1 documento aprobado')
     await expect(page.getByTestId('pulse-taxes-amount')).not.toHaveText(/^\s*0[,.]00/)
+    // Every document of the period carries its breakdown: no "sin desglose" line.
+    await expect(page.getByTestId('pulse-taxes-missing')).toHaveCount(0)
   })
 })

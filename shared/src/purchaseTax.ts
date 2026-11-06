@@ -75,6 +75,9 @@ export interface TaxDocLike {
   docType?: DocType;
   invoiceDate: string | null;
   createdAt: number;
+  /** The gross total, canonical (base currency for a converted document). */
+  total?: number | null;
+  subtotal?: number | null;
   /** Canonical amounts: base currency for a converted document. */
   taxes?: readonly TaxRowLike[] | null;
 }
@@ -89,6 +92,16 @@ export interface TaxPaid {
   byRate: TaxPaidRate[];
   /** Documents that contributed a tax row. */
   documents: number;
+  /**
+   * Purchase documents of the period that carry NO tax breakdown (no
+   * totals block at all, `hasTaxBlock`), so they are not in `amount`:
+   * read before the totals block existed, a receipt that printed none, or
+   * an approval that dropped a block its reviewed lines no longer matched.
+   * A printed subtotal with no tax row (exempt food for resale) IS a
+   * breakdown: it says the tax was zero. `total` = their gross (credit memos
+   * subtract), so the card can say how much money it cannot see into.
+   */
+  missing: { documents: number; total: number };
 }
 
 /**
@@ -101,17 +114,26 @@ export interface TaxPaid {
  * so is every other non-purchase type (`isPurchaseDoc` lists the purchase
  * types — invoice, credit memo — rather than excluding a list). Only
  * VAT / sales-tax rows count. A document with no date is placed on the
- * restaurant's day it was created (`timezone`).
+ * restaurant's day it was created (`timezone`) — the date rule of every
+ * Pulse chart (range.ts docDay). A purchase document with no totals
+ * block is counted in `missing`, never guessed.
  */
 export function sumTaxesPaid(docs: Iterable<TaxDocLike>, from: string, to: string, timezone?: string | null): TaxPaid {
   const byRate = new Map<string, TaxPaidRate>();
   let amount = 0;
   let documents = 0;
+  const missing = { documents: 0, total: 0 };
   for (const doc of docs) {
-    if (doc.status !== "approved" || !isPurchaseDoc(doc) || !doc.taxes?.length) continue;
+    if (doc.status !== "approved" || !isPurchaseDoc(doc)) continue;
     const date = doc.invoiceDate ?? todayIn(timezone, doc.createdAt);
     if (date < from || date > to) continue;
     const sign = doc.docType === "credit_memo" ? -1 : 1;
+    if (!hasTaxBlock(doc)) {
+      missing.documents += 1;
+      missing.total += sign * (doc.total ?? 0);
+      continue;
+    }
+    if (!doc.taxes?.length) continue;
     let counted = false;
     for (const t of doc.taxes) {
       if (!isRateTaxKind(t.kind) || !(t.amount > 0)) continue;
@@ -132,6 +154,7 @@ export function sumTaxesPaid(docs: Iterable<TaxDocLike>, from: string, to: strin
       .map((r) => ({ ...r, amount: round(r.amount), base: round(r.base) }))
       .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1)),
     documents,
+    missing: { documents: missing.documents, total: round(missing.total) },
   };
 }
 

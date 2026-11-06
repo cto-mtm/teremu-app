@@ -264,6 +264,43 @@ describe("GET /taxes — the Pulse purchase-tax card", () => {
       { rate: 21, base: 130, amount: 27.3 },
       { rate: 10, base: 300, amount: 30 },
     ]);
+    expect(body.missing).toEqual({ documents: 0, total: 0 });
+  });
+
+  /** An approved document with no totals block at all (read before it existed). */
+  const bare = (rid: string, over: Partial<InvoiceDoc>) =>
+    seedInvoice(rid, { status: "approved", approvedAt: Date.now(), invoiceDate: "2026-10-05", lineItems: [{ name: "X", qty: 1, unit: "each", unitPrice: 100, total: 100 }], total: 100, ...over });
+
+  it("counts the approved documents with no breakdown apart (not in the sum), by the card's rules", async () => {
+    const o = await owner();
+    await setPlan(o.rid, "pro");
+    await approved(o.rid, {}); // 10 of tax, counted
+    await bare(o.rid, { total: 121 }); // read before the block existed
+    await bare(o.rid, { expenseTag: "Luz", total: 60.5 }); // an expense bill
+    await bare(o.rid, { docType: "credit_memo", total: 20 }); // subtracts
+    await bare(o.rid, { docType: "delivery_note", total: 500 }); // out
+    await bare(o.rid, { status: "needs_review", total: 70 }); // not approved
+    await bare(o.rid, { invoiceDate: "2026-09-30", total: 90 }); // another quarter
+    await approved(o.rid, { taxes: [], subtotal: 80, total: 80 }); // exempt: a breakdown with no tax
+    // Foreign: the missing total is in base.
+    await bare(o.rid, { total: 50, currency: "USD", fx: { rate: 2, source: "manual", asOf: "2026-10-05", pickedBy: "x" }, baseTotal: 100 });
+    const { status, body } = await get(q("2026-10-01", "2026-12-31"), o.token);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ amount: 10, documents: 1 });
+    expect(body.missing).toEqual({ documents: 4, total: 261.5 }); // 121 + 60.50 − 20 + 100
+  });
+
+  it("a dateless approved document counts on the day it was created, in the sum and in the missing count", async () => {
+    const o = await owner();
+    await setPlan(o.rid, "pro");
+    const october = Date.UTC(2026, 9, 15, 12);
+    await approved(o.rid, { invoiceDate: null, createdAt: october }); // 10 of tax
+    await bare(o.rid, { invoiceDate: null, createdAt: october, total: 33 });
+    await approved(o.rid, { invoiceDate: null, createdAt: Date.UTC(2026, 6, 15, 12), taxes: [vat(10, 500, 50)] }); // July: another quarter
+    const q4 = await get(q("2026-10-01", "2026-12-31"), o.token);
+    expect(q4.body).toMatchObject({ amount: 10, documents: 1, missing: { documents: 1, total: 33 } });
+    const q3 = await get(q("2026-07-01", "2026-09-30"), o.token);
+    expect(q3.body).toMatchObject({ amount: 50, documents: 1, missing: { documents: 0, total: 0 } });
   });
 
   it("caps the range by the plan's history window and says where", async () => {

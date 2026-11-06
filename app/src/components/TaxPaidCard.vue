@@ -8,6 +8,7 @@ import { apiFetch } from '../lib/api'
 import { taxesPaidSchema } from '../lib/schemas'
 import { defaultTaxQuarter, shiftTaxPeriod, taxPeriod, type TaxPeriod, type TaxRange } from '@teremu/shared'
 import AppIcon from './AppIcon.vue'
+import InfoButton from './InfoButton.vue'
 
 /**
  * "IVA soportado" / "Sales tax paid" (docs/client-feedback-2026-11-plan.md
@@ -26,6 +27,10 @@ import AppIcon from './AppIcon.vue'
  * quarter (still the previous one in its filing days), Year on the
  * current year. 4 / 12 weeks are not tax periods and leave the card
  * where it is.
+ *
+ * Approved documents with no tax breakdown are not in the sum, and the
+ * card says how many (`missing`) so the period never reads as complete
+ * when it is not.
  */
 const props = defineProps<{ refreshKey?: number }>()
 const { t, n, d } = useI18n()
@@ -51,7 +56,15 @@ const step = (by: number) => (period.value = shiftTaxPeriod(period.value, by))
 // Never past the current period: there is nothing to file there yet.
 const atLatest = computed(() => period.value.to >= taxPeriod(today.value, period.value.range).to)
 
-type Paid = { from: string; to: string; cappedFrom: string | null; amount: number; byRate: { rate: number | null; base: number; amount: number }[]; documents: number }
+type Paid = {
+  from: string
+  to: string
+  cappedFrom: string | null
+  amount: number
+  byRate: { rate: number | null; base: number; amount: number }[]
+  documents: number
+  missing: { documents: number; total: number }
+}
 const paid = ref<Paid | null>(null)
 const failed = ref(false)
 let seq = 0
@@ -122,6 +135,14 @@ const rateLabel = (rate: number | null): string =>
     <p v-if="failed" class="text-xs text-coral-600">{{ t('pulse.taxes.failed') }}</p>
     <p v-else-if="paid && paid.documents === 0" class="text-xs text-smoke">{{ t('pulse.taxes.empty') }}</p>
     <p v-else-if="paid" class="text-xs text-smoke">{{ t('pulse.taxes.documents', paid.documents) }}</p>
+    <div v-if="!failed && paid?.missing.documents" class="flex items-center gap-1 text-xs text-ember-700" data-testid="pulse-taxes-missing">
+      <span>{{ t('pulse.taxes.missing.' + kind, { count: paid.missing.documents }, paid.missing.documents) }}</span>
+      <InfoButton :title="t('pulse.taxes.missingInfo.title')">
+        <p>{{ t('pulse.taxes.missingInfo.p1', { amount: n(paid.missing.total, 'currency') }) }}</p>
+        <p>{{ t('pulse.taxes.missingInfo.p2') }}</p>
+        <p>{{ t('pulse.taxes.missingInfo.p3') }}</p>
+      </InfoButton>
+    </div>
     <ul v-if="open && paid?.byRate.length" class="divide-y divide-gray-100 text-sm">
       <li v-for="r in paid.byRate" :key="String(r.rate)" class="flex items-center justify-between py-1.5">
         <span>

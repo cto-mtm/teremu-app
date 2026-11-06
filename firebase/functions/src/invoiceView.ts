@@ -59,11 +59,17 @@ export interface TaxesPaidResult extends TaxPaid {
 }
 
 /**
- * Purchase tax paid in [from, to] for one restaurant: approved documents
- * by invoiceDate, summed by @teremu/shared `sumTaxesPaid` (credit memos
- * subtract, delivery notes and every non-purchase type out, base-currency
- * amounts). The range is capped by the plan's history window
+ * Purchase tax paid in [from, to] for one restaurant, summed by
+ * @teremu/shared `sumTaxesPaid` (credit memos subtract, delivery notes
+ * and every non-purchase type out, base-currency amounts), with the
+ * period's purchase documents that carry no tax breakdown counted apart
+ * (`missing`). The range is capped by the plan's history window
  * (`historyDays`); `cappedFrom` says where it was cut.
+ *
+ * A document's date is its printed date, else the restaurant's day it
+ * was created (sumTaxesPaid, like every Pulse chart). The range query
+ * only sees printed dates, so the dateless approved documents are read
+ * too (an equality query, no extra index) and placed by the same rule.
  */
 export async function taxesPaid(
   rid: string,
@@ -73,20 +79,16 @@ export async function taxesPaid(
   const earliest = todayIn(opts.timezone, (opts.now ?? Date.now()) - opts.historyDays * DAY_MS);
   const from = q.from < earliest ? earliest : q.from;
   const cappedFrom = from !== q.from ? from : null;
-  if (from > q.to) return { from: q.from, to: q.to, cappedFrom, amount: 0, byRate: [], documents: 0 };
-  // Index: invoices (status, invoiceDate) — firestore.indexes.json.
-  const snap = await getFirestore()
-    .collection("restaurants")
-    .doc(rid)
-    .collection("invoices")
-    .where("status", "==", "approved")
-    .where("invoiceDate", ">=", from)
-    .where("invoiceDate", "<=", q.to)
-    .limit(5000)
-    .get();
-  const docs = snap.docs.map((d) => {
+  if (from > q.to) return { from: q.from, to: q.to, cappedFrom, amount: 0, byRate: [], documents: 0, missing: { documents: 0, total: 0 } };
+  const approved = getFirestore().collection("restaurants").doc(rid).collection("invoices").where("status", "==", "approved");
+  const [dated, dateless] = await Promise.all([
+    // Index: invoices (status, invoiceDate) — firestore.indexes.json.
+    approved.where("invoiceDate", ">=", from).where("invoiceDate", "<=", q.to).limit(5000).get(),
+    approved.where("invoiceDate", "==", null).limit(5000).get(),
+  ]);
+  const docs = [...dated.docs, ...dateless.docs].map((d) => {
     const v = serializeInvoice(d.id, d.data() as InvoiceDoc);
-    return { status: v.status, docType: v.docType, invoiceDate: v.invoiceDate, createdAt: v.createdAt, taxes: v.taxes };
+    return { status: v.status, docType: v.docType, invoiceDate: v.invoiceDate, createdAt: v.createdAt, total: v.total, subtotal: v.subtotal, taxes: v.taxes };
   });
   return { from: q.from, to: q.to, cappedFrom, ...sumTaxesPaid(docs, from, q.to, opts.timezone) };
 }

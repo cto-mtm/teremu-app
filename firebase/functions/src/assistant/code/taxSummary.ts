@@ -24,6 +24,9 @@ import { historyDays } from "./shared.js";
  * (shown, so the card never reads as a bare total) and the totals as
  * hidden fields (like listIngredientsByCategory). A period with no tax
  * still returns one zero row with those fields: "0 €" is an answer.
+ * `missingDocuments` / `missingTotal`: approved purchase documents of the
+ * period with no tax breakdown, NOT in the total — so the answer can say
+ * the total is incomplete instead of presenting it as the whole quarter.
  */
 export interface TaxSummaryInput {
   period?: TaxRange | undefined;
@@ -35,7 +38,16 @@ export async function taxSummary(input: TaxSummaryInput, ctx: AssistantContext):
   const { from, to } = taxPeriod(input.day ?? todayIn(ctx.timezone, ctx.now), range);
   const paid = await taxesPaid(ctx.tenantId, { from, to }, { timezone: ctx.timezone, historyDays: historyDays(ctx), now: ctx.now.getTime() });
   const counted = paid.cappedFrom ?? from;
-  const summary = { period: `${counted} – ${to}`, from, to, totalTax: paid.amount, documents: paid.documents, cappedFrom: paid.cappedFrom };
+  const summary = {
+    period: `${counted} – ${to}`,
+    from,
+    to,
+    totalTax: paid.amount,
+    documents: paid.documents,
+    missingDocuments: paid.missing.documents,
+    missingTotal: paid.missing.total,
+    cappedFrom: paid.cappedFrom,
+  };
   const rows: TaxSummaryRowT[] = paid.byRate.length
     ? paid.byRate.map((r) => ({ rate: r.rate, base: r.base, amount: r.amount }))
     : [{ rate: null, base: 0, amount: 0 }];

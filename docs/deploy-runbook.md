@@ -76,6 +76,55 @@ The deploy script auto-appends an entry to `deploys/LEDGER.md` (gitignored,
 local-only) with the timestamp, git SHA, branch, test status, and duration.
 No action needed — it's there for "what shipped last?" questions.
 
+### Re-read pending documents (once, after the purchase-tax deploy)
+
+The deploy that ships the purchase-tax pipeline (totals block, per-line
+tax rates, vendor tax id; docs/client-feedback-2026-11-plan.md #7) leaves
+the documents already waiting in Triage as the previous pipeline read
+them: no block, so approving them would add nothing to the Pulse tax card.
+Run this **after** Step 2 has finished (the re-read uses the code on this
+machine, and the documents should only change shape once the deployed app
+can show them), once. It is not part of `deploy.mjs` because it spends one
+model call per document and writes to the client's data: a person runs it
+on purpose.
+
+```
+gcloud auth application-default login            # once: Firestore, Storage and Vertex AI on the project
+npm run reread:pending -- --project teremu-app   # dry run: per restaurant, count, scan/document dates, model calls, estimated cost
+npm run reread:pending -- --project teremu-app --restaurant <rid> --limit 3 --apply   # try a few first, check them in Triage
+npm run reread:pending -- --project teremu-app --apply
+```
+
+**What it selects:** `needs_review` documents with no totals block that
+the previous pipeline read (no `vendorTaxId` field: the current pipeline
+always writes it). Never approved, discarded, deferred, processing or
+failed ones (a document routed to the bank-statement reader is `failed`),
+and never one a person already acted on before approving (reconciled or
+marked handled, or marked paid). Triage sends a reviewer's line and header
+edits only with the approval, so a pending document carries no unsaved
+edits; a person reviewing one in an open page while it is re-read keeps
+their edits in the page and approves them as usual.
+
+**What it does:** each document goes through the pipeline's own
+`readAgain`, the code `POST /invoices/:id/reprocess` runs, in re-read
+mode: no scan is charged, the new read is written in one transaction only
+while the document is still pending and unedited, and a read that is not
+reviewable (unreadable, not a document, a model error) keeps the old draft
+exactly as it was. A re-read that now sees a **bank statement** also keeps
+the old draft, as an invoice: an old document is never routed to the
+statement reader automatically (that would refund a scan and take it out
+of Triage); the person decides in Triage. Two calls in flight, 1.5 s
+apart by default (`--concurrency`, max 4; `--delay-ms`).
+
+**Re-running is safe:** a re-read document carries `vendorTaxId` (and
+usually a block), so it is skipped; the kept and failed ones are tried
+again, one model call each. Exit code 2 when any document failed.
+
+**Cost:** one model call per document, about $0.0024 each on Gemini 3.5
+Flash-Lite (docs/llm.md); the dry run prints the estimate. Against the
+emulators (`--project demo-app`, emulators running) it uses the offline
+OCR mock and never a real model.
+
 ### Web build vs native build (base path)
 
 The web build is root-absolute (`base: '/'` in `app/vite.config.ts`); only
@@ -123,6 +172,12 @@ node scripts/deploy.mjs --only hosting --skip-tests
 ### Functions only
 ```
 node scripts/deploy.mjs --only functions --skip-tests
+```
+
+### Once, after the purchase-tax deploy (see "Re-read pending documents")
+```
+npm run reread:pending -- --project teremu-app
+npm run reread:pending -- --project teremu-app --apply
 ```
 
 ## Output filtering guidance

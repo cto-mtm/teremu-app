@@ -129,7 +129,7 @@ The API serializer (one function in `api.ts`, used by every invoice response) em
 - `approveInvoiceSchema` gains `currency` and `fx`; the server reads base from the restaurant doc (never from the client) and **requires `fx` iff `currency !== base` and the document carries any priced line**. `fx` on a same-currency document is rejected.
 - `fx/convert.ts` produces the `base*` fields; `contentTerms()` and the pantry price roll receive base numbers, so `lastUnitPrice`, `theoreticalQty`, dishes and margins are base with **zero changes** to that code.
 - **Delivery notes**: a note in a foreign currency with priced lines goes through the same picker and gets the same `fx`/`base*` fields (it still has no price roll — reconciliation-only, as today). A note without prices needs no rate; `realtimeSpend` already values it from base `lastUnitPrice`. Reconciliation therefore always compares base to base.
-- `approveAsExpense` derives the expense `amount` from the base total and copies `fx` for the record. `reprocess` clears `fx` and `base*`.
+- `approveAsExpense` derives the expense `amount` from the base total and copies `fx` for the record. `reprocess` clears `fx` and `base*` (`pipeline.ts` `rereadClears`), and refuses an approved document (409 `already_approved`): its base amounts are already in the pantry and the books. Approving twice is refused the same way, inside the approval's transaction.
 - Vendor learning: approval writes `restaurants/{rid}/vendorFx/{vendorKey} = { source, lastRate, lastAsOf }` (deterministic, no LLM) so the next document from that vendor preselects the same source.
 
 ## Triage

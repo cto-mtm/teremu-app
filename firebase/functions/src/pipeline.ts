@@ -450,19 +450,21 @@ export async function processInvoiceImage(
   backend: LlmBackend = "default",
   // False when the doc already has its thumbnail (a reprocess: same pages).
   withThumb = true,
-): Promise<void> {
+  reread?: RereadGuard,
+): Promise<ExtractionOutcome> {
   // The Triage thumbnail (#10) renders from page 1 while the model reads,
   // so it lands in seconds, not after OCR. storeThumb never throws.
   let thumbDone: Promise<unknown> = Promise.resolve();
-  await runExtraction(rid, invoiceId, async (context) => {
+  const outcome = await runExtraction(rid, invoiceId, async (context) => {
     // All pages of the document, in capture order — one extraction call.
     const buffers = await Promise.all(
       imagePaths.map(async (p) => (await getStorage().bucket().file(p).download())[0])
     );
     if (withThumb && buffers[0]) thumbDone = storeThumb(rid, invoiceId, buffers[0]);
     return extractInvoice(buffers.map((b) => b.toString("base64")), context, backend);
-  }, { images: imagePaths });
+  }, { images: imagePaths }, reread);
   await thumbDone;
+  return outcome;
 }
 
 /**
@@ -471,12 +473,65 @@ export async function processInvoiceImage(
  * characters instead of a picture of them. From the OcrResult on, it is
  * the image pipeline.
  */
-export async function processInvoiceText(rid: string, invoiceId: string, textPath: string): Promise<void> {
-  await runExtraction(rid, invoiceId, async (context) => {
+export async function processInvoiceText(rid: string, invoiceId: string, textPath: string, reread?: RereadGuard): Promise<ExtractionOutcome> {
+  return runExtraction(rid, invoiceId, async (context) => {
     const [buffer] = await getStorage().bucket().file(textPath).download();
     return extractInvoiceFromText(buffer.toString("utf8"), context);
-  }, { textPath });
+  }, { textPath }, reread);
 }
+
+/** The page images a document was stored with (none: an emailed one that never was). */
+export const storedPages = (inv: Pick<InvoiceDoc, "imagePath" | "imagePaths">): string[] =>
+  (inv.imagePaths?.length ? inv.imagePaths : [inv.imagePath]).filter(Boolean);
+
+/**
+ * What a fresh read decides again. It may see a different currency, so
+ * every money decision derived from the old one goes with it; so do the
+ * printed totals block (#7) and a payslip's figures (#16).
+ */
+export const rereadClears = () => ({
+  currency: FieldValue.delete(),
+  printedFxRate: FieldValue.delete(),
+  fx: FieldValue.delete(),
+  baseTotal: FieldValue.delete(),
+  subtotal: FieldValue.delete(),
+  discount: FieldValue.delete(),
+  taxes: FieldValue.delete(),
+  linePricesIncludeTax: FieldValue.delete(),
+  taxAttribution: FieldValue.delete(),
+  baseSubtotal: FieldValue.delete(),
+  baseDiscount: FieldValue.delete(),
+  payslip: FieldValue.delete(),
+});
+
+/**
+ * Read a stored document again, the way it was first read: an emailed
+ * document from its text (text_layer / body) or its page images, which
+ * are Gmail data and go to Vertex, not the default provider (Limited
+ * Use); a scan from its pages, rendering a thumbnail only for a document
+ * without one. POST /invoices/:id/reprocess (after clearing rereadClears)
+ * and scripts/reread-pending.ts (with a `reread` guard) both come here.
+ */
+export function readAgain(rid: string, invoiceId: string, inv: InvoiceDoc, reread?: RereadGuard): Promise<ExtractionOutcome> {
+  if (inv.email?.textPath && inv.extraction !== "vision") return processInvoiceText(rid, invoiceId, inv.email.textPath, reread);
+  return processInvoiceImage(rid, invoiceId, storedPages(inv), inv.email ? "vertex" : "default", inv.thumbReady !== true, reread);
+}
+
+/** How an extraction ended: a reviewable draft, a bank statement, an
+ * unusable read, a model / storage error, or (re-read mode only) the
+ * document changed while it was being read. */
+export type ExtractionOutcome = "read" | "statement" | "unreadable" | "not_a_document" | "error" | "changed";
+
+/**
+ * Re-read mode (scripts/reread-pending.ts): a document a person may be
+ * reviewing is read again in place. Only a reviewable read is written,
+ * in one transaction, clearing rereadClears, and only while the guard
+ * still holds for the stored document (not approved, not edited in the
+ * meantime). Anything else leaves the document exactly as it was: no
+ * `processing`, no `failed`, never routed to the statement reader or
+ * discarded, no scan charged or refunded.
+ */
+export type RereadGuard = (current: InvoiceDoc) => boolean;
 
 /** What a document was read from — what its statement reader reads again if it is one. */
 type ExtractionSource = { images: string[] } | { textPath: string };
@@ -522,14 +577,21 @@ async function runExtraction(
   invoiceId: string,
   extract: (context: ExtractionContext) => Promise<OcrResult>,
   source: ExtractionSource,
-): Promise<void> {
+  reread?: RereadGuard,
+): Promise<ExtractionOutcome> {
   const ref = restCol(rid, "invoices").doc(invoiceId);
   try {
     const { context, buyer } = await extractionContext(rid);
     if ((await ref.get()).get("notBankStatement") === true) context.notBankStatement = true;
     const result = await extract(context);
-    if (result.bankStatement) return await routeStatement(rid, ref, source);
+    if (result.bankStatement) {
+      // An old document is never routed by a re-read: a person decides.
+      if (!reread) await routeStatement(rid, ref, source);
+      return "statement";
+    }
     const patch = invoicePatchFromOcr(result, todayIn(context.timezone), context.pack);
+    // A re-read keeps the old draft unless the new one is reviewable.
+    if (reread && patch.status !== "needs_review") return patch.error;
     // The restaurant's own tax id, as its documents print it in the buyer
     // block: learned here (from two vendors, never a contact's id), and
     // never kept as a vendor's.
@@ -547,7 +609,7 @@ async function runExtraction(
     if (inv?.source === "email" && patch.status === "failed" && patch.error === "not_a_document") {
       await ref.update({ ...patch, status: "discarded", vendorNamePrinted: FieldValue.delete() });
       await refundScan(rid, invoiceId);
-      return;
+      return patch.error;
     }
     // The printed tax id names a known vendor: the document takes that
     // vendor's name (#8) — before the duplicate check, which compares
@@ -572,22 +634,33 @@ async function runExtraction(
     }
     // A payslip keeps its figures and nothing else (#16).
     const forget = patch.status === "needs_review" && patch.docType === "payslip" && inv ? await forgetPayslipText(ref, inv) : {};
-    // A reprocess that no longer renames (or fails) drops the old printed name.
-    await ref.update({
+    const write = {
       ...patch,
+      // A reprocess that no longer renames (or fails) drops the old printed name.
       vendorNamePrinted: printedName ?? FieldValue.delete(),
       // A reprocess that repairs nothing drops an earlier repair's note.
       ...(patch.status === "needs_review" && patch.subtotalRead !== undefined ? {} : { subtotalRead: FieldValue.delete() }),
       ...forget,
-    });
+    };
+    if (reread) {
+      const written = await getFirestore().runTransaction(async (tx) => {
+        const current = await tx.get(ref);
+        if (!current.exists || !reread(current.data() as InvoiceDoc)) return false;
+        tx.update(ref, { ...rereadClears(), ...write });
+        return true;
+      });
+      if (!written) return "changed";
+    } else await ref.update(write);
     if (patch.status === "needs_review") {
       logger.info(
         `Invoice ${invoiceId} digitized for ${rid}: ${patch.lineItems.length} items` +
           (patch.warnings.length ? ` (warnings: ${patch.warnings.join(", ")})` : "")
       );
     }
+    return patch.status === "needs_review" ? "read" : patch.error;
   } catch (err) {
     logger.error(`OCR failed for invoice ${invoiceId}`, err);
+    if (reread) return "error";
     try {
       await ref.update({ status: "failed", error: "processing", vendorNamePrinted: FieldValue.delete() });
     } catch {
@@ -597,6 +670,7 @@ async function runExtraction(
       // there is nothing left to mark failed, so just log it.
       logger.warn(`invoice ${invoiceId} vanished before its failure could be recorded`);
     }
+    return "error";
   }
 }
 
@@ -1020,7 +1094,8 @@ const NO_BLOCK = {
 };
 
 /**
- * Approve a reviewed invoice in one atomic batch:
+ * Approve a reviewed invoice in one transaction (refused with 409
+ * `already_approved` when the document is already approved):
  * - match/create the user's ingredients by normalized name
  * - roll prices (prev <- last, last <- new) for vendor-change alerts
  * - add purchased qty to the Theoretical Pantry
@@ -1063,9 +1138,12 @@ export async function approveInvoice(
   // The document as OCR read it: its printed totals block (#7) survives
   // approval — the reviewer corrects lines, not the paper.
   const [ingredientsSnap, ocrSnap] = await Promise.all([ingredients.get(), restCol(rid, "invoices").doc(invoiceId).get()]);
-  // Not in this restaurant: a 404, not the batch's NOT_FOUND as a 500.
+  // Not in this restaurant: a 404, not the write's NOT_FOUND as a 500.
   if (!ocrSnap.exists) throw new RequestError("invoice not found", 404);
   const ocrDoc = ocrSnap.data() as InvoiceDoc | undefined;
+  // Approving twice would add the stock (and roll the prices) twice.
+  // Checked again inside the transaction below, against a concurrent approval.
+  if (ocrDoc?.status === "approved") throw new RequestError("already_approved", 409);
   const gross = Boolean(ocrDoc?.linePricesIncludeTax && hasTaxBlock(ocrDoc));
   // Tiered lookup — nameKey, then folded name, then learned alias
   // (docs/architecture.md §Ingredient identity, shared/src/identity.ts).
@@ -1080,7 +1158,9 @@ export async function approveInvoice(
     index.add(d.id, parsed.data);
   });
 
-  const batch = db.batch();
+  // Every write lands in ONE transaction that re-reads the status first
+  // (below): of two approvals racing, only one applies its effects.
+  const writes: ((tx: FirebaseFirestore.Transaction) => void)[] = [];
   const resolved: LineItem[] = [];
 
   // Base amounts are computed ONCE, here, by fx/convert.ts — any base
@@ -1142,7 +1222,11 @@ export async function approveInvoice(
       const linked: LineItem = { ...li, ingredientId: existing.id };
       // The link is a fact even when nothing else is applied.
       const linkOnly = () => {
-        if (learnAlias) batch.update(ingredients.doc(existing!.id), { aliases: FieldValue.arrayUnion(learnAlias) });
+        if (learnAlias) {
+          const aliasRef = ingredients.doc(existing!.id);
+          const alias = learnAlias;
+          writes.push((tx) => tx.update(aliasRef, { aliases: FieldValue.arrayUnion(alias) }));
+        }
       };
       if (!applyEffects) {
         // A delivery note writes no stock, but the link is still a fact.
@@ -1168,15 +1252,17 @@ export async function approveInvoice(
       const qtyAdd = terms.qty * ratio;
       const pricePerStockUnit = +(terms.unitPrice / ratio).toFixed(4);
       if (credit) {
-        batch.update(ingredients.doc(existing.id), {
+        const credited = {
           theoreticalQty: FieldValue.increment(-qtyAdd),
           ...(learnAlias ? { aliases: FieldValue.arrayUnion(learnAlias) } : {}),
-        });
+        };
+        const creditRef = ingredients.doc(existing.id);
+        writes.push((tx) => tx.update(creditRef, credited));
         continue;
       }
       // Opportunistic backfill: an ingredient that predates subcategories
       // (or was never classified) adopts the line's — piggybacking on the
-      // update this batch already writes, so it costs zero extra writes.
+      // update approval already writes, so it costs zero extra writes.
       // Only when the line's category agrees with the ingredient's (the
       // line's subcategory is already normalized against li.category).
       const subFill =
@@ -1187,7 +1273,7 @@ export async function approveInvoice(
       // (docs/client-feedback-2026-11-plan.md #14): approving last year's
       // backlog adds its stock but leaves today's price alone.
       const rolls = priceMovesForward(docDate, existing.data);
-      batch.update(ingredients.doc(existing.id), {
+      const rolled = {
         ...(rolls
           ? {
               prevUnitPrice: existing.data.lastUnitPrice,
@@ -1202,7 +1288,9 @@ export async function approveInvoice(
         // Bought again → back in use: an archived ingredient reappears.
         ...(existing.data.archived ? { archived: false } : {}),
         ...(learnAlias ? { aliases: FieldValue.arrayUnion(learnAlias) } : {}),
-      });
+      };
+      const rolledRef = ingredients.doc(existing.id);
+      writes.push((tx) => tx.update(rolledRef, rolled));
     } else {
       // A delivery note links nothing new; a credit for something never
       // bought has no stock to take back — neither creates an ingredient.
@@ -1227,7 +1315,7 @@ export async function approveInvoice(
         lastCountQty: null,
         lastCountAt: null,
       };
-      batch.set(ref, fresh);
+      writes.push((tx) => tx.set(ref, fresh));
       byId.set(ref.id, { id: ref.id, data: fresh });
       index.add(ref.id, fresh);
       resolved.push({ ...li, ingredientId: ref.id });
@@ -1238,7 +1326,8 @@ export async function approveInvoice(
   // and still matches the reviewed lines; the line sum otherwise, with the
   // block dropped (taxes.ts approvalTotals).
   const { keptBlock: blocked, ...totals } = approvalTotals(ocrDoc, resolved, reviewer);
-  batch.update(restCol(rid, "invoices").doc(invoiceId), {
+  const invoiceRef = restCol(rid, "invoices").doc(invoiceId);
+  const approval = {
     status: "approved",
     docType,
     // A document OCR read as a payslip and the reviewer approved as a
@@ -1260,12 +1349,18 @@ export async function approveInvoice(
     subtotalRead: FieldValue.delete(),
     approvedAt: now,
     error: null,
+  };
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(invoiceRef);
+    if (!current.exists) throw new RequestError("invoice not found", 404);
+    if (current.get("status") === "approved") throw new RequestError("already_approved", 409);
+    for (const write of writes) write(tx);
+    tx.update(invoiceRef, approval);
   });
-  await batch.commit();
   // First wins on the contact; a different id later is a note.
   await fileVendorTaxId(rid, vendorName, vendorTaxId, invoiceId);
 
-  const updated = await restCol(rid, "invoices").doc(invoiceId).get();
+  const updated = await invoiceRef.get();
   return updated.data() as InvoiceDoc;
 }
 

@@ -457,7 +457,8 @@ export const invoiceTextSchema = z.object({ text: z.string() })
 
 /** GET /taxes?from&to — purchase tax in a period (#7), summed server-side
  * by @teremu/shared sumTaxesPaid, in base currency. `cappedFrom` = the
- * plan's history window cut the period there. */
+ * plan's history window cut the period there; `missing` = approved
+ * documents of the period with no tax breakdown (not in `amount`). */
 export const taxesPaidSchema = z.object({
   from: z.string(),
   to: z.string(),
@@ -465,6 +466,7 @@ export const taxesPaidSchema = z.object({
   amount: z.number(),
   byRate: z.array(z.object({ rate: z.number().nullable(), base: z.number(), amount: z.number() })),
   documents: z.number(),
+  missing: z.object({ documents: z.number(), total: z.number() }).catch({ documents: 0, total: 0 }),
 })
 
 /** POST /email/inboxes/:id/sync — what one check did. 429 carries retryAt. */

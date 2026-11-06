@@ -156,6 +156,12 @@ export const TaxSummaryRow = z.object({
   to: z.string().optional().meta(card({ hidden: true })),
   totalTax: z.number().optional().describe("First row: tax paid in the period, all rates").meta(card({ hidden: true })),
   documents: z.number().optional().meta(card({ hidden: true })),
+  missingDocuments: z
+    .number()
+    .optional()
+    .describe("First row: approved documents with no tax breakdown, NOT in totalTax; when > 0 the total is incomplete, say so")
+    .meta(card({ hidden: true })),
+  missingTotal: z.number().optional().describe("First row: gross total of those documents").meta(card({ hidden: true })),
   cappedFrom: z.string().nullable().optional().describe("Plan history cut the period here").meta(card({ hidden: true })),
 });
 export type TaxSummaryRowT = z.infer<typeof TaxSummaryRow>;
@@ -415,7 +421,7 @@ export const tools: ToolRow[] = [
     name: "getTaxSummary",
     label: { es: "IVA soportado", en: "Tax paid" },
     description:
-      "Purchase tax paid (IVA soportado, sales tax) by rate for a calendar quarter or year: '¿cuánto IVA he pagado este trimestre?'. State the period and any cappedFrom. To file the last quarter, pass a day in it.",
+      "Purchase tax paid (IVA soportado, sales tax) by rate for a calendar quarter or year: '¿cuánto IVA he pagado este trimestre?'. State the period, any cappedFrom and any missingDocuments (not included). To file the last quarter, pass a day in it.",
     permission: "finance:read",
     input: z.object({
       period: z.enum(["quarter", "year"]).default("quarter"),

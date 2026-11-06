@@ -609,17 +609,21 @@ describe("assistant", () => {
     await getFirestore()
       .collection(`restaurants/${o.rid}/invoices`)
       .add({ status: "approved", docType: "payslip", invoiceDate: day, createdAt: Date.now(), lineItems: [], total: 2000, taxes: [vat(21, 1000, 210)] });
+    // An approved invoice with no tax breakdown (read before it existed):
+    // not in the total, and the answer must be able to say so.
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: day, lineItems: [{ name: "Y", qty: 1, unit: "each", unitPrice: 60, total: 60 }], total: 60 });
 
     const t = await turn(o.token, o.rid, "¿Cuánto IVA he pagado este trimestre?");
     expect(t.status).toBe(200);
     expect(t.errors).toEqual([]);
     expect(t.toolCalls.map((c) => c.toolName)).toEqual(["getTaxSummary"]);
-    const rows = t.toolOutputs[0] as Array<{ rate: number | null; base: number; amount: number; from?: string; to?: string; totalTax?: number; documents?: number; cappedFrom?: string | null }>;
+    const rows = t.toolOutputs[0] as Array<{ rate: number | null; base: number; amount: number; from?: string; to?: string; totalTax?: number; documents?: number; missingDocuments?: number; missingTotal?: number; cappedFrom?: string | null }>;
     expect(rows.map(({ rate, base, amount }) => ({ rate, base, amount }))).toEqual([
       { rate: 21, base: 130, amount: 27.3 },
       { rate: 10, base: 300, amount: 30 },
     ]);
     expect(rows[0]).toMatchObject({ totalTax: 57.3, documents: 4, cappedFrom: null }); // 12 + 6.30 + 21 − 2 + 20
+    expect(rows[0]).toMatchObject({ missingDocuments: 1, missingTotal: 60 });
     expect(rows[0]).toMatchObject({ period: `${rows[0]!.from} – ${rows[0]!.to}`, from: day });
     expect(t.raw).not.toContain("777");
 
@@ -628,6 +632,7 @@ describe("assistant", () => {
     expect(card.status).toBe(200);
     expect(card.body.amount).toBe(rows[0]!.totalTax);
     expect(card.body.documents).toBe(rows[0]!.documents);
+    expect(card.body.missing).toEqual({ documents: rows[0]!.missingDocuments, total: rows[0]!.missingTotal });
     expect(card.body.byRate).toEqual(rows.map(({ rate, base, amount }) => ({ rate, base, amount })));
   });
 
@@ -645,7 +650,7 @@ describe("assistant", () => {
     const year = await turn(free.token, free.rid, "Dime el IVA este año");
     expect(year.errors).toEqual([]);
     const row = (year.toolOutputs[0] as Array<Record<string, unknown>>)[0]!;
-    expect(row).toMatchObject({ rate: null, base: 0, amount: 0, totalTax: 0, documents: 0 });
+    expect(row).toMatchObject({ rate: null, base: 0, amount: 0, totalTax: 0, documents: 0, missingDocuments: 0, missingTotal: 0 });
     const card = await get(`/taxes?from=${row.from}&to=${row.to}`, free.token, free.rid);
     expect(card.body.cappedFrom).toBe(row.cappedFrom);
   });

@@ -58,6 +58,33 @@ describe("sumTaxesPaid", () => {
     expect(sumTaxesPaid(docs, "2026-10-01", "2026-12-31")).toMatchObject({ amount: 10, documents: 1 });
   });
 
+  it("counts the period's purchase documents with no tax breakdown apart, by the same rules", () => {
+    const docs = [
+      doc({ taxes: [vat(10, 100, 10)], total: 110 }),
+      doc({ taxes: undefined, total: 121 }), // read before the block existed
+      doc({ taxes: null, total: 50, invoiceDate: "2026-11-02" }),
+      doc({ taxes: [], total: 30 }), // an empty breakdown is none
+      doc({ docType: "credit_memo", taxes: undefined, total: 20 }), // subtracts
+      doc({ docType: "delivery_note", taxes: undefined, total: 500 }), // out
+      doc({ docType: "payslip" as TaxDocLike["docType"], taxes: undefined, total: 2000 }), // not a purchase
+      doc({ status: "needs_review", taxes: undefined, total: 70 }), // not approved
+      doc({ invoiceDate: "2026-09-30", taxes: undefined, total: 90 }), // another quarter
+      doc({ taxes: undefined, total: undefined }), // no total read
+      doc({ taxes: [], subtotal: 80, total: 80 }), // exempt: a subtotal, no tax row, IS a breakdown
+    ];
+    const paid = sumTaxesPaid(docs, "2026-10-01", "2026-12-31");
+    expect(paid).toMatchObject({ amount: 10, documents: 1 });
+    expect(paid.missing).toEqual({ documents: 5, total: 181 }); // 121 + 50 + 30 − 20 + 0
+    expect(sumTaxesPaid([], "2026-10-01", "2026-12-31").missing).toEqual({ documents: 0, total: 0 });
+  });
+
+  it("a dateless document without a breakdown is placed on the restaurant's day too", () => {
+    const createdAt = Date.UTC(2026, 9, 1, 3, 0);
+    const d = doc({ invoiceDate: null, createdAt, taxes: undefined, total: 40 });
+    expect(sumTaxesPaid([d], "2026-10-01", "2026-12-31", "America/Los_Angeles").missing.documents).toBe(0);
+    expect(sumTaxesPaid([d], "2026-07-01", "2026-09-30", "America/Los_Angeles").missing).toEqual({ documents: 1, total: 40 });
+  });
+
   it("a dateless document lands on the restaurant's day, not UTC's (quarter boundary)", () => {
     // 2026-10-01 03:00 UTC is still 30 September in Los Angeles.
     const createdAt = Date.UTC(2026, 9, 1, 3, 0);

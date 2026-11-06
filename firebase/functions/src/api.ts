@@ -94,7 +94,9 @@ import {
   rerateInvoice,
   deleteRevenue,
   processInvoiceImage,
-  processInvoiceText,
+  readAgain,
+  rereadClears,
+  storedPages,
   recordRevenue,
   RequestError,
   resolveFx,
@@ -714,6 +716,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const ocr = (await ref.get()).data() as InvoiceDoc | undefined;
         // A deferred batch document (#14) has not been read: nothing to approve yet.
         if (ocr?.status === "deferred") return json(res, 409, { error: "deferred" });
+        // Its stock is already in the pantry (approveInvoice re-checks this
+        // inside its transaction, for two approvals racing).
+        if (ocr?.status === "approved") return json(res, 409, { error: "already_approved" });
         // A payslip (#16) is never a purchase: it approves through
         // PUT /invoices/:id/expense, which files its Staff expense.
         if ((body.docType ?? ocr?.docType) === "payslip") return json(res, 400, { error: "payslip_is_expense" });
@@ -746,6 +751,8 @@ async function route(req: Request, res: Response): Promise<unknown> {
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
         if (inv.status === "deferred") return json(res, 409, { error: "deferred" });
+        // Its expense is already filed (re-checked in the transaction below).
+        if (inv.status === "approved") return json(res, 409, { error: "already_approved" });
         // A payslip (#16): the reviewer's figures (else OCR's) decide the
         // amount — the employer cost, else the gross with a warning kept on
         // the record. No vendor: the sheet's parties are the restaurant and
@@ -781,48 +788,53 @@ async function route(req: Request, res: Response): Promise<unknown> {
           // Labour % spreads a payslip over the month it covers.
           ...(payslip?.period ? { period: payslip.period } : {}),
         };
-        await col("expenses").add(expense);
+        // Re-typed as a payslip by hand: the same scrub OCR does (pipeline.ts).
+        const forget = payslip ? await forgetPayslipText(ref, inv) : {};
+        // The expense and the approval in one transaction that re-reads the
+        // status: of two approvals racing, only one files an expense.
+        await db.runTransaction(async (tx) => {
+          if ((await tx.get(ref)).get("status") === "approved") throw new RequestError("already_approved", 409);
+          tx.create(col("expenses").doc(), expense);
+          tx.update(ref, {
+            status: "approved",
+            vendorName,
+            invoiceDate,
+            expenseTag: tag.trim(),
+            ...forget,
+            ...(docType !== inv.docType ? { docType } : {}),
+            ...(!payslip && inv.payslip ? { payslip: FieldValue.delete() } : {}),
+            // A payslip keeps the reviewed figures, no lines, no tax block,
+            // and its total becomes the amount filed (the rerate path reads it).
+            ...(payslip
+              ? {
+                  docType: "payslip",
+                  payslip,
+                  total: printedTotal,
+                  lineItems: [],
+                  vendorTaxId: null,
+                  subtotal: FieldValue.delete(),
+                  discount: FieldValue.delete(),
+                  taxes: FieldValue.delete(),
+                  linePricesIncludeTax: FieldValue.delete(),
+                  taxAttribution: FieldValue.delete(),
+                }
+              : {}),
+            currency: body.currency ?? planInfo.currency,
+            // The bill keeps its printed tax block (#7) — the Pulse tax card
+            // counts it through this invoice; a foreign one gets base twins.
+            ...(fx
+              ? { fx, ...(hasTaxBlock(inv) && !payslip ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
+              : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
+            // Approval clears the review warnings — except that a payslip filed
+            // at its GROSS (no employer cost printed) says so for good.
+            warnings: payslip && !(payslip.employerCost != null && payslip.employerCost > 0) ? [EMPLOYER_COST_MISSING] : [],
+            error: null,
+            approvedAt: Date.now(),
+          });
+        });
         // A bill's seller tax id files on its vendor like an invoice's
         // (a payslip has no seller).
         if (!payslip) await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName), id);
-        // Re-typed as a payslip by hand: the same scrub OCR does (pipeline.ts).
-        const forget = payslip ? await forgetPayslipText(ref, inv) : {};
-        await ref.update({
-          status: "approved",
-          vendorName,
-          invoiceDate,
-          expenseTag: tag.trim(),
-          ...forget,
-          ...(docType !== inv.docType ? { docType } : {}),
-          ...(!payslip && inv.payslip ? { payslip: FieldValue.delete() } : {}),
-          // A payslip keeps the reviewed figures, no lines, no tax block,
-          // and its total becomes the amount filed (the rerate path reads it).
-          ...(payslip
-            ? {
-                docType: "payslip",
-                payslip,
-                total: printedTotal,
-                lineItems: [],
-                vendorTaxId: null,
-                subtotal: FieldValue.delete(),
-                discount: FieldValue.delete(),
-                taxes: FieldValue.delete(),
-                linePricesIncludeTax: FieldValue.delete(),
-                taxAttribution: FieldValue.delete(),
-              }
-            : {}),
-          currency: body.currency ?? planInfo.currency,
-          // The bill keeps its printed tax block (#7) — the Pulse tax card
-          // counts it through this invoice; a foreign one gets base twins.
-          ...(fx
-            ? { fx, ...(hasTaxBlock(inv) && !payslip ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
-            : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
-          // Approval clears the review warnings — except that a payslip filed
-          // at its GROSS (no employer cost printed) says so for good.
-          warnings: payslip && !(payslip.employerCost != null && payslip.employerCost > 0) ? [EMPLOYER_COST_MISSING] : [],
-          error: null,
-          approvedAt: Date.now(),
-        });
         await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), markBankDirty(rid, [invoiceDate])]);
         return json(res, 200, invoiceView(await ref.get()));
       }
@@ -927,6 +939,10 @@ async function route(req: Request, res: Response): Promise<unknown> {
         const snap = await ref.get();
         if (!snap.exists) return json(res, 404, { error: "invoice not found" });
         const inv = snap.data() as InvoiceDoc;
+        // An approved document's stock and money are applied: a fresh read
+        // would overwrite the reviewed lines and drop its totals block while
+        // the stock stays. Re-checked in the transaction below.
+        if (inv.status === "approved") return json(res, 409, { error: "already_approved" });
         // A deferred batch document has not spent its scan yet: only the
         // release (imports.ts) reads it, through the meter. A multi-page one
         // whose capture was abandoned mid-upload is unstuck — with the pages
@@ -937,8 +953,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         }
         // An emailed document that was never stored (fetch_failed, or an
         // unreadable file) has nothing to re-read: no extraction call.
-        const pages = (inv.imagePaths?.length ? inv.imagePaths : [inv.imagePath]).filter(Boolean);
-        if (!pages.length && !inv.email?.textPath) return json(res, 409, { error: "nothing_to_reprocess" });
+        if (!storedPages(inv).length && !inv.email?.textPath) return json(res, 409, { error: "nothing_to_reprocess" });
         // "Not a bank statement — read it as an invoice" on a document the
         // classifier routed (docs/bank-feeds.md): its unsaved statement goes,
         // it is never routed again, and as an invoice it spends its scan.
@@ -954,34 +969,16 @@ async function route(req: Request, res: Response): Promise<unknown> {
         }
         // A multi-page capture abandoned mid-upload retries with the
         // pages it has — clearing pagesPending unsticks it for good.
-        // A fresh read may see a different currency, so every money
-        // decision derived from the old one is cleared with it.
-        await ref.update({
-          status: "processing",
-          error: null,
-          currency: FieldValue.delete(),
-          printedFxRate: FieldValue.delete(),
-          fx: FieldValue.delete(),
-          baseTotal: FieldValue.delete(),
-          // …and the printed totals block (#7): the fresh read brings its own.
-          subtotal: FieldValue.delete(),
-          discount: FieldValue.delete(),
-          taxes: FieldValue.delete(),
-          linePricesIncludeTax: FieldValue.delete(),
-          taxAttribution: FieldValue.delete(),
-          baseSubtotal: FieldValue.delete(),
-          baseDiscount: FieldValue.delete(),
-          // …and a payslip's figures (#16): the fresh read decides again.
-          payslip: FieldValue.delete(),
-          ...(inv.pagesPending ? { pagesPending: false } : {}),
+        await db.runTransaction(async (tx) => {
+          if ((await tx.get(ref)).get("status") === "approved") throw new RequestError("already_approved", 409);
+          tx.update(ref, {
+            status: "processing",
+            error: null,
+            ...rereadClears(),
+            ...(inv.pagesPending ? { pagesPending: false } : {}),
+          });
         });
-        // An emailed document is re-read the way it was read: its text
-        // (text_layer / body) or its page images. An emailed document's
-        // page images are Gmail data and go to Vertex, not the default
-        // provider (Limited Use) — the `email` field marks the source.
-        if (inv.email?.textPath && inv.extraction !== "vision") await processInvoiceText(rid, id, inv.email.textPath);
-        // Same pages, same thumbnail: only a doc without one renders it again.
-        else await processInvoiceImage(rid, id, pages, inv.email ? "vertex" : "default", inv.thumbReady !== true);
+        await readAgain(rid, id, inv);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "GET" && action === "text") {

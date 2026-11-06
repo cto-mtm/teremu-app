@@ -98,7 +98,7 @@ decision does not block step 1 of the rollout.
 | `getDishCosts` | yes | |
 | `getRecentInvoices` | yes | approved only, as today; `net` / `tax` (all printed taxes) when the document printed a totals block |
 | `getInvoiceLineItems` | yes | `net` / `tax` per line when the block exists; `tax` only when the rate attribution is `confirmed` |
-| `getTaxSummary` | yes | `finance:read`; purchase tax by rate for a quarter / year, the Pulse tax card's number (`invoiceView.ts` `taxesPaid`, shared with `GET /taxes`); period and totals on the first row |
+| `getTaxSummary` | yes | `finance:read`; purchase tax by rate for a quarter / year, the Pulse tax card's number (`invoiceView.ts` `taxesPaid`, shared with `GET /taxes`); period, totals and the count of approved documents with no tax breakdown (not in the total) on the first row |
 | `getFoodBeverageCost` | yes | `finance:read`; food cost % and beverage % over a range or dates (≤ 366 days, `cappedFrom`, `truncated`), through `@teremu/shared` `reconcile.ts` / `spend.ts` — the Pulse cards' functions, delivery-date consolidation included |
 | `getVendors` | yes | |
 | `getCounts` | yes | |

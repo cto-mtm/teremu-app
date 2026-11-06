@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { apiFetch, apiUpload, fetchBlobUrl, writeEpoch } from '../lib/api'
+import { apiFetch, apiUpload, fetchBlobUrl, writeEpoch, type ApiResult } from '../lib/api'
 import { compressReceipt } from '../lib/compress'
 import { replaceById } from '../lib/collections'
 import { fetchWindow } from '../lib/windowFetch'
@@ -220,6 +220,13 @@ export const useInvoicesStore = defineStore('invoices', () => {
     return res.ok
   }
 
+  /** A 409 means the document moved on without this page (approved in
+   * another tab or by someone else): reload it so the page shows where it
+   * stands. The caller still reports the failure. */
+  function resyncOnConflict(id: string, res: ApiResult<unknown>): void {
+    if (!res.ok && res.status === 409) void refreshOne(id)
+  }
+
   /**
    * Approve with the reviewed lines. `money` carries the document currency
    * and, for a foreign document, the reviewer's rate decision — the server
@@ -243,6 +250,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
     )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
     else error.value = res.error
+    resyncOnConflict(id, res)
     return res.ok
   }
 
@@ -265,6 +273,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
     )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
     else error.value = res.error
+    resyncOnConflict(id, res)
     return res.ok
   }
 
@@ -322,6 +331,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
     )
     if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
     else error.value = res.error
+    resyncOnConflict(id, res)
     return res.ok
   }
 
