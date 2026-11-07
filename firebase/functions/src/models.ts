@@ -1106,6 +1106,12 @@ export const bankNoticeSchema = z
   .object({ period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), action: z.enum(["snooze", "dismiss"]) })
   .strict();
 
+/** PUT /me/notices/pos-pending — "Más tarde" on the POS notice, with the
+ * counts the member saw (more waiting than that shows it again at once). */
+export const posNoticeSchema = z
+  .object({ provider: posProviderSchema, questions: z.number().int().min(0).max(100_000), sections: z.number().int().min(0).max(100_000) })
+  .strict();
+
 /** restaurants/{rid}/bankAccounts/{id} */
 export const bankAccountDocSchema = z.object({
   /** Owner-editable; default "<bank> ••1234". */
@@ -1236,10 +1242,15 @@ export type ResolveBankTx = z.infer<typeof resolveBankTxSchema>;
 /** PUT /invoices/:id/payment — "paid another way", or null to undo it. */
 export const invoicePaymentSchema = z.object({ method: invoicePaymentMethodSchema.nullable() }).strict();
 
-/** restaurants/{rid}/memberNotices/{uid} — per person, per month, server-side so it follows them. */
+/** restaurants/{rid}/memberNotices/{uid} — per person, server-side so it
+ * follows them: the bank banner per month, the POS notice's "Más tarde"
+ * per business day (with what was waiting when it was put off). */
 export const memberNoticesDocSchema = z.object({
   bankStatement: z
     .object({ period: z.string(), snoozedUntil: z.string().optional(), dismissed: z.boolean().optional() })
+    .optional(),
+  posPending: z
+    .object({ provider: z.string(), day: z.string(), questions: z.number(), sections: z.number() })
     .optional(),
 });
 export type MemberNoticesDoc = z.infer<typeof memberNoticesDocSchema>;

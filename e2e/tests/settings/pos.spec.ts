@@ -20,8 +20,7 @@
  */
 import { test, expect } from '../../fixtures'
 import { unique } from '../../flows/data'
-import { setPlanEverywhere } from '../../flows/plan.flow'
-import { setPosMockFailure } from '../../flows/pos.flow'
+import { connectMockPos, disconnectPos, freshPosLocation, setPosMockFailure } from '../../flows/pos.flow'
 import { createDish } from '../../flows/menu.flow'
 
 test.describe('Locations & POS', () => {
@@ -31,48 +30,14 @@ test.describe('Locations & POS', () => {
     test.slow()
     const location = unique(testInfo, 'Sucursal Centro')
 
-    // ── Add a location from the sidebar switcher → it becomes active ──
-    await page.goto('/')
-    await page.getByRole('button', { name: 'Ubicación actual' }).click()
-    await page.getByRole('button', { name: 'Añadir ubicación' }).click()
-    await page.getByPlaceholder('Nombre de la ubicación').fill(location)
-    await page.getByRole('button', { name: 'Crear' }).click()
-    await expect(page.getByRole('button', { name: 'Ubicación actual' })).toContainText(location)
-
-    // POS is on every plan, per location; Pro syncs live (never held). The new location starts on Free.
-    await setPlanEverywhere('pro')
-    await page.goto('/settings')
-
-    // A fresh location's currency is still unlocked: match the POS (EUR).
-    const currency = page.getByLabel('Moneda base')
-    await expect(currency).toBeEnabled()
-    // A new location may already default to EUR (region prefill) — then
-    // there is no change event and nothing to save.
-    if ((await currency.inputValue()) !== 'EUR') {
-      const saved = page.waitForResponse((r) => /\/api\/restaurants\/[^/]+$/.test(r.url()) && r.request().method() === 'PUT')
-      await currency.selectOption('EUR')
-      expect((await saved).ok(), 'the base currency was saved').toBe(true)
-    }
-    await expect(currency).toHaveValue('EUR')
-
-    // A new location starts on "find your restaurant": skip it (for good).
-    await page.goto('/setup/restaurant')
-    await page.getByRole('button', { name: 'Prefiero empezar de cero' }).click()
-    await expect(page).not.toHaveURL(/\/setup\/restaurant$/)
+    // ── A new location from the sidebar switcher (active, Pro, EUR, setup skipped) ──
+    await freshPosLocation(page, location, false)
     // A dish the menu already had: the POS's two burger sizes look like it.
     await createDish(page, { name: 'Burger', price: 12 })
     await page.goto('/settings')
 
     // ── Connect: a real redirect round trip through the callback function ──
-    const pos = page.locator('.card').filter({ hasText: 'Punto de venta (TPV)' })
-    await pos.getByRole('button', { name: 'Conectar' }).click()
-    await page.waitForURL(/\/settings/, { timeout: 20_000 })
-    const picker = pos.getByLabel('Local del TPV')
-    await expect(picker).toBeVisible({ timeout: 15_000 })
-    // The picker shows each POS location with its currency.
-    await picker.selectOption({ label: 'Demo — Centro (EUR)' })
-    await pos.getByRole('button', { name: 'Guardar' }).click()
-    await expect(pos.getByText('Conectado a Demo — Centro')).toBeVisible()
+    const pos = await connectMockPos(page)
 
     // ── The success card: connected, with what the first catalog pull found ──
     const success = pos.getByTestId('pos-success')
@@ -161,9 +126,6 @@ test.describe('Locations & POS', () => {
 
     // ── Disconnect (confirm) ──
     await page.goto('/settings')
-    page.once('dialog', (d) => void d.accept())
-    await pos.getByRole('button', { name: 'Desconectar' }).click()
-    await expect(pos.getByRole('button', { name: 'Conectar' })).toBeVisible()
-    await expect(pos.getByText('Conectado a Demo — Centro')).toHaveCount(0)
+    await disconnectPos(page)
   })
 })

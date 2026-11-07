@@ -9,7 +9,7 @@ import { projectDirtyDays } from "./project.js";
 import { getPlanInfo, type PlanLimits } from "../plan.js";
 import { posAiAllowed, type PosAiCatalog, type PosSalesSync } from "@teremu/shared";
 import { can } from "../tenancy.js";
-import { pendingLinkCount, syncCatalog, type MatchSummary } from "./catalog.js";
+import { pendingFor, syncCatalog, type MatchSummary } from "./catalog.js";
 import { decrypt, encrypt, encryptionConfigured, sealedWithOldKey } from "./crypto.js";
 import { adapterFor, oauthRedirectUrl } from "./index.js";
 import {
@@ -456,7 +456,8 @@ export interface IntegrationView {
   /** The AI on the catalog: on every sync (paid), still to come on the
    * first catalog import (Free), or already used for this connection. */
   aiCatalog: PosAiCatalog | "used";
-  /** Catalog items waiting in the review queue. */
+  /** What the review page asks the owner: its questions plus the asked
+   * section pairings (the same count as `GET /me`'s `posPending`). */
   pendingLinks: number;
 }
 
@@ -467,11 +468,11 @@ export async function listIntegrations(rid: string, limits: PlanLimits): Promise
     POS_PROVIDERS.map(async (provider): Promise<IntegrationView> => {
       const integ = (await integrationRef(rid, provider).get()).data() as IntegrationDoc | undefined;
       const active = integ?.status === "active";
-      const [reauth, pendingLinks, held] = await Promise.all([
+      const [reauth, pending, held] = await Promise.all([
         integ?.connectionId
           ? connectionRef(integ.connectionId).get().then((s) => s.get("status") === "needs_reauth")
           : false,
-        active ? pendingLinkCount(rid, provider, integ.epoch) : 0,
+        pendingFor(rid, provider, integ),
         active ? heldForMs(rid, integ, limits) : null,
       ]);
       const nextPollAt = integ?.orderSync?.nextPollAt ?? 0;
@@ -494,7 +495,7 @@ export async function listIntegrations(rid: string, limits: PlanLimits): Promise
             : posAiAllowed(limits.posAiCatalog, integ?.aiSetup?.epoch, integ?.epoch ?? 0)
               ? "first_import"
               : "used",
-        pendingLinks,
+        pendingLinks: pending ? pending.questions + pending.sections : 0,
       };
     }),
   );

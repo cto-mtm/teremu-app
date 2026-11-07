@@ -1,5 +1,6 @@
 import { getFirestore } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
+import type { PosPending } from "@teremu/shared";
 import type { PosProvider } from "../models.js";
 import { RequestError } from "../pipeline.js";
 import { decrypt, encrypt, encryptionConfigured } from "./crypto.js";
@@ -58,6 +59,18 @@ export interface IntegrationDoc {
   analysisEpoch?: number | null;
   /** Manual "sync now" runs on one business day (the plan's daily allowance). */
   manualSync?: { day: string; count: number } | null;
+  /** What waits for the owner (catalog.ts `writePending`). Absent = not counted yet. */
+  pending?: PendingDoc | null;
+}
+
+/** `integrations/{provider}.pending`: the review page's open questions and
+ * asked section pairings under `epoch` (docs/pos.md §The notice), written
+ * by every reconcile — every sync, re-match and owner decision walks one —
+ * and by a section confirm, so `GET /me` and the Settings card read one
+ * field instead of the link table. */
+export interface PendingDoc extends PosPending {
+  epoch: number;
+  at: number;
 }
 
 /**

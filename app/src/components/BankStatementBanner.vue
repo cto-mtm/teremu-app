@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useBankStore } from '../stores/bank'
+import { useAppNotice } from '../composables/useAppNotice'
 import BaseButton from './BaseButton.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -12,6 +13,8 @@ import AppIcon from './AppIcon.vue'
  * step 1): on Pulse from the 1st until the month is covered, for finance
  * editors only — GET /me decides (`bankStatementDue`), after this person's
  * snooze or dismiss. Upload opens the one scanner; there is no other upload.
+ * At most one app notice shows at a time (lib/appNotice.ts): it yields to
+ * the shell's POS notice while that one is up.
  */
 const { t, d } = useI18n()
 const router = useRouter()
@@ -19,7 +22,8 @@ const auth = useAuthStore()
 const bank = useBankStore()
 const busy = ref(false)
 
-const due = computed(() => auth.profile?.bankStatementDue ?? null)
+const { winner } = useAppNotice()
+const due = computed(() => (winner.value === 'bankStatement' ? (auth.profile?.bankStatementDue ?? null) : null))
 const month = computed(() => (due.value ? d(new Date(`${due.value.period}-15T12:00:00`), 'monthYear') : ''))
 
 async function act(action: 'snooze' | 'dismiss') {

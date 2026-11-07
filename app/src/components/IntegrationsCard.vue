@@ -16,6 +16,7 @@ import {
 } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 import { useLocationStore } from '../stores/location'
+import { useAppNotice } from '../composables/useAppNotice'
 import BaseButton from './BaseButton.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -30,6 +31,8 @@ type Message = { ok: boolean; text: string; action?: PosErrorAction; provider?: 
 
 const { t, d } = useI18n()
 const auth = useAuthStore()
+/** The app notice's count: re-read once a connect or disconnect changes it. */
+const { refreshPos } = useAppNotice()
 const location = useLocationStore()
 const route = useRoute()
 const router = useRouter()
@@ -149,7 +152,8 @@ async function disconnect(provider: string): Promise<void> {
   busy.value = null
   if (res.ok) {
     delete success.value[provider]
-    await load()
+    // Nothing left to confirm: the app notice goes.
+    await Promise.all([load(), refreshPos()])
   } else fail(res.error, provider)
 }
 
@@ -195,6 +199,7 @@ onMounted(async () => {
     message.value = null
     success.value[active.provider] = { summary: bound.catalog }
     refreshPosData()
+    void refreshPos() // what the import asks: the app notice
   }
 })
 
@@ -309,8 +314,18 @@ onUnmounted(() => clearTimeout(unhold))
           v-if="i.status === 'active'"
           :to="{ name: 'pos-links', params: { provider: i.provider } }"
           class="inline-block text-xs font-medium text-ember-700 hover:underline"
+          :aria-label="i.pendingLinks > 0 ? t('integrations.reviewPending', { n: i.pendingLinks }) : undefined"
         >
-          {{ i.pendingLinks > 0 ? t('integrations.reviewPending', { n: i.pendingLinks }) : t('integrations.review') }}
+          {{ t('integrations.review') }}
+          <!-- What it asks (the app notice's count): products + sections to confirm -->
+          <span
+            v-if="i.pendingLinks > 0"
+            class="badge-count ml-1 align-middle"
+            data-testid="pos-pending-badge"
+            aria-hidden="true"
+          >
+            {{ i.pendingLinks }}
+          </span>
         </RouterLink>
 
         <!-- Location picker: required after connecting, optional to change later -->

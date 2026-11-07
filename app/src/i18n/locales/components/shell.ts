@@ -22,6 +22,19 @@ const es = {
     uploadFailed: 'No se pudo subir el archivo.',
     uploadInvalid: 'Elige una imagen (JPG o PNG).',
   },
+  // The app-wide notice slot (AppNotice, lib/appNotice.ts).
+  notice: {
+    pos: {
+      // "Square: 2 productos y 1 sección por confirmar"
+      title: '{provider}: {what} por confirmar',
+      products: '{n} producto | {n} productos',
+      sections: '{n} sección | {n} secciones',
+      both: '{products} y {sections}',
+      body: 'Deciden a qué plato va cada venta de {provider}.',
+      review: 'Revisar',
+      later: 'Más tarde',
+    },
+  },
 }
 
 // Typed against es: a missing or extra key here is a compile error.
@@ -48,6 +61,17 @@ const en: typeof es = {
     uploading: 'Uploading…',
     uploadFailed: 'Could not upload the file.',
     uploadInvalid: 'Choose an image (JPG or PNG).',
+  },
+  notice: {
+    pos: {
+      title: '{provider}: {what} to confirm',
+      products: '{n} product | {n} products',
+      sections: '{n} section | {n} sections',
+      both: '{products} and {sections}',
+      body: 'They decide which dish each {provider} sale counts toward.',
+      review: 'Review',
+      later: 'Later',
+    },
   },
 }
 

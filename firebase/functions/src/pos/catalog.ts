@@ -12,12 +12,14 @@ import {
   posArchiveAction,
   posDishName,
   posImportStep,
+  posPendingCounts,
   posPriceUpdate,
   posRemovalAllowed,
   posSectionAuto,
   sectionToApply,
   type PosDecisionSource,
   type PosIgnoreReason,
+  type PosPending,
   type PosSectionSource,
 } from "@teremu/shared";
 import { DEFAULT_CURRENCY, menuItemDocSchema, POS_PROVIDERS, type MenuItemDoc, type PosProvider } from "../models.js";
@@ -30,7 +32,7 @@ import { analyzeCatalog } from "./analysis.js";
 import { matchItem, prepareDishes, type Candidate, type MatchDish } from "./matching.js";
 import { consumeDaily } from "../helpers/dailyCap.js";
 import { menuPriceMinor, toMajor, type PriceTaxes } from "./money.js";
-import { connectedIntegration, db, integrationRef, withCredentials, type IntegrationDoc } from "./store.js";
+import { connectedIntegration, db, integrationRef, withCredentials, type IntegrationDoc, type PendingDoc } from "./store.js";
 import type { PosCatalogItem } from "./types.js";
 
 /**
@@ -457,32 +459,33 @@ function fieldDiff(base: LinkDoc, next: LinkDoc): Record<string, unknown> {
  * THE write path for links — and therefore the one place "mapping changed
  * → business days dirty" lives: if any link's attribution changed, every
  * day with POS data is marked stale and the projector re-attributes
- * history (docs/pos.md §Projection). Returns the skipped link ids.
+ * history (docs/pos.md §Projection). Returns the skipped links, each as
+ * it is stored now (theirs).
  */
 async function writeLinks(
   rid: string,
   changed: Map<string, LinkDoc>,
   base: Map<string, LinkDoc>,
   creates = new Map<string, DishCreate>(),
-): Promise<Set<string>> {
+): Promise<Map<string, LinkDoc>> {
   const now = Date.now();
   const entries = [...changed];
   const dishes = db().collection(`restaurants/${rid}/menuItems`);
   let reattribute = false;
-  const skipped = new Set<string>();
+  const skipped = new Map<string, LinkDoc>();
   for (let i = 0; i < entries.length; i += 200) {
     const chunk = entries.slice(i, i + 200);
     const result = await db().runTransaction(async (tx) => {
       const snaps = await tx.getAll(...chunk.map(([id]) => linksCol(rid).doc(id)));
       let moved = false;
-      const skip: string[] = [];
+      const skip: [string, LinkDoc][] = [];
       chunk.forEach(([id, link], n) => {
         const cur = snaps[n].data() as LinkDoc | undefined;
         const was = base.get(id);
         const ref = linksCol(rid).doc(id);
         // Same epoch and written since our read (or created meanwhile): not ours to overwrite.
         if (cur && cur.epoch === link.epoch && (!was || cur.updatedAt !== was.updatedAt)) {
-          skip.push(id);
+          skip.push([id, cur]);
           return;
         }
         if (attributionOf(cur?.epoch === link.epoch ? cur : undefined) !== attributionOf(link)) moved = true;
@@ -499,7 +502,7 @@ async function writeLinks(
       return { moved, skip };
     });
     if (result.moved) reattribute = true;
-    for (const id of result.skip) skipped.add(id);
+    for (const [id, cur] of result.skip) skipped.set(id, cur);
   }
   if (skipped.size > 0) logger.info("POS links changed during a reconcile: kept theirs", { rid, skipped: skipped.size });
   if (reattribute && entries.length > 0) await markAllDaysDirty(rid, entries[0][1].provider);
@@ -1033,7 +1036,7 @@ async function reconcile(
   // has its fields in its own doc; one a skipped link touches (someone
   // else's decision won) is left for the next reconcile to derive.
   for (const c of imported.creates.values()) dishUpdates.delete(c.id);
-  for (const id of skipped) {
+  for (const id of skipped.keys()) {
     for (const d of [attributionOf(before.get(id)), attributionOf(changed.get(id)), imported.creates.get(id)?.id ?? ""]) dishUpdates.delete(d);
     changed.delete(id);
     const stored = before.get(id);
@@ -1056,7 +1059,60 @@ async function reconcile(
   );
   if (newlyLinked.size > 0 && writes.size > 0) await applySections(rid, provider, work.values(), writes, newlyLinked);
   if (changed.size > 0 || changedCategories.size > 0) await retagDishes(rid, provider, work, categories);
+  // What now waits for the owner — the links as stored (a skipped one as
+  // the other writer left it) and the menu as this run leaves it.
+  await writePending(rid, provider, epoch, pendingOf(provider, new Map([...work, ...skipped]).values(), categories, menu));
   return { created: [...imported.creates.keys()].filter((id) => !skipped.has(id)).length };
+}
+
+// ── What waits for the owner (docs/pos.md §The notice) ──────────────
+
+function pendingOf(
+  provider: PosProvider,
+  links: Iterable<LinkDoc>,
+  categories: Map<string, CategoryDoc>,
+  menu: Map<string, MenuDish>,
+): PosPending {
+  const onMenu = (id: string) => {
+    const d = menu.get(id);
+    return !!d && d.active && !d.prep;
+  };
+  const views = [...links]
+    .filter((l) => l.provider === provider)
+    .map((l) => {
+      const categoryId = categoryIdOf(provider, l);
+      return {
+        removed: l.removedAt !== null,
+        status: l.status,
+        candidates: l.candidates,
+        openPrice: l.priceMinor === null,
+        categoryId: categoryId === NO_CATEGORY ? null : categoryId,
+      };
+    });
+  return posPendingCounts(views, [...categories].map(([id, c]) => ({ id, section: c.section, confirmed: c.confirmed })), onMenu);
+}
+
+async function writePending(rid: string, provider: PosProvider, epoch: number, pending: PosPending): Promise<void> {
+  const doc: PendingDoc = { ...pending, epoch, at: Date.now() };
+  await integrationRef(rid, provider).update({ pending: doc });
+}
+
+/** What waits for the owner on a connected POS (null: not connected).
+ * The stored count when it is this epoch's; otherwise — a connection
+ * reconciled before the count existed, or a new merchant's not counted
+ * yet — counted once from the link table and stored, so the next read is
+ * one field again. */
+export async function pendingFor(rid: string, provider: PosProvider, integ: IntegrationDoc | undefined): Promise<PosPending | null> {
+  if (integ?.status !== "active") return null;
+  if (integ.pending?.epoch === integ.epoch) return { questions: integ.pending.questions, sections: integ.pending.sections };
+  const [links, categories, menu] = await Promise.all([
+    currentLinks(rid, provider, integ.epoch),
+    currentCategories(rid, provider, integ.epoch),
+    loadMenu(rid),
+  ]);
+  const pending = pendingOf(provider, links.values(), categories, menu);
+  await writePending(rid, provider, integ.epoch, pending);
+  return pending;
 }
 
 /**
@@ -1491,7 +1547,9 @@ export async function confirmSections(
     writes.set(categoryId, { section, imported: [cat.name, ...(cat.section ? [cat.section] : [])] });
   }
   await writeCategories(rid, changed);
-  const dishes = await applySections(rid, provider, (await currentLinks(rid, provider, integ.epoch)).values(), writes);
+  const [links, menu] = await Promise.all([currentLinks(rid, provider, integ.epoch), loadMenu(rid)]);
+  const dishes = await applySections(rid, provider, links.values(), writes);
+  await writePending(rid, provider, integ.epoch, pendingOf(provider, links.values(), new Map([...categories, ...changed]), menu));
   return { confirmed: changed.size, dishes };
 }
 
@@ -1540,19 +1598,6 @@ export async function ignoreCategory(
     aiPending: aiPendingFor(ctx.plan, integ),
   });
   return restore ? { ignored: 0, restored: changed.size } : { ignored: changed.size, restored: 0 };
-}
-
-/** What waits for the owner, for the Settings card — an aggregation, not
- * a full read: products still without a dish (the page's questions). */
-export async function pendingLinkCount(rid: string, provider: PosProvider, epoch: number): Promise<number> {
-  const agg = await linksCol(rid)
-    .where("provider", "==", provider)
-    .where("epoch", "==", epoch)
-    .where("status", "==", "unmapped")
-    .where("removedAt", "==", null)
-    .count()
-    .get();
-  return agg.data().count;
 }
 
 /** The owner's decision on one product (docs/pos.md §The review page):

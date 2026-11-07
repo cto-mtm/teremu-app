@@ -350,3 +350,64 @@ export function sectionToApply(
   if (dish.origin === "pos" && imported.some((s) => foldName(s) === foldName(current))) return next;
   return null;
 }
+
+// ── What waits for the owner: the shell notice (docs/pos.md §The notice) ─
+
+/** What the POS asks the owner: the review page's "¿Es el mismo plato?" /
+ * "¿Es un plato?" questions and the section pairings below the AI's
+ * threshold. Shown app-wide (the notice), on the Settings card and on
+ * the review page — one count, kept on the integration doc. */
+export interface PosPending {
+  questions: number;
+  sections: number;
+}
+
+/** Whether a live, unmapped product is one of the review page's questions:
+ * "is it your dish X?" while X is still on the menu, or — no candidate —
+ * "is this open price a dish?". Otherwise it waits for the AI (or for the
+ * next reconcile, once its candidate left the menu): nothing to answer. */
+export function posAsks(
+  l: { candidates: readonly { menuItemId: string }[]; openPrice: boolean },
+  onMenu: (dishId: string) => boolean,
+): boolean {
+  const top = l.candidates[0];
+  return top ? onMenu(top.menuItemId) : l.openPrice;
+}
+
+/** The pending counts of one POS: questions (above) and the asked section
+ * pairings — a category a live, not ignored product is in, with a proposal
+ * nobody has settled. `categoryId` of a link: its POS category or AI group
+ * (null = uncategorized, never paired). */
+export function posPendingCounts(
+  links: Iterable<{
+    removed: boolean;
+    status: "unmapped" | "auto" | "confirmed" | "ignored";
+    candidates: readonly { menuItemId: string }[];
+    openPrice: boolean;
+    categoryId: string | null;
+  }>,
+  categories: Iterable<{ id: string; section?: string | null; confirmed?: boolean }>,
+  onMenu: (dishId: string) => boolean,
+): PosPending {
+  let questions = 0;
+  const used = new Set<string>();
+  for (const l of links) {
+    if (l.removed) continue;
+    if (l.status !== "ignored" && l.categoryId) used.add(l.categoryId);
+    if (l.status === "unmapped" && posAsks(l, onMenu)) questions += 1;
+  }
+  let sections = 0;
+  for (const c of categories) if (used.has(c.id) && c.section && !c.confirmed) sections += 1;
+  return { questions, sections };
+}
+
+/** A member's "Más tarde" on the POS notice (`memberNotices/{uid}.posPending`):
+ * hidden for the rest of that business day — unless more is waiting now
+ * than when they put it off, which shows it again at once. */
+export function posNoticeHidden(
+  dismissed: ({ day: string } & PosPending) | null | undefined,
+  today: string,
+  now: PosPending,
+): boolean {
+  return !!dismissed && dismissed.day === today && now.questions <= dismissed.questions && now.sections <= dismissed.sections;
+}

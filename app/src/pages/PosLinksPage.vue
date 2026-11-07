@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import type { z } from 'zod'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { todayIn } from '@teremu/shared'
+import { posAsks, todayIn } from '@teremu/shared'
 import { apiFetch } from '../lib/api'
 import { refreshPosData, summaryParts } from '../lib/pos'
 import { posError, type PosErrorAction } from '../lib/posErrors'
@@ -26,6 +26,7 @@ import {
   posMatchSummarySchema,
 } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
+import { useAppNotice } from '../composables/useAppNotice'
 import BaseButton from '../components/BaseButton.vue'
 import PageLoader from '../components/PageLoader.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -66,6 +67,9 @@ const errorAction = ref<PosErrorAction>(null)
 const notice = ref('')
 /** A mapping changed here: reload Pulse / the menu when leaving the page. */
 let mappingsChanged = false
+/** The app notice's count (hidden on this page): re-read after anything
+ * here that answers a question or may ask more, so it is right on leaving. */
+const { refreshPos } = useAppNotice()
 
 const pickerFor = ref<string | null>(null)
 /** The product whose overflow ("Elegir otro plato", "No es un plato") is open. */
@@ -91,12 +95,13 @@ const byName = (a: Link, b: Link) => compareProductNames(a.name, b.name)
 const inBucket = (bucket: ReturnType<typeof bucketOf>) => links.value.filter((l) => bucketOf(l) === bucket).sort(byName)
 
 /** Questions with what they ask, read by category then name (a dish
- * question only while its dish is still on the menu). */
+ * question only while its dish is still on the menu — `posAsks`, the rule
+ * the app notice's count uses too). */
 const questions = computed(() =>
   inBucket('question')
     .sort((a, b) => compareProductNames(categoryName(a), categoryName(b)) || byName(a, b))
     .map((link) => ({ link, q: questionOf(link) }))
-    .filter(({ q }) => q.kind === 'isDish' || dishById.value.has(q.menuItemId)),
+    .filter(({ link }) => posAsks({ candidates: link.candidates, openPrice: link.price === null }, (id) => dishById.value.has(id))),
 )
 const notDishLinks = computed(() => inBucket('notDish'))
 const tillKeyLinks = computed(() => inBucket('tillKey'))
@@ -193,8 +198,10 @@ async function sync(): Promise<void> {
   syncing.value = true
   resetMessages()
   const res = await apiFetch(`${base.value}/catalog/sync`, { method: 'POST' }, posMatchSummarySchema)
-  if (res.ok) notice.value = t('integrations.links.synced', summaryParts(t, res.data))
-  else fail(res.error)
+  if (res.ok) {
+    notice.value = t('integrations.links.synced', summaryParts(t, res.data))
+    void refreshPos()
+  } else fail(res.error)
   await load()
   syncing.value = false
   if (res.ok) refreshKitchen()
@@ -211,6 +218,7 @@ async function decide(link: Link, body: LinkAction): Promise<void> {
   busy.value = null
   if (res.ok) {
     mappingsChanged = true
+    void refreshPos()
     resetMessages()
   } else {
     fail(res.error)
@@ -249,6 +257,7 @@ async function confirmSections(): Promise<void> {
   if (res.ok) {
     notice.value = t('integrations.links.sections.confirmed', { n: res.data.dishes }, res.data.dishes)
     if (res.data.dishes > 0) mappingsChanged = true
+    void refreshPos()
     cancelSections()
   } else {
     fail(res.error)
@@ -295,6 +304,7 @@ async function ignoreCategory(category: Category, restore = false): Promise<void
   busy.value = null
   if (res.ok) {
     mappingsChanged = true
+    void refreshPos()
     const count = restore ? res.data.restored : res.data.ignored
     notice.value = restore
       ? t('integrations.links.notDish.restored', { category: category.name, n: count }, count)

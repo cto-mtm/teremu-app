@@ -134,6 +134,10 @@ h1 {
   .input {
     @apply w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:border-ember focus:ring-2 focus:ring-ember/40 focus:outline-none;
   }
+  /* A count on a nav entry or link (Triage's queue, the POS questions). */
+  .badge-count {
+    @apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-coral px-1 text-[10px] font-bold text-white;
+  }
   .chip-up {
     @apply inline-flex items-center gap-1 rounded-full bg-coral-50 px-2 py-0.5 text-xs font-semibold text-coral-600;
   }

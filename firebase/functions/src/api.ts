@@ -60,6 +60,7 @@ import {
   updateLocaleSchema,
   updateMemberSchema,
   bankNoticeSchema,
+  posNoticeSchema,
   confirmBankStatementSchema,
   createBankStatementSchema,
   createExpenseSchema,
@@ -142,6 +143,7 @@ import {
   updateLink,
 } from "./pos/catalog.js";
 import { claimManualSync, releaseManualSync, syncOrders } from "./pos/orders.js";
+import { dismissPosNotice, posNoticeFor } from "./pos/notice.js";
 import { projectDirtyDays } from "./pos/project.js";
 import { posCoversDate } from "./pos/days.js";
 import {
@@ -222,6 +224,9 @@ const json = (res: Response, status: number, body: unknown) =>
   res.status(status).json(body);
 
 const forbidden = (res: Response) => json(res, 403, { error: "forbidden" });
+/** Who answers the POS review page's questions: every decision makes,
+ * archives or reprices a dish, so it is the menu's call too (docs/pos.md). */
+const answersPos = (member: Member): boolean => can(member, "integrations", "edit") && can(member, "menu", "edit");
 
 const withId = (d: FirebaseFirestore.QueryDocumentSnapshot) => ({ id: d.id, ...d.data() });
 
@@ -402,6 +407,10 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // The monthly "upload last month's statement" banner (docs/bank-feeds.md):
       // finance editors only, after their own snooze / dismiss; null otherwise.
       bankStatementDue: can(member, "finance", "edit") ? await statementDue(rid, member.uid, planInfo.timezone) : null,
+      // The app-wide "POS products to confirm" notice (docs/pos.md §The notice):
+      // members who can answer the review page's questions, after their own
+      // "Más tarde"; null otherwise.
+      posPending: answersPos(member) ? await posNoticeFor(rid, member.uid) : null,
       locations,
     });
   }
@@ -419,6 +428,17 @@ async function route(req: Request, res: Response): Promise<unknown> {
     const body = bankNoticeSchema.parse(req.body);
     await setStatementNotice(rid, member.uid, planInfo.timezone, body.period, body.action);
     return json(res, 200, { bankStatementDue: await statementDue(rid, member.uid, planInfo.timezone) });
+  }
+
+  // ── the POS notice: its count alone (the review page refreshes it after
+  // each answer), and "Más tarde", per person until the next business day ─
+  if (m === "GET" && head === "me" && id === "notices" && action === "pos-pending" && seg.length === 3) {
+    return json(res, 200, { posPending: answersPos(member) ? await posNoticeFor(rid, member.uid) : null });
+  }
+  if (m === "PUT" && head === "me" && id === "notices" && action === "pos-pending" && seg.length === 3) {
+    if (!answersPos(member)) return forbidden(res);
+    await dismissPosNotice(rid, member.uid, posNoticeSchema.parse(req.body));
+    return json(res, 200, { posPending: await posNoticeFor(rid, member.uid) });
   }
 
   // ── "find your restaurant" first-run step (docs/restaurant-listing.md) ─

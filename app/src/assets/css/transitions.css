@@ -275,3 +275,32 @@
     transition: none;
   }
 }
+
+/* Recipe 11 — the app notice slot (AppShell, AppNotice): it slides down a
+   few px and fades in, and back out when it is resolved or put off. Its
+   own view-transition group keeps it still while the page under it
+   cross-fades on navigation. Reduced motion: it simply appears. */
+.app-notice-slot {
+  view-transition-name: app-notice;
+  /* Phones: main's pt-14 clears the hamburger row; a taller status-bar
+     inset (viewport-fit=cover) pushes the notice below it. 0 elsewhere. */
+  margin-top: max(0px, calc(env(safe-area-inset-top) - 3rem));
+}
+.app-notice-enter-active,
+.app-notice-leave-active {
+  transition:
+    opacity 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.app-notice-enter-from,
+.app-notice-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-notice-enter-active,
+  .app-notice-leave-active {
+    transition: none;
+  }
+}

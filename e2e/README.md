@@ -52,7 +52,7 @@ e2e/
 │   ├── pantry.flow.ts       # create ingredient, read stock, physical count
 │   ├── menu.flow.ts         # create dish or prep (+ recipe lines, units), set a dish's section
 │   ├── plan.flow.ts         # setPlanEverywhere() — specs set the plan they need
-│   ├── pos.flow.ts          # setPosMockFailure() — make the mock POS rate-limit / fail
+│   ├── pos.flow.ts          # a fresh location + mock POS connect / disconnect; setPosMockFailure()
 │   └── invoice.flow.ts      # upload → wait for OCR → approve (golden path + per-scan-id helpers)
 └── tests/
     ├── auth.setup.ts        # sign in → skip "find your restaurant" → first-login tour → saves storageState
@@ -76,6 +76,8 @@ e2e/
     │                        #   location name / labor rate / units / health, new location + POS
     │                        #   + email import (fake inbox: connect → check now → Triage;
     │                        #   at Free's limit: waiting count → pricing → upgrade → imported)
+    │                        #   the app-wide "POS products to confirm" notice (desktop + phone:
+    │                        #   connect → notice → review → count follows → Más tarde → resolve)
     ├── pricing/             # plan page, free vs pro gates
     └── setup/               # "find your restaurant": a FRESH owner imports a listing (fake Places
                              #   backend + fixture websites) → review → save → recipe hand-off

@@ -17,6 +17,9 @@ import {
   posAiAllowed,
   posAiDishDecision,
   posAiWaiting,
+  posAsks,
+  posNoticeHidden,
+  posPendingCounts,
   posRemovalAllowed,
   posSectionAuto,
   posArchiveAction,
@@ -315,5 +318,63 @@ describe("waiting for the AI, and removals", () => {
     expect(posRemovalAllowed(10, 6)).toBe(false);
     expect(posRemovalAllowed(270, 270)).toBe(false);
     expect(posRemovalAllowed(1, 1)).toBe(false);
+  });
+});
+
+describe("what waits for the owner (the POS notice)", () => {
+  const onMenu = (id: string) => id === "d1";
+  type Link = { removed: boolean; status: "unmapped" | "auto" | "confirmed" | "ignored"; candidates: { menuItemId: string }[]; openPrice: boolean; categoryId: string | null };
+  const link = (over: Partial<Link> = {}): Link => ({
+    removed: false,
+    status: "unmapped",
+    candidates: [],
+    openPrice: false,
+    categoryId: null,
+    ...over,
+  });
+
+  it("a question is a candidate still on the menu, or an open price with none", () => {
+    expect(posAsks({ candidates: [{ menuItemId: "d1" }], openPrice: false }, onMenu)).toBe(true);
+    expect(posAsks({ candidates: [{ menuItemId: "gone" }], openPrice: true }, onMenu)).toBe(false);
+    expect(posAsks({ candidates: [], openPrice: true }, onMenu)).toBe(true);
+    // No candidate, a fixed price: waiting for the AI, nothing to answer.
+    expect(posAsks({ candidates: [], openPrice: false }, onMenu)).toBe(false);
+  });
+
+  it("counts live unmapped questions and the asked pairings of categories still in use", () => {
+    const counts = posPendingCounts(
+      [
+        link({ candidates: [{ menuItemId: "d1" }], categoryId: "tapas" }),
+        link({ openPrice: true }),
+        link({ categoryId: "bebidas" }), // waiting
+        link({ removed: true, candidates: [{ menuItemId: "d1" }], categoryId: "old" }),
+        link({ status: "ignored", categoryId: "extras" }),
+        link({ status: "auto", categoryId: "principales" }),
+      ],
+      [
+        { id: "tapas", section: "Tapas", confirmed: false },
+        { id: "bebidas", section: "Bebidas", confirmed: true },
+        { id: "principales", section: "Platos", confirmed: false },
+        { id: "extras", section: "Extras", confirmed: false }, // only ignored products
+        { id: "old", section: "Viejo", confirmed: false }, // only removed products
+        { id: "unused", section: "Nada", confirmed: false },
+      ],
+      onMenu,
+    );
+    expect(counts).toEqual({ questions: 2, sections: 2 });
+  });
+
+  it("a category without a proposal yet is not asked", () => {
+    expect(posPendingCounts([link({ status: "auto", categoryId: "c" })], [{ id: "c", section: null }], onMenu).sections).toBe(0);
+  });
+
+  it("'Más tarde' hides it for that business day, unless more is waiting than when it was put off", () => {
+    const dismissed = { day: "2026-11-06", questions: 3, sections: 1 };
+    expect(posNoticeHidden(null, "2026-11-06", { questions: 3, sections: 1 })).toBe(false);
+    expect(posNoticeHidden(dismissed, "2026-11-06", { questions: 3, sections: 1 })).toBe(true);
+    expect(posNoticeHidden(dismissed, "2026-11-06", { questions: 1, sections: 0 })).toBe(true);
+    expect(posNoticeHidden(dismissed, "2026-11-06", { questions: 4, sections: 1 })).toBe(false);
+    expect(posNoticeHidden(dismissed, "2026-11-06", { questions: 3, sections: 2 })).toBe(false);
+    expect(posNoticeHidden(dismissed, "2026-11-07", { questions: 1, sections: 0 })).toBe(false);
   });
 });

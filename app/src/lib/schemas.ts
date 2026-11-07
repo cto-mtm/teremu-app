@@ -673,6 +673,13 @@ export const meSchema = z.object({
     .nullable()
     .optional()
     .catch(null),
+  // What the POS review page asks (docs/pos.md §The notice): members who can
+  // answer it, after their own "Más tarde"; null otherwise (an older API too).
+  posPending: z
+    .object({ provider: z.string(), questions: z.number(), sections: z.number() })
+    .nullable()
+    .optional()
+    .catch(null),
   locations: z.array(locationSchema),
 })
 
@@ -932,6 +939,7 @@ export const bankStatementSchema = z.object({
 })
 export const bankStatementListSchema = z.array(bankStatementSchema)
 export const bankNoticeResponseSchema = meSchema.pick({ bankStatementDue: true })
+export const posNoticeResponseSchema = meSchema.pick({ posPending: true })
 
 /** POST /bank/mappings — how a CSV / Excel table reads (shared ColumnMapping). */
 export const bankMappingSchema = z.object({

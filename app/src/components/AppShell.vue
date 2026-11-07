@@ -12,9 +12,11 @@ import BootLoader from './BootLoader.vue'
 import LocationSwitcher from './LocationSwitcher.vue'
 import MobileLauncher from './MobileLauncher.vue'
 import AppIcon from './AppIcon.vue'
+import AppNotice from './AppNotice.vue'
 import OnboardingWizard from './OnboardingWizard.vue'
 import PwaBanners from './PwaBanners.vue'
 import { useRange } from '../composables/useRange'
+import { useAppNotice } from '../composables/useAppNotice'
 import logoColor from '../assets/logo-color.svg'
 
 const { t } = useI18n()
@@ -33,6 +35,13 @@ const bare = computed(
 // Focused flows keep the nav but lose the phone FABs: the restaurant
 // setup's sticky action bar sits exactly where they float.
 const focused = computed(() => route.name === 'restaurant-setup')
+
+// The app notice slot (docs/pos.md §The notice): at most one notice, the
+// one useAppNotice picks — today the POS products to confirm. Not on
+// chromeless or focused pages.
+const { winner: notice, pos: posNotice, busy: noticeBusy, putOffPos } = useAppNotice(
+  () => !!authStore.user && !bare.value && !focused.value,
+)
 
 // Mobile: the sidebar is an off-canvas drawer toggled by the hamburger;
 // from md up it's always visible and this flag is ignored.
@@ -254,7 +263,7 @@ watch(
           <span>{{ tab.label }}</span>
           <span
             v-if="tab.badge"
-            class="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-coral px-1 text-[10px] font-bold text-white"
+            class="badge-count ml-auto"
           >
             {{ tab.badge }}
           </span>
@@ -288,6 +297,19 @@ watch(
            so the slot is empty during that first beat. -->
       <div v-if="!authStore.ready || (authStore.user && !authStore.profile)" class="hidden" />
       <div v-else :class="bare ? '' : 'mx-auto w-full max-w-4xl'">
+        <!-- The notice slot: above the page, outside the routed view so it
+             never moves on navigation (its own view-transition group keeps
+             it out of the page cross-fade). On phones it sits under the
+             hamburger row (pt-14) and clears a status-bar inset taller
+             than that. -->
+        <Transition name="app-notice">
+          <div
+            v-if="notice === 'posPending' && posNotice"
+            class="app-notice-slot mb-4 md:mb-6"
+          >
+            <AppNotice v-bind="posNotice" :busy="noticeBusy" @dismiss="putOffPos" />
+          </div>
+        </Transition>
         <slot />
       </div>
     </main>
