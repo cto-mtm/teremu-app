@@ -16,7 +16,6 @@ import {
   bankAccountListSchema,
   bankAccountSchema,
   bankMappingSchema,
-  bankNoticeResponseSchema,
   bankReconciliationSchema,
   bankStatementListSchema,
   bankStatementSchema,
@@ -237,7 +236,7 @@ export const useBankStore = defineStore('bank', () => {
     if (!res.ok) return errorKey(res.error)
     drop(s)
     await Promise.all([load(), reconLoaded.value ? loadRecon(recon.value?.month) : Promise.resolve()])
-    // The banner may be satisfied now.
+    // The monthly reminder (app notice slot) may be satisfied now.
     if (auth.profile?.bankStatementDue) void auth.reloadProfile()
     return null
   }
@@ -257,14 +256,6 @@ export const useBankStore = defineStore('bank', () => {
     const res = await apiFetch(`/bank/accounts/${id}`, { method: 'PUT', body: JSON.stringify(patch) }, bankAccountSchema)
     if (res.ok) accounts.value = accounts.value.map((a) => (a.id === id ? res.data : a))
     return res.ok
-  }
-
-  /** The banner's "remind me in 3 days" / "not this month". */
-  async function notice(action: 'snooze' | 'dismiss'): Promise<void> {
-    const due = auth.profile?.bankStatementDue
-    if (!due || !auth.profile) return
-    const res = await apiFetch('/me/notices/bank-statement', { method: 'PUT', body: JSON.stringify({ period: due.period, action }) }, bankNoticeResponseSchema)
-    auth.profile = { ...auth.profile, bankStatementDue: res.ok ? (res.data.bankStatementDue ?? null) : null }
   }
 
   // ── Reconciliation ──
@@ -333,7 +324,6 @@ export const useBankStore = defineStore('bank', () => {
     drop,
     remove,
     updateAccount,
-    notice,
     loadRecon,
     resolve,
     quickExpense,

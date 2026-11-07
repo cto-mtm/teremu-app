@@ -1,18 +1,19 @@
 /**
  * Which app notice is shown (docs/pos.md §The notice): at most ONE at a
- * time, the first active one in priority order. Kept pure so the rules are
- * unit-tested; `composables/useAppNotice.ts` feeds it from the profile
- * (GET /me decides who sees what, after each person's own snooze/dismiss)
- * and the route.
+ * time, the first active one in priority order, drawn in AppShell's slot.
+ * Kept pure so the rules are unit-tested; `composables/useAppNotice.ts`
+ * feeds it from the profile (GET /me decides who sees what, after each
+ * person's own snooze/dismiss) and the route.
  *
  *   posPending     the POS review page's questions — they decide which dish
- *                  every sale lands on. App-wide, in AppShell's slot.
- *   bankStatement  "upload last month's statement" — still rendered on Pulse
- *                  (BankStatementBanner, docs/bank-feeds.md), so it only
- *                  competes there; it yields to the POS notice.
+ *                  every sale lands on.
+ *   bankStatement  "upload last month's statement" (docs/bank-feeds.md
+ *                  §The monthly loop) — a monthly reminder for finance
+ *                  editors; it waits while the POS notice is up and shows
+ *                  once that one is answered or put off.
  *
  * Email invoices waiting (`emailWaiting`, Triage's paywall banner) can join
- * the same way: an id here, a rule below, its render site asking the winner.
+ * the same way: an id here, a rule below, its copy in useAppNotice.
  */
 export const APP_NOTICES = ['posPending', 'bankStatement'] as const
 export type AppNoticeId = (typeof APP_NOTICES)[number]
@@ -46,5 +47,11 @@ export function posNoticeActive(p: {
   return !(p.routeName === 'pos-links' && p.routeProvider === p.pending.provider)
 }
 
-/** The bank banner competes only where it is rendered: on Pulse. */
-export const bankNoticeActive = (p: { due: boolean; routeName: string | null }): boolean => p.due && p.routeName === 'pulse'
+/**
+ * The bank reminder shows when GET /me says last month's statement is due
+ * for this member (null without finance:edit, after their "Recordarme en 3
+ * días" / "Este mes no", and for feed-linked accounts), on any normal page.
+ * Its action is the scanner, which is chromeless, so there is no page of
+ * its own to step aside on.
+ */
+export const bankNoticeActive = (p: { due: boolean; chrome: boolean }): boolean => p.due && p.chrome

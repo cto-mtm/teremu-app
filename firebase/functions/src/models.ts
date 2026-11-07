@@ -1,8 +1,10 @@
 import { z } from "zod";
 import {
+  bankConnectionStatusSchema,
   bankDismissReasonSchema,
   bankIntegritySchema,
   bankLinkKindSchema,
+  bankProviderSchema,
   bankSchemeSchema,
   bankStatementFormatSchema,
   bankTxResolutionSchema,
@@ -1127,11 +1129,15 @@ export const bankAccountDocSchema = z.object({
   /** Confirmed CSV / Excel mappings, by header signature: next month's file needs no model call. */
   mappings: z.record(z.string(), columnMappingSchema),
   coveredFrom: z.string().nullable(),
-  /** The latest day any confirmed statement covers: drives the banner. */
+  /** The latest day any confirmed statement covers: drives the monthly reminder. */
   coveredThrough: z.string().nullable(),
   status: z.enum(["active", "archived"]),
   createdAt: z.number(),
   createdBy: z.string(),
+  /** Phase 2 (not built): the live feed this account is linked to, with the
+   * connection's state mirrored here by whoever writes `bankConnections`. A
+   * live one (shared `feedLive`) never asks for a statement. Absent = upload only. */
+  connection: z.object({ provider: bankProviderSchema, id: z.string(), status: bankConnectionStatusSchema }).nullable().optional(),
 });
 export type BankAccountDoc = z.infer<typeof bankAccountDocSchema>;
 

@@ -1,7 +1,8 @@
 /**
  * Bank statements and reconciliation (docs/bank-feeds.md): a Norma 43
  * dropped into the normal scanner → preview → saved → listed on /bank; the
- * Pulse banner asks for last month until it is uploaded; a CSV from an
+ * monthly reminder in the app notice slot asks for last month, on any
+ * page, until it is uploaded through the scanner; a CSV from an
  * unknown bank has its columns inferred once (the offline stand-in for the
  * model), confirmed in the preview and read without a call the second
  * time; then the month's "paid, no receipt" rows are resolved — one as a
@@ -10,12 +11,30 @@
  * Both projects share one restaurant, so each uses its own account (and
  * its own CSV header, since a saved mapping is the restaurant's), on Max
  * so two accounts and two inferred layouts fit whatever ran before.
+ *
+ * The discovery prompt (no account yet, but last month had activity) runs
+ * in a FRESH location per project: the shared one has accounts, and a
+ * dismissal is per person and month (one owner drives both projects).
+ *
+ * Which month the reminder asks for is the server's call, from its own
+ * clock in the restaurant's timezone; Playwright's clock only moves the
+ * browser. So the 1st-of-the-month boundary is pinned in
+ * firebase/functions/test/bank.test.ts (statementDue at a fixed instant)
+ * and here the reminder asks for whatever last month is today.
  */
 import { test, expect } from '../../fixtures'
 import { setPlanEverywhere } from '../../flows/plan.flow'
+import { unique } from '../../flows/data'
 import { buildCsv, buildN43, buildTextPdf, type N43Options } from '../../../shared/src/bank/fixtures/build'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
+/** Last month's name, as the reminder says it ("octubre"). */
+function lastMonthName(): string {
+  const now = new Date()
+  const mid = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15))
+  return new Intl.DateTimeFormat('es', { month: 'long', timeZone: 'UTC' }).format(mid)
+}
+const reminder = (page: import('@playwright/test').Page) => page.locator('[data-testid="app-notice"][data-notice="bankStatement"]')
 /** The first and last day of the month `back` months before this one (UTC). */
 function month(back: number): { from: string; to: string; ym: string } {
   const now = new Date()
@@ -59,7 +78,7 @@ function csv(project: keyof typeof ACCOUNTS, days: number[]): Buffer {
 }
 
 test.describe('Bank statements', () => {
-  test('a Norma 43 through the scanner, the monthly banner, an unknown CSV read once, and the reconciliation', async ({ page }, testInfo) => {
+  test('a Norma 43 through the scanner, the monthly reminder, an unknown CSV read once, and the reconciliation', async ({ page }, testInfo) => {
     const project = testInfo.project.name === 'mobile' ? 'mobile' : 'chromium'
     const a = ACCOUNTS[project]
     await setPlanEverywhere('max')
@@ -76,13 +95,18 @@ test.describe('Bank statements', () => {
     await expect(page).toHaveURL(/\/bank$/)
     await expect(page.getByTestId('bank-statements')).toContainText(`${a.label} ••${a.account.slice(-4)}`)
 
-    // 2. Last month is missing for this account: Pulse asks for it.
-    await page.goto('/')
-    const banner = page.getByTestId('bank-banner')
-    await expect(banner).toBeVisible()
-    await expect(banner).toContainText('Sube el extracto de')
-    await banner.getByTestId('bank-banner-upload').click()
+    // 2. Last month is missing for this account: the app notice slot asks
+    //    for it on any page (here the menu), and Upload opens the scanner.
+    await page.goto('/menu')
+    const notice = reminder(page)
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(`Sube el extracto de ${lastMonthName()}`)
+    await expect(notice.getByRole('button', { name: 'Recordarme en 3 días' })).toBeVisible()
+    await expect(notice.getByRole('button', { name: 'Este mes no' })).toBeVisible()
+    await notice.getByRole('link', { name: 'Subir extracto' }).click()
     await expect(page).toHaveURL(/\/scan$/)
+    // The scanner is chromeless: no notice over it.
+    await expect(notice).toHaveCount(0)
 
     // 3. Uploading last month's statement makes it leave.
     await page.getByTestId('scan-file-input').setInputFiles({ name: 'extracto-ultimo.n43', mimeType: 'text/plain', buffer: n43(project, 1) })
@@ -91,9 +115,11 @@ test.describe('Bank statements', () => {
     await expect(sheet.getByTestId('bank-account').locator('option:checked')).toContainText(a.account.slice(-4))
     await sheet.getByTestId('bank-save').click()
     await expect(page).toHaveURL(/\/bank$/)
+    // The save reloaded the profile: gone on /bank, and on Pulse.
+    await expect(notice).toHaveCount(0)
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-    await expect(page.getByTestId('bank-banner')).toHaveCount(0)
+    await expect(notice).toHaveCount(0)
 
     // 4. A CSV from a bank Teremu doesn't know: its columns inferred once;
     //    the first rows in the preview are the owner's check.
@@ -162,5 +188,58 @@ test.describe('Bank statements', () => {
     await expect(page.getByText('No lo hemos podido leer como extracto bancario')).toBeVisible({ timeout: 30_000 })
     expect((await invoiceUpload).status()).toBe(201)
     await expect(page.getByTestId('bank-sheet')).toHaveCount(0)
+  })
+
+  test('no account yet, but last month had an expense: the discovery prompt, until "Este mes no"', async ({ page, isMobile }, testInfo) => {
+    test.slow()
+    // An owner holds at most 3 Free locations: on a paid plan before and
+    // after, this fresh one never blocks a later spec's (e.g. the POS ones).
+    await setPlanEverywhere('max')
+    await page.goto('/')
+    if (isMobile) await page.getByRole('button', { name: 'Abrir navegación' }).click()
+    await page.getByRole('button', { name: 'Ubicación actual' }).click()
+    await page.getByRole('button', { name: 'Añadir ubicación' }).click()
+    const location = unique(testInfo, 'Sucursal Extracto')
+    await page.getByPlaceholder('Nombre de la ubicación').fill(location)
+    await page.getByRole('button', { name: 'Crear' }).click()
+    await expect(page.getByRole('button', { name: 'Ubicación actual' })).toContainText(location)
+    await setPlanEverywhere('max')
+    // A new location starts on "find your restaurant": skip it (for good).
+    await page.goto('/setup/restaurant')
+    await page.getByRole('button', { name: 'Prefiero empezar de cero' }).click()
+    await expect(page).not.toHaveURL(/\/setup\/restaurant$/)
+
+    // Nothing happened here last month: nothing to reconcile, no prompt.
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    const notice = reminder(page)
+    await expect(notice).toHaveCount(0)
+
+    // An expense dated last month is real activity.
+    await page.getByRole('button', { name: 'Gasto', exact: true }).click()
+    await page.getByLabel('Fecha').fill(`${month(1).ym}-10`)
+    await page.getByLabel(/^Importe/).fill('42')
+    await page.getByLabel('Categoría').fill('Alquiler')
+    const saved = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/expenses') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+    expect((await saved).ok(), 'the expense was saved').toBe(true)
+
+    // The next load: the invitation, in the top slot, on every page.
+    await page.reload()
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText(`Sube tu extracto de ${lastMonthName()} y te diremos qué pagos no tienen factura`)
+    await expect(notice).toContainText('Norma 43, Excel, CSV, PDF o una foto')
+    await page.goto('/vendors')
+    await expect(notice).toBeVisible()
+    await notice.getByRole('link', { name: 'Subir extracto' }).click()
+    await expect(page).toHaveURL(/\/scan$/)
+
+    // "Este mes no": gone for the month, server-side (a reload keeps it gone).
+    await page.goto('/')
+    await notice.getByRole('button', { name: 'Este mes no' }).click()
+    await expect(notice).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(notice).toHaveCount(0)
   })
 })

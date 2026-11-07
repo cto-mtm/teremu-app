@@ -37,6 +37,10 @@ export async function setPosMockFailure(status: number | null, merchantId = 'moc
  * skips "find your restaurant". Ends on /settings.
  */
 export async function freshPosLocation(page: Page, name: string, isMobile: boolean): Promise<void> {
+  // An owner holds at most 3 Free locations (plan.ts), and earlier specs
+  // leave fresh ones of their own on Free (email-quota resets every plan):
+  // on Pro first, so the create is never refused whatever ran before.
+  await setPlanEverywhere('pro')
   await page.goto('/')
   if (isMobile) await page.getByRole('button', { name: 'Abrir navegación' }).click()
   await page.getByRole('button', { name: 'Ubicación actual' }).click()

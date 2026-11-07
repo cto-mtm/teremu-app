@@ -404,8 +404,9 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // What the app may advertise. emailImport: invite owners to connect
       // an inbox (onboarding prompts) — off while the OAuth app is unverified.
       features: { emailImport: emailImportOffered() },
-      // The monthly "upload last month's statement" banner (docs/bank-feeds.md):
-      // finance editors only, after their own snooze / dismiss; null otherwise.
+      // The monthly "upload last month's statement" reminder (docs/bank-feeds.md
+      // §The monthly loop; the app notice slot): finance editors only, after
+      // their own snooze / dismiss; null otherwise.
       bankStatementDue: can(member, "finance", "edit") ? await statementDue(rid, member.uid, planInfo.timezone) : null,
       // The app-wide "POS products to confirm" notice (docs/pos.md §The notice):
       // members who can answer the review page's questions, after their own

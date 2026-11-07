@@ -11,7 +11,7 @@ describe('pickNotice', () => {
     expect(pickNotice({ posPending: false, bankStatement: false })).toBeNull()
     expect(pickNotice({ bankStatement: true })).toBe('bankStatement')
     expect(pickNotice({ posPending: true })).toBe('posPending')
-    // The POS questions decide where every sale lands: they win over the bank banner.
+    // The POS questions decide where every sale lands: they win over the bank reminder.
     expect(pickNotice({ posPending: true, bankStatement: true })).toBe('posPending')
   })
 })
@@ -41,9 +41,40 @@ describe('posNoticeActive', () => {
 })
 
 describe('bankNoticeActive', () => {
-  it('competes only on Pulse, where the banner is rendered', () => {
-    expect(bankNoticeActive({ due: true, routeName: 'pulse' })).toBe(true)
-    expect(bankNoticeActive({ due: true, routeName: 'menu' })).toBe(false)
-    expect(bankNoticeActive({ due: false, routeName: 'pulse' })).toBe(false)
+  it('shows on every normal page while GET /me says last month is due for this member', () => {
+    expect(bankNoticeActive({ due: true, chrome: true })).toBe(true)
+  })
+
+  it('hides when /me says no (no finance:edit, put off, covered, feed-linked) and on chromeless pages', () => {
+    expect(bankNoticeActive({ due: false, chrome: true })).toBe(false)
+    expect(bankNoticeActive({ due: true, chrome: false })).toBe(false)
+  })
+})
+
+describe('the POS notice and the bank reminder share the slot', () => {
+  const both = (p: { pos: boolean; bank: boolean; chrome?: boolean }) =>
+    pickNotice({
+      posPending: posNoticeActive({ pending: p.pos ? pending : null, chrome: p.chrome ?? true, routeName: 'pulse', routeProvider: null }),
+      bankStatement: bankNoticeActive({ due: p.bank, chrome: p.chrome ?? true }),
+    })
+
+  it('POS first; the bank reminder once the POS notice is answered or put off', () => {
+    expect(both({ pos: true, bank: true })).toBe('posPending')
+    expect(both({ pos: false, bank: true })).toBe('bankStatement')
+    expect(both({ pos: true, bank: false })).toBe('posPending')
+    expect(both({ pos: false, bank: false })).toBeNull()
+  })
+
+  it('the bank reminder takes the slot on the POS review page, where the POS notice steps aside', () => {
+    expect(
+      pickNotice({
+        posPending: posNoticeActive({ pending, chrome: true, routeName: 'pos-links', routeProvider: 'square' }),
+        bankStatement: bankNoticeActive({ due: true, chrome: true }),
+      }),
+    ).toBe('bankStatement')
+  })
+
+  it('neither on the scanner, sign-in or the restaurant setup', () => {
+    expect(both({ pos: true, bank: true, chrome: false })).toBeNull()
   })
 })

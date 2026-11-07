@@ -39,7 +39,6 @@ import RangeTabs from '../components/RangeTabs.vue'
 import AxisTicks from '../components/AxisTicks.vue'
 import { useRange } from '../composables/useRange'
 import AppIcon from '../components/AppIcon.vue'
-import BankStatementBanner from '../components/BankStatementBanner.vue'
 import BankCard from '../components/BankCard.vue'
 
 const { t, n, d, locale } = useI18n()
@@ -505,8 +504,6 @@ watch(showExpense, (open) => {
       </div>
     </div>
 
-    <!-- "Upload last month's statement" (docs/bank-feeds.md): finance editors, from the 1st -->
-    <BankStatementBanner />
     <!-- The statement month's reconciliation counts, once a bank account exists -->
     <BankCard :key="auth.profile?.restaurantId" />
 

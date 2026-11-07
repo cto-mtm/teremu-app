@@ -334,6 +334,18 @@ export const INVOICE_PAYMENT_METHODS = ["cash", "card_other", "other_account", "
 export const invoicePaymentMethodSchema = z.enum(INVOICE_PAYMENT_METHODS);
 export type InvoicePaymentMethod = z.infer<typeof invoicePaymentMethodSchema>;
 
+/** Live bank feeds (docs/bank-feeds.md §Phase 2, not built): the provider
+ * behind an account's `connection` pointer, and that connection's state,
+ * mirrored onto the pointer so the monthly reminder needs no extra read.
+ * `active` / `consent_expiring` still deliver rows; `needs_reauth` /
+ * `revoked` do not, so the upload reminder comes back for that account. */
+export const BANK_PROVIDERS = ["plaid", "tink"] as const;
+export const bankProviderSchema = z.enum(BANK_PROVIDERS);
+export type BankProvider = z.infer<typeof bankProviderSchema>;
+export const BANK_CONNECTION_STATUSES = ["active", "consent_expiring", "needs_reauth", "revoked"] as const;
+export const bankConnectionStatusSchema = z.enum(BANK_CONNECTION_STATUSES);
+export type BankConnectionStatus = z.infer<typeof bankConnectionStatusSchema>;
+
 /** "Find your restaurant" first-run step (docs/restaurant-listing.md).
  * `pending` sends a new owner to /setup/restaurant; absent on a stored
  * restaurant = `done`, so every pre-existing location is untouched. */

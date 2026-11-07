@@ -1,5 +1,6 @@
 // Bank statements and reconciliation (docs/bank-feeds.md): the /bank page,
-// the statement preview, the Pulse banner and card, the Settings card.
+// the statement preview, the monthly reminder (app notice slot), the Pulse
+// card, the Settings card.
 // Money language owners read closely: es is written first.
 const es = {
   title: 'Banco',
@@ -78,12 +79,17 @@ const es = {
     refused: 'Este fichero no se puede guardar así: vuelve a descargarlo de tu banco.',
     more: 'Este fichero trae {n} extracto más. | Este fichero trae {n} extractos más.',
   },
+  // The monthly reminder in the app notice slot (docs/bank-feeds.md §The monthly loop).
   banner: {
+    // An account is missing last month.
     title: 'Sube el extracto de {month}',
     body: 'Teremu lo cruza con tus facturas para encontrar los pagos que no tienen factura.',
-    accounts: 'Falta: {accounts}',
-    upload: 'Subir',
-    snooze: 'Recordar en 3 días',
+    accounts: 'Falta: {accounts}.',
+    // No account yet, but last month had invoices or expenses: an invitation.
+    firstTitle: 'Sube tu extracto de {month} y te diremos qué pagos no tienen factura',
+    firstBody: 'Tal como te lo da tu banco: Norma 43, Excel, CSV, PDF o una foto.',
+    upload: 'Subir extracto',
+    snooze: 'Recordarme en 3 días',
     dismiss: 'Este mes no',
   },
   card: {
@@ -257,8 +263,10 @@ const en: typeof es = {
   banner: {
     title: "Upload {month}'s statement",
     body: 'Teremu checks it against your invoices to find the payments that have no receipt.',
-    accounts: 'Missing: {accounts}',
-    upload: 'Upload',
+    accounts: 'Missing: {accounts}.',
+    firstTitle: "Upload your {month} statement and we'll show you which payments have no receipt",
+    firstBody: 'Just as your bank gives it to you: CSV, Excel, OFX, PDF or a photo.',
+    upload: 'Upload statement',
     snooze: 'Remind me in 3 days',
     dismiss: 'Not this month',
   },

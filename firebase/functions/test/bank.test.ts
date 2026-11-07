@@ -19,6 +19,7 @@ import {
   type ParsedStatement,
 } from "@teremu/shared";
 import { FAKE_PDFS } from "../src/email/fake";
+import { statementDue } from "../src/bank/accounts";
 import { sweepStatements } from "../src/bank/statements";
 import { processInvoiceText } from "../src/pipeline";
 import { buildCsv, buildN43, type N43Options } from "../../../shared/src/bank/fixtures/build";
@@ -52,7 +53,9 @@ import { NO_PERMS } from "./pos-helpers";
 // saved; PDFs and classifier-routed photos read by the offline mock, their
 // balances checked in code, spending their own allowance; the two-pass
 // matcher on statement confirm, approval and expenses; the resolution
-// actions; the monthly banner in GET /me with snooze and dismiss.
+// actions; the monthly reminder in GET /me (accounts missing last month,
+// or none yet after a month with activity; feed-linked accounts never) with
+// snooze and dismiss.
 
 const db = () => getFirestore();
 const newOwner = () => makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
@@ -860,26 +863,80 @@ describe("reconciliation: the two-pass matcher and the three lists", () => {
   });
 });
 
-describe("the monthly banner (GET /me bankStatementDue)", () => {
-  it("is null before any account exists", async () => {
+describe("the monthly reminder (GET /me bankStatementDue)", () => {
+  const uidOf = async (o: Owner) => (await db().collection(`restaurants/${o.rid}/members`).get()).docs[0].id;
+  const due = async (o: Owner) => (await get("/me", o.token, o.rid)).body.bankStatementDue;
+
+  it("asks a location with no account yet once last month had an expense (the discovery prompt)", async () => {
     const o = await newOwner();
-    expect((await get("/me", o.token, o.rid)).body.bankStatementDue).toBeNull();
+    expect(await due(o)).toBeNull();
+    await seedExpense(o.rid, { date: day(lastMonth(), 12) });
+    expect(await due(o)).toEqual({ period: lastMonth(), kind: "first", accounts: [] });
+  });
+
+  it("asks it after an approved document dated last month, not a pending one", async () => {
+    const o = await newOwner();
+    await seedInvoice(o.rid, { status: "needs_review", invoiceDate: day(lastMonth(), 3) });
+    expect(await due(o)).toBeNull();
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: day(lastMonth(), 3) });
+    expect(await due(o)).toEqual({ period: lastMonth(), kind: "first", accounts: [] });
+  });
+
+  it("never asks with no activity last month (this month's or older activity doesn't count)", async () => {
+    const o = await newOwner();
+    await seedExpense(o.rid, { date: today() });
+    await seedInvoice(o.rid, { status: "approved", invoiceDate: day(monthBefore(), 28) });
+    await seedExpense(o.rid, { date: lastDayOf(monthBefore()) });
+    expect(await due(o)).toBeNull();
+  });
+
+  it("finance read never sees the discovery prompt", async () => {
+    const o = await newOwner();
+    await seedExpense(o.rid, { date: day(lastMonth(), 12) });
+    const reader = `reader-${uniqueId()}`;
+    await seedMember(o.rid, reader, { ...NO_PERMS, finance: "read" });
+    const readerToken = await makeUserToken({ uid: reader, email: `${reader}@test.local` });
+    expect((await get("/me", readerToken, o.rid)).body.bankStatementDue).toBeNull();
+    expect((await put("/me/notices/bank-statement", readerToken, { period: lastMonth(), action: "dismiss" }, o.rid)).status).toBe(403);
+  });
+
+  it("the discovery prompt snoozes and dismisses per person, and leaves once last month is uploaded", async () => {
+    const o = await newOwner();
+    await seedExpense(o.rid, { date: day(lastMonth(), 12) });
+    const snoozed = await put("/me/notices/bank-statement", o.token, { period: lastMonth(), action: "snooze" }, o.rid);
+    expect(snoozed.status).toBe(200);
+    expect(snoozed.body.bankStatementDue).toBeNull();
+    expect(await due(o)).toBeNull();
+    // A snooze that ran out shows it again.
+    await db().doc(`restaurants/${o.rid}/memberNotices/${await uidOf(o)}`).set({ bankStatement: { period: lastMonth(), snoozedUntil: today() } });
+    expect(await due(o)).toMatchObject({ kind: "first" });
+    // "Este mes no": gone for the month, for this person only.
+    expect((await put("/me/notices/bank-statement", o.token, { period: lastMonth(), action: "dismiss" }, o.rid)).body.bankStatementDue).toBeNull();
+    expect(await due(o)).toBeNull();
+    const partner = `partner-${uniqueId()}`;
+    await seedMember(o.rid, partner, { ...NO_PERMS, finance: "edit" });
+    const partnerToken = await makeUserToken({ uid: partner, email: `${partner}@test.local` });
+    expect((await get("/me", partnerToken, o.rid)).body.bankStatementDue).toMatchObject({ kind: "first" });
+    // Uploading last month: the account it creates covers it, nobody is asked.
+    expect((await uploadN43(o, n43For(lastMonth()))).status).toBe(201);
+    expect((await get("/me", partnerToken, o.rid)).body.bankStatementDue).toBeNull();
   });
 
   it("asks for last month until it is uploaded; snooze and dismiss hide it for that person", async () => {
     const o = await newOwner();
     const older = await uploadN43(o, n43For(monthBefore()));
-    const due = (await get("/me", o.token, o.rid)).body.bankStatementDue;
-    expect(due).toEqual({ period: lastMonth(), accounts: [{ id: older.body.accountId, label: expect.any(String) }] });
+    expect(await due(o)).toEqual({ period: lastMonth(), kind: "missing", accounts: [{ id: older.body.accountId, label: expect.any(String) }] });
 
     const snoozed = await put("/me/notices/bank-statement", o.token, { period: lastMonth(), action: "snooze" }, o.rid);
     expect(snoozed.status).toBe(200);
     expect(snoozed.body.bankStatementDue).toBeNull();
-    expect((await get("/me", o.token, o.rid)).body.bankStatementDue).toBeNull();
+    expect(await due(o)).toBeNull();
     // A snooze that ran out shows it again.
-    const uid = (await db().collection(`restaurants/${o.rid}/members`).get()).docs[0].id;
-    await db().doc(`restaurants/${o.rid}/memberNotices/${uid}`).set({ bankStatement: { period: lastMonth(), snoozedUntil: today() } });
-    expect((await get("/me", o.token, o.rid)).body.bankStatementDue).not.toBeNull();
+    await db().doc(`restaurants/${o.rid}/memberNotices/${await uidOf(o)}`).set({ bankStatement: { period: lastMonth(), snoozedUntil: today() } });
+    expect(await due(o)).not.toBeNull();
+    // Last month's dismissal is forgotten when a new month is asked for.
+    await db().doc(`restaurants/${o.rid}/memberNotices/${await uidOf(o)}`).set({ bankStatement: { period: monthBefore(), dismissed: true } });
+    expect(await due(o)).not.toBeNull();
 
     expect((await put("/me/notices/bank-statement", o.token, { period: lastMonth(), action: "dismiss" }, o.rid)).body.bankStatementDue).toBeNull();
     expect((await put("/me/notices/bank-statement", o.token, { period: "2026-13", action: "dismiss" }, o.rid)).status).toBe(400);
@@ -888,8 +945,51 @@ describe("the monthly banner (GET /me bankStatementDue)", () => {
   it("leaves once last month is uploaded", async () => {
     const o = await newOwner();
     await uploadN43(o, n43For(monthBefore()));
-    expect((await get("/me", o.token, o.rid)).body.bankStatementDue).not.toBeNull();
+    expect(await due(o)).not.toBeNull();
     await uploadN43(o, n43For(lastMonth()));
-    expect((await get("/me", o.token, o.rid)).body.bankStatementDue).toBeNull();
+    expect(await due(o)).toBeNull();
+  });
+
+  it("an account with a live feed (Phase 2 `connection`) never asks; a stopped feed asks again", async () => {
+    const o = await newOwner();
+    await seedExpense(o.rid, { date: day(lastMonth(), 12) });
+    const linked = await uploadN43(o, n43For(monthBefore()));
+    const ref = db().doc(`restaurants/${o.rid}/bankAccounts/${linked.body.accountId}`);
+    await ref.update({ connection: { provider: "plaid", id: "item-1", status: "active" } });
+    // Every account feed-linked: no reminder, and no discovery prompt either.
+    expect(await due(o)).toBeNull();
+    await ref.update({ "connection.status": "consent_expiring" });
+    expect(await due(o)).toBeNull();
+    // The feed stopped: last month comes back as missing for that account.
+    await ref.update({ "connection.status": "needs_reauth" });
+    expect(await due(o)).toMatchObject({ kind: "missing", accounts: [{ id: linked.body.accountId }] });
+
+    // One linked and one not: only the unlinked one is listed.
+    await ref.update({ "connection.status": "active" });
+    const other = await db().collection(`restaurants/${o.rid}/bankAccounts`).add({
+      label: "Caja ••0001", bankName: null, bankCode: null, last4: "0001", kind: "checking", currency: "EUR", country: "ES",
+      fingerprint: null, mappings: {}, coveredFrom: null, coveredThrough: null, status: "active", createdAt: Date.now(), createdBy: "seed",
+    });
+    expect(await due(o)).toEqual({ period: lastMonth(), kind: "missing", accounts: [{ id: other.id, label: "Caja ••0001" }] });
+    // An archived account never asks, and with every other one fed, nothing does.
+    await other.update({ status: "archived" });
+    expect(await due(o)).toBeNull();
+  });
+
+  it("turns on the restaurant's own 1st, not the server's (timezone month boundary)", async () => {
+    const o = await newOwner();
+    const uid = await uidOf(o);
+    // 1 Dec 2026, 03:00 UTC: already December in UTC, still 30 Nov in New York.
+    const at = Date.UTC(2026, 11, 1, 3, 0);
+    await seedExpense(o.rid, { date: "2026-11-20" });
+    expect(await statementDue(o.rid, uid, "UTC", at)).toEqual({ period: "2026-11", kind: "first", accounts: [] });
+    // New York still asks for October, which had nothing.
+    expect(await statementDue(o.rid, uid, "America/New_York", at)).toBeNull();
+    await seedExpense(o.rid, { date: "2026-10-31" });
+    expect(await statementDue(o.rid, uid, "America/New_York", at)).toEqual({ period: "2026-10", kind: "first", accounts: [] });
+    // A dismissal belongs to its month: November's leaves New York's October.
+    await db().doc(`restaurants/${o.rid}/memberNotices/${uid}`).set({ bankStatement: { period: "2026-11", dismissed: true } });
+    expect(await statementDue(o.rid, uid, "UTC", at)).toBeNull();
+    expect(await statementDue(o.rid, uid, "America/New_York", at)).toMatchObject({ period: "2026-10" });
   });
 });

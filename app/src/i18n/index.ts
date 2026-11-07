@@ -94,6 +94,8 @@ const datetimeFormats = {
     weekday: { month: 'short', day: 'numeric' },
     // Month buckets on the Year range's chart axis ("ene", "feb").
     month: { month: 'short' },
+    // A month named in a sentence ("Sube tu extracto de octubre").
+    monthLong: { month: 'long' },
     // A payroll period ("octubre de 2026" / "October 2026").
     monthYear: { year: 'numeric', month: 'long' },
     // A moment today or this week ("last synced"): day + time, no year.
@@ -105,6 +107,7 @@ const datetimeFormats = {
     short: { year: 'numeric', month: 'short', day: 'numeric' },
     weekday: { month: 'short', day: 'numeric' },
     month: { month: 'short' },
+    monthLong: { month: 'long' },
     // A payroll period ("octubre de 2026" / "October 2026").
     monthYear: { year: 'numeric', month: 'long' },
     // A moment today or this week ("last synced"): day + time, no year.

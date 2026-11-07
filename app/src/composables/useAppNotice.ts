@@ -3,22 +3,23 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { apiFetch } from '../lib/api'
 import { bankNoticeActive, pickNotice, posNoticeActive } from '../lib/appNotice'
-import { posNoticeResponseSchema } from '../lib/schemas'
+import { bankNoticeResponseSchema, posNoticeResponseSchema } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 
 /**
  * The app notice that wins right now (lib/appNotice.ts: at most one), from
  * the profile — GET /me already applied permissions and each person's own
- * "later" — and the route. AppShell draws the POS one in its slot; Pulse's
- * bank banner asks whether it is its turn. `chrome`: whether the current
- * page has the app's chrome (AppShell knows; elsewhere it is a normal page).
+ * "later" — and the route, with the copy and actions AppShell's slot draws.
+ * `chrome`: whether the current page has the app's chrome (AppShell knows;
+ * elsewhere it is a normal page).
  */
 export function useAppNotice(chrome: () => boolean = () => true) {
-  const { t } = useI18n()
+  const { t, d } = useI18n()
   const route = useRoute()
   const auth = useAuthStore()
 
   const posPending = computed(() => auth.profile?.posPending ?? null)
+  const bankDue = computed(() => auth.profile?.bankStatementDue ?? null)
   const routeName = computed(() => (route.name ? String(route.name) : null))
 
   const winner = computed(() =>
@@ -29,7 +30,7 @@ export function useAppNotice(chrome: () => boolean = () => true) {
         routeName: routeName.value,
         routeProvider: typeof route.params.provider === 'string' ? route.params.provider : null,
       }),
-      bankStatement: bankNoticeActive({ due: !!auth.profile?.bankStatementDue, routeName: routeName.value }),
+      bankStatement: bankNoticeActive({ due: !!bankDue.value, chrome: chrome() }),
     }),
   )
 
@@ -52,10 +53,36 @@ export function useAppNotice(chrome: () => boolean = () => true) {
     }
   })
 
+  /**
+   * "Sube el extracto de octubre" (an account lacks it) or, with no account
+   * yet but last month's invoices or expenses in, "Sube tu extracto de
+   * octubre y te diremos qué pagos no tienen factura". Upload opens the one
+   * scanner (statements come in like every document); members who can't
+   * scan only get the two ways to put it off.
+   */
+  const bank = computed(() => {
+    const due = bankDue.value
+    if (!due) return null
+    // Mid-month at noon: no timezone can move it into a neighbouring month.
+    const month = d(new Date(`${due.period}-15T12:00:00`), 'monthLong')
+    const first = due.kind === 'first'
+    const missing = due.accounts.length > 1 ? ` ${t('bank.banner.accounts', { accounts: due.accounts.map((a) => a.label).join(', ') })}` : ''
+    return {
+      id: 'bankStatement',
+      icon: 'book' as const,
+      title: first ? t('bank.banner.firstTitle', { month }) : t('bank.banner.title', { month }),
+      body: first ? t('bank.banner.firstBody') : `${t('bank.banner.body')}${missing}`,
+      ...(auth.can('scan') ? { to: { name: 'scan' }, actionLabel: t('bank.banner.upload') } : {}),
+      secondaryLabel: t('bank.banner.snooze'),
+      dismissLabel: t('bank.banner.dismiss'),
+    }
+  })
+
+  const busy = ref(false)
+
   /** "Más tarde": hidden for this person until the POS's next business
    * day, server-side (it follows them) — with the counts they saw, so more
    * waiting than that brings it back at once. */
-  const busy = ref(false)
   async function putOffPos(): Promise<void> {
     const p = posPending.value
     if (!p || !auth.profile || busy.value) return
@@ -65,6 +92,22 @@ export function useAppNotice(chrome: () => boolean = () => true) {
     if (res.ok && auth.profile) auth.profile = { ...auth.profile, posPending: res.data.posPending ?? null }
   }
 
+  /** "Recordarme en 3 días" / "Este mes no": per person and month,
+   * server-side (it follows them across devices). On a failure the notice
+   * still steps aside for now; GET /me brings it back on the next load. */
+  async function putOffBank(action: 'snooze' | 'dismiss'): Promise<void> {
+    const due = bankDue.value
+    if (!due || !auth.profile || busy.value) return
+    busy.value = true
+    const res = await apiFetch(
+      '/me/notices/bank-statement',
+      { method: 'PUT', body: JSON.stringify({ period: due.period, action }) },
+      bankNoticeResponseSchema,
+    )
+    busy.value = false
+    if (auth.profile) auth.profile = { ...auth.profile, bankStatementDue: res.ok ? (res.data.bankStatementDue ?? null) : null }
+  }
+
   /** Re-read the count alone (after an answer on the review page): the
    * notice is right the moment the owner leaves it. */
   async function refreshPos(): Promise<void> {
@@ -72,5 +115,5 @@ export function useAppNotice(chrome: () => boolean = () => true) {
     if (res.ok && auth.profile) auth.profile = { ...auth.profile, posPending: res.data.posPending ?? null }
   }
 
-  return { winner, pos, busy, putOffPos, refreshPos }
+  return { winner, pos, bank, busy, putOffPos, putOffBank, refreshPos }
 }

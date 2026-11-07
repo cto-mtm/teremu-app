@@ -63,7 +63,8 @@ e2e/
     ├── pantry/              # manual ingredient creation, physical count, archive → restore,
     │                        #   possible duplicates → merge
     ├── pulse/               # revenue entry → pantry depletion; bank statements (Norma 43 via the
-    │                        #   scanner → preview → /bank, the monthly banner, a CSV layout inferred
+    │                        #   scanner → preview → /bank, the monthly reminder in the app notice slot
+    │                        #   (a fresh location: the discovery prompt after last month's expense), a CSV layout inferred
     │                        #   once then read from its saved mapping, quick expense + dismiss, the card)
     ├── scan/                # the golden path: scan → triage → approve; batch import (drop → pre-check → summary → Triage batch filter)
     ├── triage/              # dismiss → restore → approve as expense; albarán ↔ factura reconciliation;

@@ -37,11 +37,25 @@ const bare = computed(
 const focused = computed(() => route.name === 'restaurant-setup')
 
 // The app notice slot (docs/pos.md §The notice): at most one notice, the
-// one useAppNotice picks — today the POS products to confirm. Not on
-// chromeless or focused pages.
-const { winner: notice, pos: posNotice, busy: noticeBusy, putOffPos } = useAppNotice(
-  () => !!authStore.user && !bare.value && !focused.value,
+// one useAppNotice picks — the POS products to confirm, else last month's
+// bank statement. Not on chromeless or focused pages.
+const {
+  winner: noticeId,
+  pos: posNotice,
+  bank: bankNotice,
+  busy: noticeBusy,
+  putOffPos,
+  putOffBank,
+} = useAppNotice(() => !!authStore.user && !bare.value && !focused.value)
+const notice = computed(() =>
+  noticeId.value === 'posPending' ? posNotice.value : noticeId.value === 'bankStatement' ? bankNotice.value : null,
 )
+// The POS notice's one way to put it off is its "Más tarde"; the bank
+// reminder's are "Recordarme en 3 días" (secondary) and "Este mes no".
+function dismissNotice(): void {
+  if (noticeId.value === 'posPending') void putOffPos()
+  else if (noticeId.value === 'bankStatement') void putOffBank('dismiss')
+}
 
 // Mobile: the sidebar is an off-canvas drawer toggled by the hamburger;
 // from md up it's always visible and this flag is ignored.
@@ -299,15 +313,13 @@ watch(
       <div v-else :class="bare ? '' : 'mx-auto w-full max-w-4xl'">
         <!-- The notice slot: above the page, outside the routed view so it
              never moves on navigation (its own view-transition group keeps
-             it out of the page cross-fade). On phones it sits under the
-             hamburger row (pt-14) and clears a status-bar inset taller
-             than that. -->
-        <Transition name="app-notice">
-          <div
-            v-if="notice === 'posPending' && posNotice"
-            class="app-notice-slot mb-4 md:mb-6"
-          >
-            <AppNotice v-bind="posNotice" :busy="noticeBusy" @dismiss="putOffPos" />
+             it out of the page cross-fade). One notice at a time: when
+             the POS one is answered or put off, the bank one takes over
+             (out-in, keyed by id). On phones it sits under the hamburger
+             row (pt-14) and clears a status-bar inset taller than that. -->
+        <Transition name="app-notice" mode="out-in">
+          <div v-if="notice" :key="notice.id" class="app-notice-slot mb-4 md:mb-6">
+            <AppNotice v-bind="notice" :busy="noticeBusy" @dismiss="dismissNotice" @secondary="putOffBank('snooze')" />
           </div>
         </Transition>
         <slot />

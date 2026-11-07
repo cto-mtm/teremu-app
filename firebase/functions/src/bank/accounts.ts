@@ -1,7 +1,17 @@
 import { createHmac } from "node:crypto";
 import { defineSecret } from "firebase-functions/params";
 import { getFirestore } from "firebase-admin/firestore";
-import { bankNameForCode, last4Of, normalizeAccountNumber, periodCovered, previousMonth, todayIn, type Currency } from "@teremu/shared";
+import {
+  accountsMissing,
+  bankNameForCode,
+  last4Of,
+  lastDayOf,
+  normalizeAccountNumber,
+  previousMonth,
+  statementNoticeHidden,
+  todayIn,
+  type Currency,
+} from "@teremu/shared";
 import { RequestError } from "../pipeline.js";
 import type { BankAccountChoice, BankAccountDoc, MemberNoticesDoc } from "../models.js";
 
@@ -136,27 +146,60 @@ export async function releaseBankClaims(rid: string): Promise<void> {
   if (!claims.empty) await batch.commit();
 }
 
-// ── The monthly banner (§The monthly loop, step 1) ──────────────────
+// ── The monthly reminder (§The monthly loop, step 1) ────────────────
 
 const noticesRef = (rid: string, uid: string) => db().doc(`restaurants/${rid}/memberNotices/${uid}`);
 
 /**
- * `GET /me`'s `bankStatementDue`: last month, and the active accounts whose
- * statements don't cover it yet — after this person's snooze / dismiss.
- * Null before any account exists (discovery is the empty state, never a nag).
+ * What `GET /me`'s `bankStatementDue` says (the app notice slot shows it).
+ *  - `missing`: last month, and the active accounts whose statements don't
+ *    cover it yet. An account fed by a live connection (Phase 2) never
+ *    asks; when every account is covered, archived or feed-linked, nothing.
+ *  - `first`: no bank account at all yet, but last month had real activity
+ *    (an approved document or an expense dated in it) — the discovery
+ *    prompt, owner decision 2026-11-07. A location with no activity has
+ *    nothing to reconcile and is never asked.
+ * Both after this person's snooze / dismiss for the month. The month turns
+ * on the restaurant's own 1st (`todayIn`); `now` is for tests.
  */
-export async function statementDue(rid: string, uid: string, timezone: string | null): Promise<{ period: string; accounts: { id: string; label: string }[] } | null> {
-  const today = todayIn(timezone);
+export interface StatementDue {
+  period: string;
+  kind: "missing" | "first";
+  accounts: { id: string; label: string }[];
+}
+
+export async function statementDue(rid: string, uid: string, timezone: string | null, now: number = Date.now()): Promise<StatementDue | null> {
+  const today = todayIn(timezone, now);
   const period = previousMonth(today);
-  const [accounts, notices] = await Promise.all([accountsCol(rid).where("status", "==", "active").get(), noticesRef(rid, uid).get()]);
-  const due = accounts.docs
-    .map((d) => ({ id: d.id, doc: d.data() as BankAccountDoc }))
-    .filter((a) => !periodCovered(a.doc.coveredThrough, period))
-    .map((a) => ({ id: a.id, label: a.doc.label }));
-  if (due.length === 0) return null;
-  const notice = (notices.data() as MemberNoticesDoc | undefined)?.bankStatement;
-  if (notice?.period === period && (notice.dismissed || (notice.snoozedUntil && notice.snoozedUntil > today))) return null;
-  return { period, accounts: due };
+  const [accounts, notices] = await Promise.all([accountsCol(rid).get(), noticesRef(rid, uid).get()]);
+  if (statementNoticeHidden((notices.data() as MemberNoticesDoc | undefined)?.bankStatement, period, today)) return null;
+  if (!accounts.empty) {
+    const due = accountsMissing(
+      accounts.docs.map((d) => ({ id: d.id, ...(d.data() as BankAccountDoc) })),
+      period,
+    );
+    return due.length > 0 ? { period, kind: "missing", accounts: due } : null;
+  }
+  return (await hadActivity(rid, period)) ? { period, kind: "first", accounts: [] } : null;
+}
+
+/**
+ * Whether a month holds at least one approved document (by its own date) or
+ * one expense. Asked only for a location with no bank account; two bounded
+ * queries returning at most one id each: approved documents by `invoiceDate`
+ * on the existing (status, invoiceDate) index, expenses on the automatic
+ * `date` index. No counter fits: the scan meter counts uploads by the
+ * month they were scanned, not approvals by the document's date.
+ */
+async function hadActivity(rid: string, period: string): Promise<boolean> {
+  const from = `${period}-01`;
+  const to = lastDayOf(period);
+  const rest = db().doc(`restaurants/${rid}`);
+  const [invoices, expenses] = await Promise.all([
+    rest.collection("invoices").where("status", "==", "approved").where("invoiceDate", ">=", from).where("invoiceDate", "<=", to).select().limit(1).get(),
+    rest.collection("expenses").where("date", ">=", from).where("date", "<=", to).select().limit(1).get(),
+  ]);
+  return !invoices.empty || !expenses.empty;
 }
 
 /** "Remind me in 3 days" / "Not this month", per person and month. */

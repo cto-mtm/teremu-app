@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import {
+  bankConnectionStatusSchema,
   bankDismissReasonSchema,
   bankIntegritySchema,
   bankLinkKindSchema,
+  bankProviderSchema,
   bankSchemeSchema,
   bankStatementFormatSchema,
   bankTxResolutionSchema,
@@ -666,10 +668,16 @@ export const meSchema = z.object({
   // What the app may advertise. emailImport: the onboarding prompts to
   // connect an inbox (off while the Gmail OAuth app is unverified).
   features: z.object({ emailImport: z.boolean().catch(false) }).catch({ emailImport: false }),
-  // The monthly "upload last month's statement" banner (docs/bank-feeds.md):
-  // finance editors only, null when nothing is due. An older API reads as null.
+  // The monthly "upload last month's statement" reminder (docs/bank-feeds.md):
+  // finance editors only, null when nothing is due. `first`: no account yet
+  // but last month had activity (the discovery prompt); `missing`: these
+  // accounts lack last month (an older API sent no kind). An older API reads as null.
   bankStatementDue: z
-    .object({ period: z.string(), accounts: z.array(z.object({ id: z.string(), label: z.string() })) })
+    .object({
+      period: z.string(),
+      kind: z.enum(['missing', 'first']).catch('missing'),
+      accounts: z.array(z.object({ id: z.string(), label: z.string() })),
+    })
     .nullable()
     .optional()
     .catch(null),
@@ -894,6 +902,13 @@ export const bankAccountSchema = z.object({
   coveredFrom: z.string().nullable().catch(null),
   coveredThrough: z.string().nullable().catch(null),
   status: z.enum(['active', 'archived']).catch('active'),
+  // Phase 2 (not built): a live feed linked to this account (docs/bank-feeds.md
+  // §Phase 2). Absent = statement upload only.
+  connection: z
+    .object({ provider: bankProviderSchema, id: z.string(), status: bankConnectionStatusSchema })
+    .nullable()
+    .optional()
+    .catch(undefined),
 })
 export const bankAccountListSchema = z.array(bankAccountSchema)
 

@@ -277,7 +277,9 @@
 }
 
 /* Recipe 11 — the app notice slot (AppShell, AppNotice): it slides down a
-   few px and fades in, and back out when it is resolved or put off. Its
+   few px and fades in, and back out when it is resolved or put off (one
+   notice making way for the next — POS, then the bank reminder — leaves
+   before the next enters: out-in, keyed by id). Its
    own view-transition group keeps it still while the page under it
    cross-fades on navigation. Reduced motion: it simply appears. */
 .app-notice-slot {
