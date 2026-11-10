@@ -35,9 +35,6 @@ import {
 
 export { foldName, ingredientKeys, normalizeName, vendorKey }
 
-/** Milliseconds in one day — shared constant for all time math below. */
-const DAY_MS = 86_400_000
-
 // Purchase-spend primitives (isFoodInvoice, invoiceSign,
 // signedLineTotal, netFactor, foodSpend) and the food-vs-beverage walk
 // (lineCategory, eachSpendLine, beverageSpend, drinksRevenue,
@@ -71,7 +68,7 @@ export type ValuedNote = SharedValuedNote<LineItem>
  * historical name for the call sites below and in the pages.
  */
 export { plateCost } from '@teremu/shared'
-import { marginPct, NO_TAX, vendorKey, type TaxSetting } from '@teremu/shared'
+import { marginPct, NO_TAX, vendorKey, type GroceryRow as SharedGroceryRow, type TaxSetting } from '@teremu/shared'
 
 /**
  * Margin over the NET menu price (docs/us-market-readiness.md A6): `tax`
@@ -935,63 +932,7 @@ export function spendTree(
 
 // ── Grocery list ────────────────────────────────────────────────────
 
-/** Days of service the grocery list (and its sheet) plans to cover. */
-export const GROCERY_COVER_DAYS = 7
-
-export interface GroceryRow {
-  ingredient: Ingredient
-  usagePerDay: number
-  daysLeft: number // Infinity when there's stock but no usage data
-  suggestedQty: number
-}
-
-/**
- * "Generate grocery list": theoretical stock vs the usage rate implied
- * by dishes sold in the last `usageWindow` days. Suggests enough of
- * each ingredient to cover `coverDays` of service. A reference list to
- * walk into negotiations with — not a purchase order.
- */
-export function groceryList(
-  ingredients: Ingredient[],
-  menuItems: MenuItem[],
-  revenue: RevenueEntry[],
-  coverDays = 7,
-  usageWindow = 14,
-): GroceryRow[] {
-  const cutoff = new Date(Date.now() - usageWindow * DAY_MS).toISOString().slice(0, 10)
-  // Accumulate raw usage entries (sub-recipes expand); converted
-  // per-ingredient below — recipe lines may be authored in a different
-  // compatible unit than the stock.
-  const menuMap = new Map(menuItems.map((m) => [m.id, m]))
-  const used = new Map<string, { qty: number; unit?: Unit }[]>()
-  for (const r of revenue) {
-    if (r.date < cutoff) continue
-    for (const [ingredientId, entries] of expandUsage(r.itemsSold, menuMap)) {
-      used.set(ingredientId, [...(used.get(ingredientId) ?? []), ...entries])
-    }
-  }
-
-  const rows: GroceryRow[] = []
-  for (const ing of ingredients) {
-    const totalUsed = (used.get(ing.id) ?? []).reduce(
-      (s, e) => s + (qtyInStockUnit(e, ing) ?? 0),
-      0,
-    )
-    const usagePerDay = totalUsed / usageWindow
-    const stock = Math.max(0, ing.theoreticalQty)
-    const daysLeft = usagePerDay > 0 ? stock / usagePerDay : Infinity
-    // Needs buying if it won't cover the window — or it's flat out.
-    if (usagePerDay > 0 && daysLeft < coverDays) {
-      rows.push({
-        ingredient: ing,
-        usagePerDay,
-        daysLeft,
-        suggestedQty: Math.max(0.5, +(usagePerDay * coverDays - stock).toFixed(1)),
-      })
-    } else if (usagePerDay === 0 && ing.theoreticalQty <= 0 && ing.lastUnitPrice != null) {
-      // Out of stock with no sales signal — surface it, let the chef decide.
-      rows.push({ ingredient: ing, usagePerDay: 0, daysLeft: 0, suggestedQty: 0 })
-    }
-  }
-  return rows.sort((a, b) => a.daysLeft - b.daysLeft)
-}
+// The grocery list lives in @teremu/shared (shared/src/grocery.ts): the assistant's tools run on the server and
+// must read the same rows the screens do.
+export { GROCERY_COVER_DAYS, groceryList } from '@teremu/shared'
+export type GroceryRow = SharedGroceryRow<Ingredient>

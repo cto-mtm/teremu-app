@@ -15,6 +15,7 @@ import {
   uniqueId,
 } from "./helpers";
 import { todayIn, type InvoiceDoc, type TaxLine } from "../src/models";
+import { vendorKey } from "@teremu/shared";
 
 const vat = (rate: number, base: number, amount: number): TaxLine => ({ rate, base, amount, kind: "vat" });
 /** First day of the calendar quarter containing `day` (YYYY-MM-DD). */
@@ -459,6 +460,56 @@ describe("assistant", () => {
     expect(t.toolCalls[0]?.toolName).toBe("getCounts");
     const row = (t.toolOutputs[0] as Array<Record<string, number>>)[0];
     expect(row).toMatchObject({ approvedInvoices: 2, pendingInvoices: 1, dishes: 1, ingredients: 1 });
+  });
+
+  it("lists what is running low at the current sales — the grocery sheet's rows, without the sales behind them", async () => {
+    const owner = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(owner.rid, "pro");
+    const hake = await seedIngredient(owner.rid, { name: "Merluza", nameKey: "merluza", unit: "kg", theoreticalQty: 2, lastUnitPrice: 10, lastVendorName: "Pescados Paco" });
+    await seedIngredient(owner.rid, { name: "Sal", nameKey: "sal", unit: "kg", theoreticalQty: 100, lastUnitPrice: 1 });
+    const dish = await seedMenuItem(owner.rid, { name: "Merluza al horno", price: 20, active: true, recipe: [{ ingredientId: hake.id, qty: 1, unit: "kg" }] });
+    // 14 plates in the last 14 days = 1 kg a day against 2 kg in stock.
+    await getFirestore()
+      .collection(`restaurants/${owner.rid}/revenue`)
+      .add({ date: todayIn(null), amount: 280, itemsSold: [{ menuItemId: dish.id, qty: 14 }], source: "manual", createdAt: Date.now() });
+
+    const t = await turn(owner.token, owner.rid, "¿Que se me acaba?");
+    expect(t.status).toBe(200);
+    expect(t.toolCalls[0]?.toolName).toBe("getLowStock");
+    const rows = t.toolOutputs[0] as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ name: "Merluza", stock: 2, daysLeft: 2, suggestedQty: 5, vendor: "Pescados Paco" });
+    // Days and quantities only: not the usage rate, which would be the sales.
+    expect(rows[0]).not.toHaveProperty("usagePerDay");
+
+    // Another restaurant sees none of it.
+    const other = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(other.rid, "pro");
+    const o = await turn(other.token, other.rid, "¿Que se me acaba?");
+    expect(o.toolOutputs[0]).toEqual([]);
+  });
+
+  it("lists a vendor's order lines and says whether an email or phone is saved", async () => {
+    const owner = await makeOwner({ uid: `owner-${uniqueId()}`, email: `owner-${uniqueId()}@example.com` });
+    await setPlan(owner.rid, "pro");
+    const hake = await seedIngredient(owner.rid, { name: "Merluza", nameKey: "merluza", unit: "kg", theoreticalQty: 2, lastUnitPrice: 10, lastVendorName: "Pescados Paco" });
+    const dish = await seedMenuItem(owner.rid, { name: "Merluza al horno", price: 20, active: true, recipe: [{ ingredientId: hake.id, qty: 1, unit: "kg" }] });
+    await getFirestore()
+      .collection(`restaurants/${owner.rid}/revenue`)
+      .add({ date: todayIn(null), amount: 280, itemsSold: [{ menuItemId: dish.id, qty: 14 }], source: "manual", createdAt: Date.now() });
+
+    const none = await turn(owner.token, owner.rid, "Pedido a Pescados");
+    expect(none.toolCalls[0]?.toolName).toBe("getLowStock");
+    expect((none.toolOutputs[0] as Array<Record<string, unknown>>)[0]).toMatchObject({ name: "Merluza", suggestedQty: 5, unit: "kg", vendor: "Pescados Paco", hasEmail: false, hasPhone: false });
+
+    await getFirestore()
+      .doc(`restaurants/${owner.rid}/vendorContacts/${vendorKey("Pescados Paco")}`)
+      .set({ name: "Pescados Paco", email: "paco@pescados.test", phone: null });
+    const saved = await turn(owner.token, owner.rid, "Pedido a Pescados");
+    const first = (saved.toolOutputs[0] as Array<Record<string, unknown>>)[0];
+    expect(first).toMatchObject({ hasEmail: true, hasPhone: false });
+    // The address itself never leaves the server: the owner's mail app gets it from the screen.
+    expect(JSON.stringify(saved.toolOutputs)).not.toContain("paco@pescados.test");
   });
 
   it("answers app-help questions via getAppHelp, even for a member with no data access", async () => {

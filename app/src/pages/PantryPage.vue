@@ -7,9 +7,9 @@ import { useQueryAction } from '../composables/useQueryAction'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
-import { mailtoLink } from '../lib/mailto'
-import { whatsappLink } from '../lib/phone'
-import { GROCERY_COVER_DAYS, groceryList, normalizeName, possibleDuplicates, productionPlan, vendorKey, type GroceryRow } from '../lib/domain'
+import { normalizeName, possibleDuplicates, productionPlan } from '../lib/domain'
+import { useGrocery } from '../composables/useGrocery'
+import VendorOrder from '../components/VendorOrder.vue'
 import { CATEGORIES, type Category, type Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import PageLoader from '../components/PageLoader.vue'
@@ -116,7 +116,7 @@ const plan = computed(() => {
 const planToBuy = computed(() => plan.value.filter((r) => r.toBuy > 0))
 
 // ── Grocery list: usage rate (last 14 days of sales) vs stock ───
-const COVER_DAYS = GROCERY_COVER_DAYS
+const { rows: grocery, byVendor: groceryByVendor, coverDays: COVER_DAYS } = useGrocery()
 const showGrocery = ref(false)
 const copied = ref(false)
 
@@ -132,65 +132,6 @@ useQueryAction('sheet', {
     if (canEdit.value) showAdd.value = true
   },
 })
-
-const grocery = computed(() =>
-  // All ingredients, archived too: the list only holds what sales use, and
-  // an archived ingredient an active recipe still uses must still be bought.
-  groceryList(kitchen.ingredients, kitchen.menuItems, kitchen.revenue, COVER_DAYS),
-)
-
-/** Rows grouped by the vendor you last bought each ingredient from. */
-const groceryByVendor = computed(() => {
-  const map = new Map<string, GroceryRow[]>()
-  for (const row of grocery.value) {
-    const vendor = row.ingredient.lastVendorName ?? ''
-    map.set(vendor, [...(map.get(vendor) ?? []), row])
-  }
-  return [...map.entries()].map(([vendor, rows]) => ({ vendor, rows }))
-})
-
-// ── Order per vendor: from the owner's own mail app (mailto:) or
-// WhatsApp (wa.me). Teremu never sends the order itself. ──────────
-function contactFor(vendorName: string) {
-  return kitchen.vendorContacts.find((c) => c.vendorKey === vendorKey(vendorName))
-}
-
-function orderLines(rows: GroceryRow[]) {
-  return rows
-    .filter((r) => r.suggestedQty > 0)
-    .map((r) => ({ name: r.ingredient.name, qty: r.suggestedQty, unit: r.ingredient.unit }))
-}
-
-function emailUrl(vendorName: string, rows: GroceryRow[]): string {
-  return mailtoLink(contactFor(vendorName)?.email ?? '', t('pantry.grocery.emailSubject'), orderText(vendorName, rows))
-}
-
-/** The order as text — what WhatsApp opens with and what "copy order" copies. */
-function orderText(vendorName: string, rows: GroceryRow[]): string {
-  return [
-    `${t('pantry.grocery.title')} — ${vendorName}:`,
-    ...orderLines(rows).map((l) => `• ${l.name}: ${l.qty} ${t('common.unit.' + l.unit)}`),
-  ].join('\n')
-}
-
-// A phone typed without a country code gets the restaurant's (B5).
-const dialCode = computed(() => auth.profile?.countryProfile?.dialCode ?? null)
-function whatsappUrl(vendorName: string, rows: GroceryRow[]): string {
-  return whatsappLink(contactFor(vendorName)?.phone ?? '', dialCode.value, orderText(vendorName, rows))
-}
-
-// Vendors with neither email nor WhatsApp (most US distributors take orders
-// on their own portal): the order text goes on the clipboard instead.
-const copiedVendor = ref<string | null>(null)
-async function copyOrder(vendorName: string, rows: GroceryRow[]): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(orderText(vendorName, rows))
-    copiedVendor.value = vendorName
-    setTimeout(() => (copiedVendor.value = null), 2500)
-  } catch {
-    alert(t('pantry.grocery.copyFailed'))
-  }
-}
 
 async function copyList(): Promise<void> {
   const lines: string[] = []
@@ -512,42 +453,8 @@ async function commit(id: string): Promise<void> {
           </div>
 
           <div v-for="group in groceryByVendor" v-else :key="group.vendor" class="space-y-1">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-xs font-semibold text-smoke uppercase">
-                {{ group.vendor || t('pantry.grocery.vendorUnknown') }}
-              </div>
-              <div v-if="group.vendor" class="flex gap-1.5">
-                <a
-                  v-if="emailUrl(group.vendor, group.rows)"
-                  :href="emailUrl(group.vendor, group.rows)"
-                  class="rounded-full bg-ember-50 px-2.5 py-1 text-[11px] font-semibold text-ember-700 hover:bg-ember-100"
-                >
-                  {{ t('pantry.grocery.sendEmail') }}
-                </a>
-                <a
-                  v-if="whatsappUrl(group.vendor, group.rows)"
-                  :href="whatsappUrl(group.vendor, group.rows)"
-                  target="_blank"
-                  rel="noopener"
-                  class="rounded-full bg-herb-50 px-2.5 py-1 text-[11px] font-semibold text-herb-700 hover:bg-herb-100"
-                >
-                  WhatsApp
-                </a>
-                <button
-                  class="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-semibold text-smoke hover:bg-gray-200"
-                  @click="copyOrder(group.vendor, group.rows)"
-                >
-                  {{ copiedVendor === group.vendor ? t('pantry.grocery.orderCopied') : t('pantry.grocery.copyOrder') }}
-                  <AppIcon v-if="copiedVendor === group.vendor" name="check" class="icon-inline" />
-                </button>
-              </div>
-            </div>
-            <p
-              v-if="group.vendor && !contactFor(group.vendor)"
-              class="text-[11px] text-smoke"
-            >
-              {{ t('pantry.grocery.noContact') }}
-            </p>
+            <VendorOrder v-if="group.vendor" :vendor="group.vendor" :rows="group.rows" />
+            <div v-else class="text-xs font-semibold text-smoke uppercase">{{ t('pantry.grocery.vendorUnknown') }}</div>
             <div class="divide-y divide-gray-100 rounded-xl border border-gray-100">
               <div v-for="row in group.rows" :key="row.ingredient.id" class="flex items-center justify-between px-3 py-2.5">
                 <div class="min-w-0">

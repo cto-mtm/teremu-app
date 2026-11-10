@@ -128,7 +128,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Grocery list (lista de compra)",
     does: "What to order this week: for each ingredient, the usage rate from dishes sold in the last 14 days against current stock, enough to cover 7 days, grouped by the vendor it was last bought from.",
-    actions: "Pantry → 'Grocery list'. Per vendor: 'Email' opens the owner's own mail app with the order prefilled for the vendor's saved email (Teremu never sends it; needs the vendor's email saved on its page), the WhatsApp button opens a chat with the order prefilled (needs the vendor's phone), 'Copy order' copies that vendor's lines. 'Copy list' at the bottom copies everything. Items with no sales show 'check' instead of a quantity.",
+    actions: "Pantry → 'Grocery list'. Per vendor: 'Email' opens the owner's own mail app with the order prefilled for the vendor's saved email (Teremu never sends it; needs the vendor's email saved on its page), the WhatsApp button opens a chat with the order prefilled (needs the vendor's phone), 'Copy order' copies that vendor's lines. 'Copy list' at the bottom copies everything. A vendor with no email or phone shows 'Add a contact', which leads to its page. The same order shows as 'Suggested order' on the vendor's page. A banner at the top of the app says when something is running low (it can be answered 'Already ordered' or 'Later'). Items with no sales show 'check' instead of a quantity.",
     where: "Pantry → Grocery list",
     open: S("pantry", '"sheet":"grocery"'),
     aka: ["lista de la compra", "lista de compra", "shopping list", "grocery", "pedido", "order", "que tengo que comprar", "what to buy", "reorder", "whatsapp", "pedir", "comprar"],

@@ -38,7 +38,10 @@ client request for visibility on the theoretical pantry ("remind me to order wha
 - To check in a browser: the FAB on Pulse, Pantry, Menu, Triage; pages whose last row has buttons at
   the bottom right (the FAB can cover them; add bottom padding to `main` on `md+` if so); the modal.
 
-## 2. Assistant tools
+## 2. Assistant tools (first batch built: getLowStock + vendor order, 2026-11-10)
+
+**Built:** `getLowStock` (one tool: without `vendor` what is running out; with it, that vendor's order lines and whether an email / phone is saved), `groceryList` moved to `@teremu/shared`, the prompt rules (running low, never *not ordered*; never tell the chef how to cook). **The vendor message UI (Luis, 2026-11-10):** no new card format in the package; the message and its Email / WhatsApp / Copy buttons live in the app (`VendorOrder.vue`): in the Pantry grocery sheet and as a *Suggested order* card on the vendor page, with *Add a contact* when neither is saved. The assistant writes the message and opens the sheet. The prompt prefix is at its 20000-character budget: the next batch must trim before it adds. Still to build: the rest of the read tools, the propose tools and `priceQuestion` / `missingItem` drafts.
+
 
 **Read:** `getLowStock`, `getDishSales` (portions by dish from `itemsSold`), `getSalesTrend` (week /
 weekday), `getPriceChangeImpact`, `getBankStatus`, `getTriageQueue` (list, not just count),

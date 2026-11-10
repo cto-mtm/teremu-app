@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { apiFetch } from '../lib/api'
 import { bankNoticeActive, lowStockNoticeActive, pickNotice, posNoticeActive } from '../lib/appNotice'
-import { GROCERY_COVER_DAYS, groceryList } from '../lib/domain'
+import { useGrocery } from './useGrocery'
 import {
   bannerRows,
   EMPTY_LOW_STOCK,
@@ -63,9 +63,7 @@ export function useAppNotice(chrome: () => boolean = () => true) {
       /* private mode / full storage: the answer lasts until reload */
     }
   }
-  const groceryRows = computed(() =>
-    auth.can('pantry') ? groceryList(kitchen.ingredients, kitchen.menuItems, kitchen.revenue, GROCERY_COVER_DAYS) : [],
-  )
+  const { rows: groceryRows } = useGrocery()
   const lowShown = computed(() => bannerRows(groceryRows.value, lowState.value, today.value))
   // Restocked ingredients forget their "done" — only against a finished
   // load: the store is empty after a location switch (reset) and before

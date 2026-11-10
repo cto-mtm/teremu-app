@@ -4,6 +4,7 @@ export * from "./vocab.js";
 export * from "./utils.js";
 export * from "./dates.js";
 export * from "./cost.js";
+export * from "./grocery.js";
 export * from "./stock.js";
 export * from "./similarity.js";
 export * from "./identity.js";

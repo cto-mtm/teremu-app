@@ -103,6 +103,12 @@ const es = {
     buy: 'comprar {qty} {unit}',
     inStock: 'cubierto',
   },
+  order: {
+    preview: 'Ver el mensaje',
+    addContact: 'Añadir contacto',
+    suggested: 'Pedido sugerido',
+    suggestedDesc: 'Lo que toca pedir a este proveedor según tus ventas. Teremu no lo envía: lo mandas tú desde tu correo o WhatsApp.',
+  },
   grocery: {
     cta: 'Lista de compra',
     title: 'Lista de compra',
@@ -229,6 +235,12 @@ const en: typeof es = {
     row: 'need {required} · have {stock}',
     buy: 'buy {qty} {unit}',
     inStock: 'covered',
+  },
+  order: {
+    preview: 'See the message',
+    addContact: 'Add a contact',
+    suggested: 'Suggested order',
+    suggestedDesc: 'What to order from this vendor at your current sales. Teremu does not send it: you send it from your own email or WhatsApp.',
   },
   grocery: {
     cta: 'Grocery list',

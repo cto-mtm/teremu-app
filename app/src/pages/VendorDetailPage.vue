@@ -6,8 +6,9 @@ import { ref } from 'vue'
 import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
-import { sameTaxId, taxIdLooksValid } from '@teremu/shared'
+import { sameTaxId, taxIdLooksValid, vendorKey } from '@teremu/shared'
 import { useTaxIdLabel } from '../composables/useTaxIdLabel'
+import { useGrocery } from '../composables/useGrocery'
 import {
   vendorExpensesFor,
   vendorInvoicesFor,
@@ -19,6 +20,7 @@ import { useRange } from '../composables/useRange'
 import MiniBars from '../components/MiniBars.vue'
 import RangeTabs from '../components/RangeTabs.vue'
 import BaseButton from '../components/BaseButton.vue'
+import VendorOrder from '../components/VendorOrder.vue'
 import AppIcon from '../components/AppIcon.vue'
 
 /** One vendor: every invoice they sent and every ingredient they supply. */
@@ -39,6 +41,12 @@ const trendTitles = computed(() => trend.value.map((v, i) => `${bucketLabel(i)} 
 
 // ── Ordering contact (email for orders, phone for WhatsApp) ─────
 const auth = useAuthStore()
+// What the grocery list would order from this vendor now (same rows as the Pantry sheet).
+const { byVendor: groceryByVendor } = useGrocery()
+const orderRows = computed(() => {
+  const rows = groceryByVendor.value.find((g) => g.vendor && vendorKey(g.vendor) === key.value)?.rows ?? []
+  return rows.some((r) => r.suggestedQty > 0) ? rows : []
+})
 const contact = computed(() => kitchen.vendorContacts.find((c) => c.vendorKey === key.value))
 const contactEmail = ref('')
 const contactPhone = ref('')
@@ -143,6 +151,13 @@ const supplied = computed(() => vendorSuppliedLines(invoices.value))
         <p v-else class="text-xs text-smoke">{{ t('range.empty') }}</p>
       </div>
     </template>
+
+    <!-- What to order from them now (the grocery list's lines), with the ways to send it -->
+    <div v-if="orderRows.length" class="card space-y-2" data-testid="vendor-suggested-order">
+      <div class="text-sm font-semibold">{{ t('pantry.order.suggested') }}</div>
+      <p class="text-xs text-smoke">{{ t('pantry.order.suggestedDesc') }}</p>
+      <VendorOrder :vendor="summary.name" :rows="orderRows" :heading="false" />
+    </div>
 
     <!-- Ordering contact: feeds the grocery list's send buttons -->
     <div v-if="auth.can('pantry', 'edit')" class="card space-y-2">

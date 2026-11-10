@@ -12,6 +12,7 @@ import { getAppHelp } from "./code/appHelp.js";
 import { getRestaurantListing } from "./code/listing.js";
 import { ingredientsByCategory } from "./code/byCategory.js";
 import { taxSummary } from "./code/taxSummary.js";
+import { lowStock } from "./code/groceryTools.js";
 import { foodBeverageCost } from "./code/foodBeverage.js";
 
 /**
@@ -124,6 +125,22 @@ export const VendorRow = z.object({
   phone: z.string().nullable().meta(card({ label: { es: "Teléfono", en: "Phone" } })),
 });
 export type VendorRowT = z.infer<typeof VendorRow>;
+
+/** Ingredients about to run out (getLowStock): the Pantry grocery sheet's rows.
+ *  Days of stock and a quantity to order only; never the sales behind them.
+ *  With `vendor`, only theirs, and the first row says whether a contact is saved. */
+export const LowStockRow = z.object({
+  id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "ingredient" })),
+  name: z.string().max(60).meta(card({ label: { es: "Ingrediente", en: "Ingredient" } })),
+  stock: z.number().meta(card({ label: { es: "Stock", en: "Stock" }, format: "number" })),
+  unit: z.string().meta(card({ label: { es: "Unidad", en: "Unit" } })),
+  daysLeft: z.number().meta(card({ label: { es: "Días que quedan", en: "Days left" }, format: "number" })),
+  suggestedQty: z.number().meta(card({ label: { es: "Pedir", en: "Order" }, format: "number" })),
+  vendor: z.string().max(40).nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  hasEmail: z.boolean().optional().describe("With `vendor`, first row: an email is saved for them").meta(card({ hidden: true })),
+  hasPhone: z.boolean().optional().describe("With `vendor`, first row: a phone is saved for them").meta(card({ hidden: true })),
+});
+export type LowStockRowT = z.infer<typeof LowStockRow>;
 
 /** How much data the restaurant has (getCounts): one row of totals. */
 export const CountsRow = z.object({
@@ -408,7 +425,7 @@ export const tools: ToolRow[] = [
     name: "getInvoiceLineItems",
     label: { es: "Líneas de factura", en: "Invoice lines" },
     description:
-      "The line items of one approved invoice (its id from getRecentInvoices): what was bought, quantity and base-currency unit price and total. Use to answer 'what was on that invoice' or an ingredient's price on a specific bill.",
+      "Line items of one approved invoice (id from getRecentInvoices): what was bought, quantity, base-currency unit price and total.",
     permission: "triage:read",
     input: z.object({ id: z.string().describe("Invoice id from getRecentInvoices") }),
     output: z.array(InvoiceLineRow),
@@ -452,7 +469,7 @@ export const tools: ToolRow[] = [
     name: "getVendors",
     label: { es: "Proveedores", en: "Vendors" },
     description:
-      "Vendors (proveedores) derived from approved invoices: total spend, number of deliveries, last order date and contact. By vendor name, or the top vendors by spend. Excludes non-food expense bills.",
+      "Vendors from approved invoices: spend, deliveries, last order date, contact. By name or top by spend; excludes non-food expense bills.",
     permission: "vendors:read",
     input: z.object({
       name: z.string().min(2).max(80).optional().describe("Part of a vendor name; omit for the top vendors"),
@@ -462,11 +479,29 @@ export const tools: ToolRow[] = [
     execute: vendors,
   },
   {
+    // Code: stock against the usage rate of recent sales, through the SAME
+    // @teremu/shared groceryList the Pantry's sheet and banner use. With
+    // `vendor` it is one vendor's order; Teremu sends nothing (the owner sends it from the sheet).
+    kind: "code",
+    name: "getLowStock",
+    label: { es: "Lo que se acaba", en: "Running low" },
+    description:
+      "Ingredients running out soon at current sales: days left and how much to order. With `vendor`, the lines to order from them and whether their email/phone is saved.",
+    permission: "pantry:read",
+    input: z.object({
+      withinDays: z.number().int().min(1).max(14).default(7),
+      limit: z.number().int().min(1).max(30).default(15),
+      vendor: z.string().min(2).max(80).optional(),
+    }),
+    output: z.array(LowStockRow),
+    execute: lowStock,
+  },
+  {
     kind: "code",
     name: "getCounts",
     label: { es: "Tus datos en Teremu", en: "Your Teremu data" },
     description:
-      "How much data this restaurant has: approved invoices scanned so far, invoices waiting in triage, active dishes, ingredients. Use for 'how many invoices have I seen', 'how many are pending'.",
+      "How much data the restaurant has: approved invoices, invoices waiting in triage, active dishes, ingredients.",
     permission: "triage:read",
     input: z.object({}),
     output: z.array(CountsRow),
@@ -477,7 +512,7 @@ export const tools: ToolRow[] = [
     name: "getAppHelp",
     label: { es: "Cómo funciona Teremu", en: "How Teremu works" },
     description:
-      "How Teremu itself works: what a screen or feature does and where to find it. Use for 'what can you do', 'how does X work', 'where do I …', and plan/billing/account questions. Static product help, not restaurant data.",
+      "How Teremu itself works: what a screen or feature does and where it is. For 'what can you do', 'how does X work', 'where do I' and plan/billing/account questions.",
     permission: "app:read",
     input: z.object({
       topic: z.string().min(2).max(60).optional().describe("A screen or feature (e.g. 'grocery list', 'tax', 'team'); omit for an overview"),

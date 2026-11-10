@@ -38,6 +38,8 @@ export const script: MockScript = {
   "comida desde 2020": [toolCall("getFoodBeverageCost", { from: "2020-01-01" }), text("Costo de comida desde 2020, hasta donde llega tu plan.")],
   "lineas del ticket": [toolCall("getInvoiceLineItems", { id: "ticket-bruto" }), text("Estas son las líneas del ticket, en neto.")],
   "bebida del trimestre": [toolCall("getFoodBeverageCost", { range: "quarter" }), text("Costo de bebida del trimestre, como en el Panel.")],
+  "que se me acaba": [toolCall("getLowStock", { withinDays: 7, limit: 15 }), text("Esto se te acaba pronto, por los dias de stock que quedan.")],
+  "pedido a pescados": [toolCall("getLowStock", { withinDays: 7, limit: 15, vendor: "Pescados Paco" }), text("Este es el pedido para Pescados Paco; lo envias desde la lista de compra.")],
   proveedores: [toolCall("getVendors", { limit: 10 }), text("Estos son tus proveedores por gasto total.")],
   "cuanto llevo": [toolCall("getCounts", {}), text("Esto es lo que llevas registrado.")],
   "escaneos me quedan": [text("Te quedan escaneos este mes según tu plan — mira el dato de arriba; al agotarlos, sube de plan en Ajustes.")],

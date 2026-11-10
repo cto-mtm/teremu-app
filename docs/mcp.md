@@ -102,6 +102,7 @@ decision does not block step 1 of the rollout.
 | `getFoodBeverageCost` | yes | `finance:read`; food cost % and beverage % over a range or dates (≤ 366 days, `cappedFrom`, `truncated`), through `@teremu/shared` `reconcile.ts` / `spend.ts` — the Pulse cards' functions, delivery-date consolidation included |
 | `getVendors` | yes | |
 | `getCounts` | yes | |
+| `getLowStock` | yes | `pantry:read`; the Pantry grocery sheet's rows (`groceryList` in `@teremu/shared`): days of stock left and a quantity to order, never the sales behind them; with `vendor`, that vendor's order lines and whether an email / phone is saved (the address stays on the server) |
 | `getAppHelp` | yes | static help; answers "how do I upload" too, and its upload entry carries the `/scan` URL so a member without `scan:write` still gets the link |
 | `getRevenue`, `getExpenses` | yes | `finance:read` |
 | (payslips) | — | a `payslip` document (#16) carries figures only (period, employees, gross, net, employer cost) and no lines or vendor; invoice rows, `search` and `fetch` must expose those figures and nothing else — never its page image |
