@@ -7,12 +7,11 @@ import { useAuthStore } from '../stores/auth'
 import { isGroupNode, spendTree, type SpendNode } from '../lib/domain'
 import { useRange } from '../composables/useRange'
 import type { Invoice } from '../lib/types'
-import { CHART_COLORS, CHART_REST_COLOR } from '../lib/palette'
-import PieChart, { type PieSlice } from './PieChart.vue'
+import PieBreakdown, { type BreakdownRow } from './PieBreakdown.vue'
 import AppIcon from './AppIcon.vue'
 
 /**
- * Dashboard → Categories tab: hierarchical spend pie with breadcrumbs.
+ * Dashboard → top of Overview: hierarchical spend pie with breadcrumbs.
  * Drill path: everything → Food / Beverage / Supplies (categoryGroup,
  * #12) or an expense tag → category → subcategory → ingredient. Leaves
  * deep-link into Pantry / Vendors.
@@ -21,8 +20,6 @@ const { t, n } = useI18n()
 const router = useRouter()
 const kitchen = useKitchenStore()
 const auth = useAuthStore()
-
-const MAX_SLICES = 9
 
 /** docs: the dashboard's breakdown set (`realtimeSpend().breakdownDocs`
  * — every factura with its lines whole, plus the approved albaranes no
@@ -89,51 +86,15 @@ function jumpTo(depth: number): void {
   path.value = path.value.slice(0, depth)
 }
 
-interface Row {
-  key: string
-  label: string
-  total: number
-  share: number
-  color: string
-  clickable: boolean
-  drills: boolean
-}
-
-const rows = computed<Row[]>(() => {
-  const kids = current.value.children
-  const total = current.value.total || 1
-  return kids.map((c, i) => ({
+const rows = computed<BreakdownRow[]>(() =>
+  current.value.children.map((c) => ({
     key: c.key,
     label: nodeLabel(c),
-    total: c.total,
-    share: c.total / total,
-    color: i < MAX_SLICES ? CHART_COLORS[i % CHART_COLORS.length] : CHART_REST_COLOR,
+    value: c.total,
     clickable: target(c) != null,
     drills: target(c) === 'drill',
-  }))
-})
-
-// Top slices + one aggregated tail slice so the pie stays readable.
-const slices = computed<PieSlice[]>(() => {
-  const top = rows.value.slice(0, MAX_SLICES).map((r) => ({
-    key: r.key,
-    label: r.label,
-    value: r.total,
-    color: r.color,
-    clickable: r.clickable,
-  }))
-  const rest = rows.value.slice(MAX_SLICES)
-  if (rest.length > 0) {
-    top.push({
-      key: '__rest',
-      label: t('pulse.drill.rest', { n: rest.length }),
-      value: rest.reduce((s, x) => s + x.total, 0),
-      color: CHART_REST_COLOR,
-      clickable: false,
-    })
-  }
-  return top
-})
+  })),
+)
 </script>
 
 <template>
@@ -161,46 +122,18 @@ const slices = computed<PieSlice[]>(() => {
         </template>
       </nav>
 
+      <!-- The ranked list doubles as the legend and reaches the tail
+           slices the pie aggregates away -->
       <Transition name="fade" mode="out-in">
-        <div :key="trail.length + ':' + current.key" class="grid items-center gap-4 md:grid-cols-2">
-          <PieChart
-            :slices="slices"
-            :center-value="n(current.total, 'currency')"
-            :center-label="nodeLabel(current)"
-            :aria-label="t('pulse.drill.title') + ' · ' + nodeLabel(current)"
-            @select="open"
-          />
-
-          <!-- Ranked list: doubles as the legend and reaches the tail
-               slices the pie aggregates away -->
-          <div class="space-y-2">
-            <component
-              :is="row.clickable ? 'button' : 'div'"
-              v-for="row in rows"
-              :key="row.key"
-              class="block w-full text-left"
-              :class="row.clickable ? 'group cursor-pointer' : ''"
-              @click="row.clickable && open(row.key)"
-            >
-              <div class="mb-0.5 flex items-center justify-between gap-2 text-xs">
-                <span class="flex min-w-0 items-center gap-1.5">
-                  <span class="h-2 w-2 shrink-0 rounded-full" :style="{ background: row.color }" />
-                  <span class="truncate font-medium group-hover:text-ember-700">{{ row.label }}</span>
-                  <AppIcon v-if="row.drills" name="chevron-right" class="h-4 w-4 shrink-0 text-gray-300 group-hover:text-ember-700" />
-                </span>
-                <span class="shrink-0 text-smoke">
-                  {{ n(row.total, 'currency') }} · {{ n(row.share, 'percent') }}
-                </span>
-              </div>
-              <div class="h-1.5 rounded-full bg-gray-100">
-                <div
-                  class="h-1.5 rounded-full"
-                  :style="{ width: Math.max(2, row.share * 100) + '%', background: row.color }"
-                />
-              </div>
-            </component>
-          </div>
-        </div>
+        <PieBreakdown
+          :key="trail.length + ':' + current.key"
+          :rows="rows"
+          :total="current.total"
+          :center-value="n(current.total, 'currency')"
+          :center-label="nodeLabel(current)"
+          :label="t('pulse.drill.title') + ' · ' + nodeLabel(current)"
+          @select="open"
+        />
       </Transition>
     </template>
   </div>

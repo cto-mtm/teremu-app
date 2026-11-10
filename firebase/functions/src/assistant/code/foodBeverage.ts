@@ -39,7 +39,7 @@ import { costingSettings, historyDays, loadIngredients, loadMenuItems, num, roun
  * - beverage % = `beverageCost` over `breakdownDocs` (net drinks spend by
  *   `categoryGroup`, ÷ drinks sales when the POS tagged drink dishes, else
  *   ÷ all revenue), as Pulse's Beverage card; the food / supplies groups
- *   walk the same set (`eachSpendLine`), as the Categories tab.
+ *   walk the same set (`eachSpendLine`), as Pulse's category pie.
  *
  * Net of tax and discount, base currency, credit memos negative, expense
  * bills and non-purchase types out — all inside those functions.
@@ -171,7 +171,7 @@ export async function foodBeverageCost(input: FoodBeverageInput, ctx: AssistantC
   for (const inv of seriesDocs) {
     if (isFoodInvoice(inv) && bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt)) >= 0) purchases += foodSpend(inv);
   }
-  // Groups: the Categories tab's walk over breakdownDocs, each category
+  // Groups: the category pie's walk over breakdownDocs, each category
   // clamped at 0 as the drilldown does.
   const byCategory = new Map<Category, number>();
   eachSpendLine(win, breakdownDocs, ingredients, (_line, amount, category) =>

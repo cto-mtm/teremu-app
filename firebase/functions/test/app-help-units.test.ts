@@ -13,7 +13,7 @@ const CAP = 8_000;
 // a help row pointing anywhere else would open nothing.
 const SCREENS = ["pulse", "scan", "import", "triage", "menu", "pantry", "vendors", "settings", "pricing", "setup"];
 const SHEETS = ["grocery", "plan", "add-ingredient", "revenue", "expense", "menu-scan", "new-dish", "new-prep"];
-const TABS = ["categories", "providers", "preps"];
+const TABS = ["providers", "preps"];
 const CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team"];
 
 describe("getAppHelp", () => {

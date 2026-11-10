@@ -658,7 +658,7 @@ export const tools: ToolRow[] = [
     input: z.object({
       screen: z.enum(["pulse", "scan", "import", "triage", "menu", "pantry", "vendors", "settings", "pricing", "setup"]),
       sheet: z.enum(["grocery", "plan", "add-ingredient", "revenue", "expense", "menu-scan", "new-dish", "new-prep"]).optional(),
-      tab: z.enum(["categories", "providers", "preps"]).optional(),
+      tab: z.enum(["providers", "preps"]).optional(),
       card: settingsCardSchema.optional(),
     }),
     to: "screen",

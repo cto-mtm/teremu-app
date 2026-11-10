@@ -56,10 +56,9 @@ const laborRate = computed(() => auth.profile?.laborRatePerHour ?? 0)
 // must not pay the auth guard, the scroll reset, or a full-page
 // startViewTransition snapshot. The URL still mirrors the tab for deep
 // links — read once on load, written back via history.replaceState.
-type Tab = 'overview' | 'categories' | 'providers'
-const tabs = computed<Tab[]>(() =>
-  auth.can('vendors') ? ['overview', 'categories', 'providers'] : ['overview', 'categories'],
-)
+// The category pie heads Overview; any other `?tab=` lands there too.
+type Tab = 'overview' | 'providers'
+const tabs = computed<Tab[]>(() => (auth.can('vendors') ? ['overview', 'providers'] : ['overview']))
 const initialTab = route.query.tab as Tab
 const tab = ref<Tab>(tabs.value.includes(initialTab) ? initialTab : 'overview')
 // A tab arriving by query while mounted (the assistant's openScreen handoff
@@ -70,9 +69,9 @@ watch(
     if (typeof v === 'string' && tabs.value.includes(v as Tab)) tab.value = v as Tab
   },
 )
-// Panels lazy-mount on first visit and stay alive (v-show) afterwards,
-// so the drill position and computed caches survive tab switches.
-const seen = ref<Record<Tab, boolean>>({ overview: true, categories: false, providers: false })
+// Providers lazy-mounts on first visit and stays alive (v-show) after,
+// so the expanded card and computed caches survive tab switches.
+const seen = ref<Record<Tab, boolean>>({ overview: true, providers: false })
 watch(
   tab,
   (v) => {
@@ -91,7 +90,7 @@ watch(
 // keep their own week while the factura keeps only what they do not
 // explain. The breakdowns (Top ingredients, Categories) use the full
 // factura lines plus the pending notes, so no line is ever lost to the
-// re-dating; reconciliation runs once here and the Categories panel is
+// re-dating; reconciliation runs once here and the category pie is
 // handed its documents. Price history & alerts stay on facturas —
 // albarán prices are estimates, not payments — and so do the vendor
 // pages.
@@ -145,7 +144,7 @@ const fcRange = computed(() => {
 // date, a covered factura's lines swapped for its albaranes), while
 // beverage needs categorised lines, so it sums `breakdownDocs` (billed
 // goods by FACTURA date, pending albaranes by delivery) — the same set as
-// the Categories tab, whose Beverage slice it equals. Over a range they
+// the category pie, whose Beverage slice it equals. Over a range they
 // differ only by deliveries billed across its edge. Revenue is drinks
 // sales when the POS tagged drink dishes, else the range's total.
 const bevCost = computed(() =>
@@ -507,8 +506,8 @@ watch(showExpense, (open) => {
     <!-- The statement month's reconciliation counts, once a bank account exists -->
     <BankCard :key="auth.profile?.restaurantId" />
 
-    <!-- Tab strip: Overview / Categories / Providers -->
-    <div class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">
+    <!-- Tab strip: Overview / Providers -->
+    <div v-if="tabs.length > 1" class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">
       <button
         v-for="tb in tabs"
         :key="tb"
@@ -530,14 +529,15 @@ watch(showExpense, (open) => {
 
     <template v-else>
 
-    <!-- Categories: hierarchical spend pie with breadcrumb drill-down -->
-    <SpendDrilldown v-if="seen.categories" v-show="tab === 'categories'" :docs="realtime.breakdownDocs" />
-
     <!-- Providers: the whole vendor directory inline -->
-    <ProvidersPanel v-if="seen.providers" v-show="tab === 'providers'" />
+    <ProvidersPanel v-if="seen.providers" v-show="tab === 'providers'" data-testid="pulse-providers" />
 
     <!-- Overview -->
     <div v-show="tab === 'overview'" class="space-y-4">
+
+    <!-- Spend by category: hierarchical pie with breadcrumb drill-down,
+         the first thing the dashboard shows -->
+    <SpendDrilldown :docs="realtime.breakdownDocs" />
 
     <!-- Stat cards -->
     <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -807,9 +807,6 @@ watch(showExpense, (open) => {
         </div>
       </div>
     </div>
-
-    <!-- Spend by category moved to the Categories tab (richer: a
-         drillable pie with subcategories and breadcrumbs) -->
 
     <!-- Recent entries: revenue + expenses, editable -->
     <div v-if="entries.length" class="card p-0">

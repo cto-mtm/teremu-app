@@ -17,6 +17,7 @@ import {
 } from '../lib/domain'
 import { useRange } from '../composables/useRange'
 import MiniBars from './MiniBars.vue'
+import PieBreakdown, { type BreakdownRow } from './PieBreakdown.vue'
 import PageLoader from './PageLoader.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -25,6 +26,9 @@ import AppIcon from './AppIcon.vue'
  * card expanding to the info that used to need a navigation — weekly
  * spend, ordering contact, supplied ingredients, latest invoices.
  * Everything derives from collections the dashboard already fetched.
+ * Spend, receipt counts and the pie follow Pulse's range tabs (#9),
+ * which sit above this panel; a vendor with nothing in the range drops
+ * out of the list.
  */
 const { t, n, d } = useI18n()
 const invoicesStore = useInvoicesStore()
@@ -33,7 +37,19 @@ const kitchen = useKitchenStore()
 const search = ref('')
 const sortBy = ref<'spend' | 'name' | 'recent'>('spend')
 
-const all = computed(() => vendorSummaries(invoicesStore.invoices, kitchen.expenses))
+const { window: win, ticks, period } = useRange()
+// All-time: only to tell "no vendors yet" from "none in this range".
+const hasAny = computed(() => vendorSummaries(invoicesStore.invoices, kitchen.expenses).length > 0)
+const all = computed(() => vendorSummaries(invoicesStore.invoices, kitchen.expenses, win.value))
+const rangeTotal = computed(() => all.value.reduce((s, v) => s + v.totalSpend, 0))
+
+// ── Spend share pie: the top vendors and one tail slice; the cards
+// below list every vendor, so the legend lists only the slices ──────
+const pieRows = computed<BreakdownRow[]>(() =>
+  all.value
+    .filter((v) => v.totalSpend > 0)
+    .map((v) => ({ key: v.key, label: v.name, value: v.totalSpend, clickable: true })),
+)
 
 const vendors = computed(() => {
   const q = normalizeName(search.value)
@@ -53,6 +69,15 @@ function toggle(key: string): void {
   expandedKey.value = expandedKey.value === key ? null : key
 }
 
+/** A slice or legend row opens that vendor's card in the list below. */
+function focusVendor(key: string): void {
+  search.value = ''
+  expandedKey.value = key
+  requestAnimationFrame(() =>
+    document.getElementById(`provider-${key}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+  )
+}
+
 // ── Detail data for the one expanded card (shared domain helpers —
 // the vendor page derives the same views, so they can never drift) ─
 const contact = computed(() =>
@@ -62,8 +87,6 @@ const vendorInvoices = computed(() =>
   expandedKey.value ? vendorInvoicesFor(invoicesStore.invoices, expandedKey.value) : [],
 )
 // Fed the pre-filtered list — no second full scan of the collection.
-// Buckets follow Pulse's range tabs (#9), which sit above this panel.
-const { window: win, ticks } = useRange()
 const weekly = computed(() =>
   expandedKey.value ? vendorSpendTotals(win.value, vendorInvoices.value, expandedKey.value) : [],
 )
@@ -82,12 +105,33 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
 
 <template>
   <div class="space-y-3">
-    <PageLoader v-if="!invoicesStore.loaded && all.length === 0" :cards="0" :lines="5" />
-    <div v-else-if="all.length === 0" class="card py-10 text-center text-sm text-smoke">
+    <PageLoader v-if="!invoicesStore.loaded && !hasAny" :cards="0" :lines="5" />
+    <div v-else-if="!hasAny" class="card py-10 text-center text-sm text-smoke">
       {{ t('vendors.empty') }}
+    </div>
+    <div v-else-if="all.length === 0" class="card py-10 text-center text-sm text-smoke">
+      {{ t('pulse.providers.emptyRange', { period }) }}
     </div>
 
     <template v-else>
+      <!-- Spend share by vendor over the range: tap a slice to open its card -->
+      <div v-if="rangeTotal > 0" class="card">
+        <div class="mb-1 flex items-center justify-between text-sm">
+          <span class="font-semibold">{{ t('pulse.providers.pieTitle') }}</span>
+          <span class="text-[11px] text-smoke">{{ period }}</span>
+        </div>
+        <PieBreakdown
+          :rows="pieRows"
+          :total="rangeTotal"
+          :max-slices="7"
+          :list-all="false"
+          :center-value="n(rangeTotal, 'currency')"
+          :center-label="t('pulse.providers.pieCenter', { n: all.length }, all.length)"
+          :label="t('pulse.providers.pieTitle')"
+          @select="focusVendor"
+        />
+      </div>
+
       <div class="flex flex-wrap gap-2">
         <input v-model="search" class="input min-w-40 flex-1" :placeholder="t('common.filter.search')" />
         <select v-model="sortBy" class="input w-auto">
@@ -101,7 +145,7 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
         {{ t('common.filter.noResults') }}
       </div>
 
-      <div v-for="v in vendors" :key="v.key" class="card">
+      <div v-for="v in vendors" :id="`provider-${v.key}`" :key="v.key" class="card scroll-mt-4">
         <!-- Header row: always visible, toggles the detail -->
         <button
           class="flex w-full items-center justify-between gap-3 text-left"
@@ -123,7 +167,7 @@ const waLink = (phone: string): string => whatsappLink(phone, auth.profile?.coun
           <div class="flex shrink-0 items-center gap-3">
             <div class="text-right">
               <div class="font-bold">{{ n(v.totalSpend, 'currency') }}</div>
-              <div class="text-[11px] text-smoke">{{ t('vendors.totalSpend') }}</div>
+              <div class="text-[11px] text-smoke">{{ period }}</div>
             </div>
             <AppIcon
               name="chevron-down"

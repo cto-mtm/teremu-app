@@ -20,7 +20,9 @@ import {
   recipeSuggestions,
   suggestIngredients,
   unusedIngredients,
+  vendorSummaries,
 } from './domain'
+import { rangeWindow } from './range'
 import type { Ingredient, Invoice, MenuItem } from './types'
 
 // domain.ts is the client-side math behind Pulse, Menu and Pantry. The
@@ -591,5 +593,34 @@ describe('taxes on purchase documents (docs/client-feedback-2026-11-plan.md #7)'
 
   it('a document with no lines falls back to its subtotal, then its total', () => {
     expect(foodSpend(inv({ lineItems: [], subtotal: 80, total: 88 }))).toBe(80)
+  })
+})
+
+describe('vendorSummaries over a range', () => {
+  // The dashboard's Providers tab follows the range tabs; the Vendors page
+  // (no window) stays all-time.
+  const win = rangeWindow('4w', '2026-05-31')
+  const docs = [
+    inv({ vendorName: 'Acme Produce', invoiceDate: '2026-05-20', total: 100 }),
+    inv({ vendorName: 'Acme Produce', invoiceDate: '2026-01-10', total: 400 }),
+    inv({ vendorName: 'Old Fish Co', invoiceDate: '2026-01-12', total: 50 }),
+  ]
+  const expenses = [
+    { id: 'e1', date: '2026-05-25', amount: 30, tag: 'Hosting', vendorName: 'Web Host' },
+    { id: 'e2', date: '2026-02-01', amount: 80, tag: 'Hosting', vendorName: 'Web Host' },
+  ] as Parameters<typeof vendorSummaries>[1]
+
+  it('counts only documents inside the window and drops vendors with none', () => {
+    const ranged = vendorSummaries(docs, expenses, win)
+    expect(ranged.map((v) => [v.name, v.totalSpend, v.invoiceCount])).toEqual([
+      ['Acme Produce', foodSpend(docs[0]), 1],
+      ['Web Host', 30, 1],
+    ])
+  })
+
+  it('stays all-time without a window', () => {
+    const all = vendorSummaries(docs, expenses)
+    expect(all.map((v) => v.name).sort()).toEqual(['Acme Produce', 'Old Fish Co', 'Web Host'])
+    expect(all.find((v) => v.name === 'Web Host')?.totalSpend).toBe(110)
   })
 })

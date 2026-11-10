@@ -171,10 +171,14 @@ export interface VendorSummary {
  * Vendor directory merged from BOTH sources: food vendors come from
  * approved invoices, service payees (photographer, hosting…) come from
  * expenses with a vendorName. Tags are derived, never hand-maintained.
+ * With `win`, only documents inside the range count, and a vendor with
+ * nothing in it is left out (the dashboard's Providers tab follows the
+ * range tabs; the Vendors page stays all-time).
  */
 export function vendorSummaries(
   invoices: Invoice[],
   expenses: ExpenseEntry[] = [],
+  win?: RangeWindow,
 ): VendorSummary[] {
   type Acc = Omit<VendorSummary, 'categories' | 'tags'> & {
     cats: Set<Category>
@@ -192,6 +196,7 @@ export function vendorSummaries(
 
   for (const inv of invoices) {
     if (!isFoodInvoice(inv) || !inv.vendorName) continue
+    if (win && bucketIndex(win, docDay(win, inv.invoiceDate, inv.createdAt)) < 0) continue
     const key = vendorKey(inv.vendorName)
     if (!key) continue
     const v = acc(key, inv.vendorName)
@@ -205,6 +210,7 @@ export function vendorSummaries(
 
   for (const e of expenses) {
     if (!e.vendorName) continue
+    if (win && bucketIndex(win, e.date) < 0) continue
     const key = vendorKey(e.vendorName)
     if (!key) continue
     const v = acc(key, e.vendorName)
@@ -743,7 +749,7 @@ export function costBreakdown(
     .sort((a, b) => b.cost - a.cost)
 }
 
-// ── Spend drill-down (Dashboard → Categories tab) ───────────────────
+// ── Spend drill-down (Dashboard → Overview category pie) ───────────────────
 
 export type SpendNodeKind =
   | 'root'

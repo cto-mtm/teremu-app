@@ -2,7 +2,6 @@ const es = {
   title: 'Panel de control',
   tabs: {
     overview: 'Resumen',
-    categories: 'Categorías',
     providers: 'Proveedores',
   },
   drill: {
@@ -22,6 +21,9 @@ const es = {
   providers: {
     noContact: 'Sin contacto guardado — añádelo en la página del proveedor.',
     openPage: 'Ver página completa',
+    pieTitle: 'Gasto por proveedor',
+    pieCenter: '{n} proveedor | {n} proveedores',
+    emptyRange: 'Sin compras a proveedores · {period}',
   },
   // Purchase tax card (docs/client-feedback-2026-11-plan.md #7).
   taxes: {
@@ -194,7 +196,6 @@ const en: typeof es = {
   title: 'Dashboard',
   tabs: {
     overview: 'Overview',
-    categories: 'Categories',
     providers: 'Providers',
   },
   drill: {
@@ -213,6 +214,9 @@ const en: typeof es = {
   providers: {
     noContact: 'No contact saved — add it on the vendor page.',
     openPage: 'Open full page',
+    pieTitle: 'Spend by vendor',
+    pieCenter: '{n} vendor | {n} vendors',
+    emptyRange: 'No vendor purchases · {period}',
   },
   taxes: {
     title: {

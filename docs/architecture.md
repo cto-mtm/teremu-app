@@ -29,7 +29,7 @@ The entire stack runs offline in the **Firebase Emulator Suite** under the `demo
 3. **Triage**: the app lists `needs_review` invoices; approving one (`PUT /invoices/:id/approve`) rolls each ingredient's price (`prev ← last, last ← new`) and adds purchased qty to the Theoretical Pantry — one atomic batch.
 4. **Margins**: menu items store recipes (ingredient + qty per plate); plate cost is computed from the rolling `lastUnitPrice`, client-side, live.
 5. **Pantry**: theoretical qty = purchases − sales. `POST /revenue` (with optional dishes-sold counts) depletes it via recipes; `PUT /ingredients/:id/count` overwrites with a physical count (monthly true-up).
-6. **Dashboard** (route name `pulse`): the home page derives the weekly expenses-vs-revenue series and alerts (≥5% vendor price moves, dishes under target margin) from the fetched collections. Three tabs: Overview (charts + alerts), Categories (hierarchical spend drill-down), Providers (the vendor directory inline).
+6. **Dashboard** (route name `pulse`): the home page derives the weekly expenses-vs-revenue series and alerts (≥5% vendor price moves, dishes under target margin) from the fetched collections. Two tabs: Overview (the hierarchical spend-by-category drill-down first, then the charts + alerts) and Providers (a spend-by-vendor pie over the selected range above the vendors with spend in it, inline). Both share-of-spend pies render through `PieBreakdown.vue`.
 
 Navigation animations run through the View Transitions wrapper in the router with automatic degradation (see `docs/animations.md`); all user-facing strings flow through vue-i18n (see `docs/i18n.md`).
 
