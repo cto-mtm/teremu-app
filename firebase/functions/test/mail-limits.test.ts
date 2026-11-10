@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
-import { MAIL_DAILY_CAP_INVITES_PER_RECIPIENT, MAIL_DAILY_CAP_ORDERS_PER_SUPPLIER, MAIL_DAILY_CAP_PER_USER, mailKeyHash } from "../src/mail";
+import { MAIL_DAILY_CAP_INVITES_PER_RECIPIENT, MAIL_DAILY_CAP_PER_USER, mailKeyHash } from "../src/mail";
 import { MAX_FREE_LOCATIONS_PER_OWNER, PLAN_LIMITS } from "../src/plan";
 import { emailKey } from "../src/tenancy";
 import { clearFirestore, col, del, makeOwner, post, setPlan, uniqueId, type Owner } from "./helpers";
@@ -20,88 +20,56 @@ const newOwner = (): Promise<Owner & { uid: string }> => {
   return makeOwner({ uid, email: `${uid}@example.com` }).then((o) => ({ ...o, uid }));
 };
 
-async function seedSupplier(rid: string, email: string): Promise<string> {
-  const vendorKey = "acme";
-  await col(rid, "vendorContacts").doc(vendorKey).set({ name: "Acme", email, phone: null });
-  return vendorKey;
-}
-
-const order = (owner: Owner, vendorKey: string) =>
-  post("/orders", owner.token, { vendorKey, vendorName: "Acme", lines: [{ name: "Flour", qty: 2, unit: "kg" }] }, owner.rid);
-
-const orderCounter = (rid: string, email: string) => db().collection("mailRecipients").doc(`order-${mailKeyHash(rid, email)}`);
 const inviteCounter = (email: string) => db().collection("mailRecipients").doc(`invite-${mailKeyHash(email)}`);
+
+const invite = (owner: Owner, email: string) => post("/members", owner.token, { email, perms: PERMS }, owner.rid);
+const mailed = async (rid: string, email: string) => (await col(rid, "inviteMail").doc(emailKey(email)).get()).exists;
+const freshEmail = () => `invitee-${uniqueId()}@example.com`;
 
 beforeEach(async () => {
   await clearFirestore();
 });
 
-describe("supplier orders find contacts saved before vendor keys dropped legal suffixes (B1)", () => {
-  it("resolves a contact stored under the old suffixed key when the new key has no doc", async () => {
-    const o = await newOwner();
-    // Saved by the pre-B1 app: normalizeName("Acme Foods S.L.").
-    await col(o.rid, "vendorContacts").doc("acme foods sl").set({ name: "Acme Foods S.L.", email: `supplier-${uniqueId()}@example.com`, phone: null });
-    const res = await post("/orders", o.token, { vendorKey: "acme foods", vendorName: "Acme Foods S.L.", lines: [{ name: "Flour", qty: 2, unit: "kg" }] }, o.rid);
-    expect(res.status).toBe(201);
-    // And a vendor with no contact at all is still a clean 400.
-    const none = await post("/orders", o.token, { vendorKey: "nobody", vendorName: "Nobody Inc.", lines: [{ name: "Flour", qty: 2, unit: "kg" }] }, o.rid);
-    expect(none.status).toBe(400);
-  });
-});
-
+// The invite is the mail the shared caps now guard (supplier orders are no
+// longer sent by Teremu): a blocked send never fails the invite itself.
 describe("email abuse caps", () => {
-  it("caps orders per (restaurant, supplier) without blocking other restaurants", async () => {
-    const supplier = `supplier-${uniqueId()}@example.com`;
-    const a = await newOwner();
-    const b = await newOwner();
-    const keyA = await seedSupplier(a.rid, supplier);
-    const keyB = await seedSupplier(b.rid, supplier);
-    await orderCounter(a.rid, supplier).set(counter(MAIL_DAILY_CAP_ORDERS_PER_SUPPLIER));
-
-    const blocked = await order(a, keyA);
-    expect(blocked.status).toBe(429);
-    expect(blocked.body).toMatchObject({ error: "mail_limit", limit: "recipient" });
-
-    // Same supplier, different restaurant: unaffected.
-    const other = await order(b, keyB);
-    expect(other.status).toBe(201);
-  });
-
-  it("sets the restaurant's daily cap by plan (free is low)", async () => {
+  it("sets the restaurant's daily cap by plan", async () => {
     const owner = await newOwner();
-    const vendorKey = await seedSupplier(owner.rid, `supplier-${uniqueId()}@example.com`);
-    await db().collection("restaurants").doc(owner.rid).set(counter(PLAN_LIMITS.free.mailsPerDay), { merge: true });
-
-    const blocked = await order(owner, vendorKey);
-    expect(blocked.status).toBe(429);
-    expect(blocked.body.limit).toBe("restaurant");
-
     await setPlan(owner.rid, "pro");
-    expect((await order(owner, vendorKey)).status).toBe(201);
+    await db().collection("restaurants").doc(owner.rid).set(counter(PLAN_LIMITS.pro.mailsPerDay), { merge: true });
+
+    const blocked = freshEmail();
+    expect((await invite(owner, blocked)).status).toBe(201);
+    expect(await mailed(owner.rid, blocked)).toBe(false);
+
+    await setPlan(owner.rid, "max");
+    const ok = freshEmail();
+    expect((await invite(owner, ok)).status).toBe(201);
+    expect(await mailed(owner.rid, ok)).toBe(true);
   });
 
   it("caps a user across all their locations", async () => {
     const owner = await newOwner();
     await setPlan(owner.rid, "pro");
-    const vendorKey = await seedSupplier(owner.rid, `supplier-${uniqueId()}@example.com`);
     await db().collection("users").doc(owner.uid).set(counter(MAIL_DAILY_CAP_PER_USER), { merge: true });
 
-    const blocked = await order(owner, vendorKey);
-    expect(blocked.status).toBe(429);
-    expect(blocked.body.limit).toBe("user");
+    const blocked = freshEmail();
+    expect((await invite(owner, blocked)).status).toBe(201);
+    expect(await mailed(owner.rid, blocked)).toBe(false);
   });
 
   it("resets counters on a new UTC day and never overruns them", async () => {
     const owner = await newOwner();
-    const supplier = `supplier-${uniqueId()}@example.com`;
-    const vendorKey = await seedSupplier(owner.rid, supplier);
+    await setPlan(owner.rid, "pro");
     await db().collection("users").doc(owner.uid).set(counter(999, "2000-01-01"), { merge: true });
 
-    expect((await order(owner, vendorKey)).status).toBe(201);
+    const email = freshEmail();
+    expect((await invite(owner, email)).status).toBe(201);
+    expect(await mailed(owner.rid, email)).toBe(true);
     const user = await db().collection("users").doc(owner.uid).get();
     expect(user.get("mailDay")).toBe(today());
     expect(user.get("mailCount")).toBe(1);
-    expect((await orderCounter(owner.rid, supplier).get()).get("mailCount")).toBe(1);
+    expect((await inviteCounter(email).get()).get("mailCount")).toBe(1);
   });
 
   it("caps invite emails per address project-wide — the invite itself still saves", async () => {

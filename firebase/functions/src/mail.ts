@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { GoogleAuth } from "google-auth-library";
 import { getFirestore } from "firebase-admin/firestore";
-import { DEFAULT_LOCALE, localeSchema, todayIn, type Locale, type Unit } from "@teremu/shared";
+import { DEFAULT_LOCALE, localeSchema, todayIn, type Locale } from "@teremu/shared";
 import { logger } from "firebase-functions/v2";
 import { PLAN_LIMITS, planOf, type Plan } from "./plan.js";
 
@@ -37,11 +37,11 @@ export interface SendMailInput {
   from?: string;
   fromName?: string; // ≤ 64
   replyTo?: string;
-  unsubscribeTopic?: string; // opt-out-able notifications only, never invites/orders
+  unsubscribeTopic?: string; // opt-out-able notifications only, never invites
 }
 
 /** Small, stable set — the mailer's per-project stats are keyed on it. */
-export type MailKind = "staff-invite" | "supplier-order" | "claim-verify" | "claim-transferred" | "email-quota" | "email-reauth";
+export type MailKind = "staff-invite" | "claim-verify" | "claim-transferred" | "email-quota" | "email-reauth";
 
 export type SendMailResult =
   | { ok: true; mailId: string; duplicate: boolean }
@@ -111,15 +111,14 @@ export function mailAccepted(result: SendMailResult): boolean {
  *  - recipient, split by kind so one can't starve the other:
  *    - invites: project-wide per address, so no number of accounts or
  *      locations can flood one inbox with invites.
- *    - orders: per (restaurant, supplier) pair. A shared counter would
- *      let one tenant (or plain popularity) lock every other restaurant
- *      out of ordering from that supplier — and the email IS the order.
+ *    - listing claims: project-wide per address as well.
  *    Keyed by a hash; no plaintext address is stored.
+ *    (Supplier orders are not sent by Teremu: they go out from the
+ *    owner's own mail app or WhatsApp — docs/assistant-refinement-plan.md.)
  * The caller must not send unless the result is ok.
  */
 export const MAIL_DAILY_CAP_PER_USER = 100;
 export const MAIL_DAILY_CAP_INVITES_PER_RECIPIENT = 5;
-export const MAIL_DAILY_CAP_ORDERS_PER_SUPPLIER = 10;
 export const MAIL_DAILY_CAP_CLAIMS_PER_RECIPIENT = 5;
 
 export type MailQuotaResult = { ok: true } | { ok: false; limit: "restaurant" | "user" | "recipient" };
@@ -130,10 +129,8 @@ export async function consumeMailQuota(rid: string, uid: string, to: string, kin
   const recipient =
     kind === "staff-invite"
       ? { id: `invite-${mailKeyHash(address)}`, cap: MAIL_DAILY_CAP_INVITES_PER_RECIPIENT }
-      : kind === "supplier-order"
-        ? { id: `order-${mailKeyHash(rid, address)}`, cap: MAIL_DAILY_CAP_ORDERS_PER_SUPPLIER }
-        : // Listing claims (docs/restaurant-listing.md): per address, project-wide.
-          { id: `claim-${mailKeyHash(address)}`, cap: MAIL_DAILY_CAP_CLAIMS_PER_RECIPIENT };
+      : // Listing claims (docs/restaurant-listing.md): per address, project-wide.
+        { id: `claim-${mailKeyHash(address)}`, cap: MAIL_DAILY_CAP_CLAIMS_PER_RECIPIENT };
   const counters = [
     { limit: "restaurant", ref: db.collection("restaurants").doc(rid) },
     { limit: "user", ref: db.collection("users").doc(uid) },
@@ -201,13 +198,6 @@ function esc(value: string | number): string {
     .replace(/'/g, "&#39;");
 }
 
-/** Display names end up in a From header — keep them plain and short. */
-export function senderName(restaurantName: string): string {
-  const clean = restaurantName.replace(/["<>\\\r\n]/g, "").trim();
-  const suffix = " · Teremu";
-  return clean ? `${clean.slice(0, 64 - suffix.length)}${suffix}` : "Teremu";
-}
-
 function layout(locale: Locale, bodyHtml: string, footer: string): string {
   return `<!doctype html>
 <html lang="${locale}"><body style="margin:0;padding:0;background:#f6f2ee">
@@ -220,52 +210,6 @@ function layout(locale: Locale, bodyHtml: string, footer: string): string {
 <p style="max-width:600px;margin:12px auto 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#7a6f66">${footer}<br>${esc(POSTAL_ADDRESS)}</p>
 </td></tr></table>
 </body></html>`;
-}
-
-/** Supplier order from the grocery list. */
-export function orderEmail(args: {
-  locale: Locale;
-  vendorName: string;
-  restaurantName: string;
-  replyToEmail: string;
-  lines: { name: string; qty: number; unit: Unit }[];
-  note?: string;
-}): MailContent {
-  const { locale, vendorName, restaurantName, replyToEmail, lines, note } = args;
-  const c = COPY[locale].order;
-  const qty = (l: { qty: number; unit: Unit }) => `${l.qty} ${COPY[locale].unit[l.unit]}`;
-  const rows = lines
-    .map(
-      (l) =>
-        `<tr><td style="padding:6px 16px 6px 0;border-bottom:1px solid #eee4dc">${esc(l.name)}</td>` +
-        `<td style="padding:6px 0;border-bottom:1px solid #eee4dc;white-space:nowrap"><strong>${esc(qty(l))}</strong></td></tr>`,
-    )
-    .join("");
-  const noteText = note?.trim();
-  return {
-    subject: c.subject(restaurantName).slice(0, 200),
-    text: [
-      c.greeting(vendorName),
-      "",
-      c.intro(restaurantName),
-      "",
-      ...lines.map((l) => `- ${l.name}: ${qty(l)}`),
-      ...(noteText ? ["", noteText] : []),
-      "",
-      c.questions(replyToEmail),
-      "",
-      footerText(c.footer),
-    ].join("\n"),
-    html: layout(
-      locale,
-      `<p style="margin:0 0 12px">${c.greeting(esc(vendorName))}</p>
-<p style="margin:0 0 12px">${c.intro(`<strong>${esc(restaurantName)}</strong>`)}</p>
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;font-size:15px">${rows}</table>
-${noteText ? `<p style="margin:0 0 12px;white-space:pre-line">${esc(noteText)}</p>` : ""}
-<p style="margin:0">${c.questions(esc(replyToEmail))}</p>`,
-      c.footer,
-    ),
-  };
 }
 
 /** Invitation to join a restaurant workspace. */
@@ -439,22 +383,9 @@ export function claimTransferredEmail(args: { locale: Locale; placeName: string 
 // Same convention as the app (docs/i18n.md): `es` is the source of
 // truth and `en` is typed against it, so a missing string is a compile
 // error. Interpolating functions receive values already escaped (HTML)
-// or raw (text) — they never escape themselves. Unit labels mirror
-// app/src/i18n/locales/configs/common.ts.
+// or raw (text) — they never escape themselves.
 
 const es = {
-  unit: {
-    kg: "kg", g: "g", L: "L", ml: "ml",
-    lb: "lb", oz: "oz", gal: "gal", qt: "qt", pt: "pinta", floz: "oz líq",
-    each: "unidad", dozen: "docena", case: "caja", box: "caja grande", bunch: "manojo", pack: "paquete", can: "lata",
-  } satisfies Record<Unit, string>,
-  order: {
-    subject: (restaurant: string) => `Pedido de ${restaurant}`,
-    greeting: (vendor: string) => `Hola ${vendor},`,
-    intro: (restaurant: string) => `${restaurant} quiere hacer el siguiente pedido:`,
-    questions: (email: string) => `Para cualquier duda, responde a este correo (${email}).`,
-    footer: "Enviado con Teremu.",
-  },
   invite: {
     subject: (restaurant: string) => `Te invitaron a ${restaurant} en Teremu`,
     greeting: "Hola,",
@@ -499,18 +430,6 @@ const es = {
 };
 
 const en: typeof es = {
-  unit: {
-    kg: "kg", g: "g", L: "L", ml: "ml",
-    lb: "lb", oz: "oz", gal: "gal", qt: "qt", pt: "pt", floz: "fl oz",
-    each: "each", dozen: "dozen", case: "case", box: "box", bunch: "bunch", pack: "pack", can: "can",
-  },
-  order: {
-    subject: (restaurant) => `Order from ${restaurant}`,
-    greeting: (vendor) => `Hi ${vendor},`,
-    intro: (restaurant) => `${restaurant} would like to place the following order:`,
-    questions: (email) => `Any questions? Just reply to this email (${email}).`,
-    footer: "Sent with Teremu.",
-  },
   invite: {
     subject: (restaurant) => `You've been invited to ${restaurant} on Teremu`,
     greeting: "Hi,",

@@ -43,18 +43,33 @@ const {
   winner: noticeId,
   pos: posNotice,
   bank: bankNotice,
+  lowStock: lowStockNotice,
   busy: noticeBusy,
   putOffPos,
   putOffBank,
+  lowStockDone,
+  lowStockLater,
 } = useAppNotice(() => !!authStore.user && !bare.value && !focused.value)
 const notice = computed(() =>
-  noticeId.value === 'posPending' ? posNotice.value : noticeId.value === 'bankStatement' ? bankNotice.value : null,
+  noticeId.value === 'posPending'
+    ? posNotice.value
+    : noticeId.value === 'bankStatement'
+      ? bankNotice.value
+      : noticeId.value === 'lowStock'
+        ? lowStockNotice.value
+        : null,
 )
 // The POS notice's one way to put it off is its "Más tarde"; the bank
-// reminder's are "Recordarme en 3 días" (secondary) and "Este mes no".
+// reminder's are "Recordarme en 3 días" (secondary) and "Este mes no"; the
+// low-stock one's are "Ya lo pedí" (secondary) and "Más tarde" (today).
 function dismissNotice(): void {
   if (noticeId.value === 'posPending') void putOffPos()
   else if (noticeId.value === 'bankStatement') void putOffBank('dismiss')
+  else if (noticeId.value === 'lowStock') lowStockLater()
+}
+function secondaryNotice(): void {
+  if (noticeId.value === 'bankStatement') void putOffBank('snooze')
+  else if (noticeId.value === 'lowStock') lowStockDone()
 }
 
 // Mobile: the sidebar is an off-canvas drawer toggled by the hamburger;
@@ -62,8 +77,8 @@ function dismissNotice(): void {
 const navOpen = ref(false)
 watch(() => route.path, () => (navOpen.value = false))
 
-// The shared assistant (@mtmcya/assistant): opened from the sidebar
-// entry (desktop) or the bottom-left FAB (phones); the server scopes
+// The shared assistant (@mtmcya/assistant): opened from its FAB (bottom-
+// right on desktop, bottom-left on phones); the server scopes
 // every tool by the member's perms. It keeps one
 // conversation per person PER LOCATION, so a location switch resets the
 // client state (and the keyed modal below remounts its transcript).
@@ -285,14 +300,7 @@ watch(
       </nav>
 
       <div class="space-y-1 px-3 pb-5 md:px-2 md:pb-4">
-        <button
-          class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-smoke hover:bg-gray-50 hover:text-ink md:py-2.5"
-          :aria-label="t('assistant.open')"
-          @click="assistant.open()"
-        >
-          <AppIcon name="assistant" class="h-5 w-5 shrink-0" />
-          <span>{{ t('assistant.title') }}</span>
-        </button>
+        <!-- The assistant is a FAB on every viewport (below), not a nav row. -->
         <RouterLink
           to="/settings"
           class="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium md:py-2.5"
@@ -319,7 +327,7 @@ watch(
              row (pt-14) and clears a status-bar inset taller than that. -->
         <Transition name="app-notice" mode="out-in">
           <div v-if="notice" :key="notice.id" class="app-notice-slot mb-4 md:mb-6">
-            <AppNotice v-bind="notice" :busy="noticeBusy" @dismiss="dismissNotice" @secondary="putOffBank('snooze')" />
+            <AppNotice v-bind="notice" :busy="noticeBusy" @dismiss="dismissNotice" @secondary="secondaryNotice" />
           </div>
         </Transition>
         <slot />
@@ -334,15 +342,17 @@ watch(
          rather than carry the old one across (see multi-location-plan.md). -->
     <AssistantModal v-if="authStore.user" :key="authStore.profile?.restaurantId" />
 
-    <!-- Mobile FABs: the assistant bottom-left (secondary: white, ember
-         icon) and the launcher bottom-right (primary). Both phone-only
-         (md:hidden); desktop uses the sidebar. Hidden on bare routes (the
-         scanner owns the viewport) and focused flows (setup); the
-         assistant one also steps aside while either overlay is up. -->
+    <!-- FABs. Phone: the assistant bottom-left (secondary: white, ember
+         icon) and the launcher bottom-right (primary). Desktop (md+): the
+         launcher is phone-only (the sidebar is the nav), so the assistant
+         takes the bottom-right corner as the one primary FAB. Hidden on
+         bare routes (the scanner owns the viewport) and focused flows
+         (setup); the assistant one also steps aside while either overlay
+         is up. -->
     <template v-if="authStore.user && authStore.profile && !bare && !focused">
       <button
         v-show="!launcherOpen && !assistantOpen"
-        class="pb-safe fixed bottom-4 left-4 z-[55] flex h-14 w-14 items-center justify-center rounded-full border border-ember-200 bg-white text-ember-700 shadow-lg transition-transform active:scale-90 md:hidden"
+        class="pb-safe fixed bottom-4 left-4 z-[55] flex h-14 w-14 items-center justify-center rounded-full border border-ember-200 bg-white text-ember-700 shadow-lg transition-transform active:scale-90 md:right-6 md:bottom-6 md:left-auto md:border-transparent md:bg-ember md:text-white"
         :aria-label="t('assistant.open')"
         @click="assistant.open()"
       >

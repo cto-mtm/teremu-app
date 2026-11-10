@@ -935,6 +935,9 @@ export function spendTree(
 
 // ── Grocery list ────────────────────────────────────────────────────
 
+/** Days of service the grocery list (and its sheet) plans to cover. */
+export const GROCERY_COVER_DAYS = 7
+
 export interface GroceryRow {
   ingredient: Ingredient
   usagePerDay: number

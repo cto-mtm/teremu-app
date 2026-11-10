@@ -54,7 +54,7 @@ async function install(): Promise<void> {
 
   <div
     v-if="showInstall"
-    class="pb-safe fixed inset-x-3 bottom-20 z-[56] mx-auto max-w-sm md:right-6 md:bottom-6 md:left-auto"
+    class="pb-safe fixed inset-x-3 bottom-20 z-[56] mx-auto max-w-sm md:right-6 md:bottom-24 md:left-auto"
     role="dialog"
     :aria-label="t('pwa.install.title')"
   >

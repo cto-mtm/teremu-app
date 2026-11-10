@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emailQuotaEmail, inviteEmail, orderEmail } from "../src/mail";
+import { emailQuotaEmail, inviteEmail } from "../src/mail";
 
 /**
  * Hermetic: what every message's footer carries (docs/us-market-readiness.md
@@ -15,9 +15,6 @@ describe("mail footers", () => {
       const invite = inviteEmail({ locale, toEmail: "a@b.test", inviterEmail: "o@b.test", restaurantName: "Casa Pepe" });
       expect(invite.text.trimEnd().endsWith(ADDRESS)).toBe(true);
       expect(invite.html).toContain(ADDRESS);
-      const order = orderEmail({ locale, vendorName: "Frescos", restaurantName: "Casa Pepe", replyToEmail: "o@b.test", lines: [{ name: "Tomate", qty: 2, unit: "kg" }] });
-      expect(order.text).toContain(ADDRESS);
-      expect(order.html).toContain(ADDRESS);
     }
   });
 
@@ -29,9 +26,9 @@ describe("mail footers", () => {
       expect(m.text).toContain(ADDRESS);
       expect(m.text).toContain("/pricing?reason=email_quota");
     }
-    // Transactional mail carries no unsubscribe: a supplier order IS the action.
-    const order = orderEmail({ locale: "en", vendorName: "Frescos", restaurantName: "Casa Pepe", replyToEmail: "o@b.test", lines: [{ name: "Tomato", qty: 2, unit: "kg" }] });
-    expect(order.text).not.toContain("{{unsubscribeUrl}}");
+    // Transactional mail carries no unsubscribe: an invite IS the action.
+    const invite = inviteEmail({ locale: "en", toEmail: "a@b.test", inviterEmail: "o@b.test", restaurantName: "Casa Pepe" });
+    expect(invite.text).not.toContain("{{unsubscribeUrl}}");
   });
 
   it("tells the top plan the invoices wait, with no pricing link and no unsubscribe", () => {

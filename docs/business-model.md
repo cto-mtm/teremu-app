@@ -38,7 +38,7 @@ History depth and proactive intelligence (alerts, digests) reinforce the boundar
 | Email alerts & weekly digest | — | ✓ | ✓ | ✓ |
 | Vendor directory & spend analytics | Basic (top 3 vendors) | Full | Full | Full, per location |
 | Expense tags (non-food) | 3 tags | Unlimited | Unlimited | Unlimited |
-| Emails sent (invites + supplier orders) | 10/day | 50/day | 100/day | Per location; abuse cap, not a selling point |
+| Emails sent (invites + listing claims) | 10/day | 50/day | 100/day | Per location; abuse cap, not a selling point |
 | Free locations per owner | 3 | — | — | Paid locations don't count |
 | Data export (CSV) | — | ✓ | ✓ | ✓ |
 | POS integration (Square — built, `docs/pos.md`) | Yesterday's sales each morning + 1 manual sync / day; last 90 days imported; AI catalog setup on the first import only, new products matched by name; unlimited linked products | Sales every 5 min, AI on every sync (new products get AI suggestions), sales / margin emails | ✓ | ✓, per location |

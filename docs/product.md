@@ -72,7 +72,7 @@ Every dish costed live from rolling vendor prices. The list shows target-vs-actu
 
 A reference table, not a ledger: **purchases (from scans) − sales (via recipes) = current stock**, requiring zero daily input. Monthly, the chef walks the walk-in, taps any number, types what they actually see — the true-up becomes the new baseline. Each ingredient has a full page: stock, price history chart normalized to one unit, purchases per week, the dishes using it, every receipt containing it, and the vendors who supply it — with an editable category (AI-assigned at extraction: produce, meats, seafood, dairy, liquor, …). Search, category filter, and sort by stock/value on the list.
 
-**Grocery list generator:** from the last two weeks of sales, Teremu derives each ingredient's usage rate, compares it to stock, and suggests quantities to cover the next 7 days — sorted by urgency ("~2 days left", "out of stock"), grouped by vendor. From there: **order by email** (one tap, formatted order sent to the vendor's saved address), **WhatsApp** (pre-filled message), or copy as text.
+**Grocery list generator:** from the last two weeks of sales, Teremu derives each ingredient's usage rate, compares it to stock, and suggests quantities to cover the next 7 days — sorted by urgency ("~2 days left", "out of stock"), grouped by vendor. From there: **email** (opens the owner's own mail app with the order prefilled for the vendor's saved address — Teremu never sends orders itself), **WhatsApp** (pre-filled message), or copy as text. When something is about to run out (under 3 days at the current sales rate), the app notice slot says so on every page, with "Ya lo pedí" / "Más tarde" kept in that browser (`lib/lowStock.ts`).
 
 ### 7 · Vendors
 

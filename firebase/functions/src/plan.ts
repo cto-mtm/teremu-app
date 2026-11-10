@@ -32,7 +32,7 @@ export interface PlanLimits {
   expenseTags: number; // distinct expense tags
   /** Assistant questions per month, per location (the package counts turns, not tokens). */
   assistantTurns: number;
-  mailsPerDay: number; // invites + supplier orders per UTC day (abuse cap, see mail.ts)
+  mailsPerDay: number; // invites + listing claims per UTC day (abuse cap, see mail.ts)
   /** How POS sales arrive (docs/pos.md §Plan gating): "live" = the
    * adaptive 5–30 min poll; "daily" = once each morning, after the
    * business-day cutoff in the restaurant's zone (yesterday's sales). A

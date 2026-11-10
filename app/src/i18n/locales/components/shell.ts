@@ -34,6 +34,15 @@ const es = {
       review: 'Revisar',
       later: 'Más tarde',
     },
+    // "Tomate, Aceite y 2 más se acaban pronto" (lib/lowStock.ts)
+    lowStock: {
+      title: '{names} se acaba pronto | {names} se acaban pronto',
+      more: '{names} y {n} más',
+      body: 'Según lo que vendes, te quedan pocos días. Pide antes de quedarte sin stock.',
+      open: 'Ver lista de compra',
+      done: 'Ya lo pedí',
+      later: 'Más tarde',
+    },
   },
 }
 
@@ -70,6 +79,14 @@ const en: typeof es = {
       both: '{products} and {sections}',
       body: 'They decide which dish each {provider} sale counts toward.',
       review: 'Review',
+      later: 'Later',
+    },
+    lowStock: {
+      title: '{names} is running low | {names} are running low',
+      more: '{names} and {n} more',
+      body: 'At your current sales you have only a few days left. Order before you run out.',
+      open: 'See shopping list',
+      done: 'Already ordered',
       later: 'Later',
     },
   },

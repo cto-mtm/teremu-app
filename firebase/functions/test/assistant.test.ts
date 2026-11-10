@@ -489,7 +489,7 @@ describe("assistant", () => {
     // The help row carries the steps and the exact handoff the model copied.
     const rows = t.toolOutputs[0] as Array<{ topic: string; actions: string | null; open: string | null }>;
     expect(rows[0]?.topic).toMatch(/Grocery list/);
-    expect(rows[0]?.actions).toContain("Order by email");
+    expect(rows[0]?.actions).toContain("'Email' opens the owner's own mail app");
     expect(rows[0]?.open).toBe('openScreen {"screen":"pantry","sheet":"grocery"}');
     expect(t.toolCalls[1]?.input).toEqual({ screen: "pantry", sheet: "grocery" });
   });

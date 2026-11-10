@@ -897,17 +897,6 @@ export const vendorContactDocSchema = z.object({
 });
 export type VendorContactDoc = z.infer<typeof vendorContactDocSchema>;
 
-/** POST /orders — send the grocery list for one vendor by email. */
-export const orderSchema = z.object({
-  vendorKey: z.string().min(1),
-  vendorName: z.string().min(1).max(80),
-  lines: z
-    .array(z.object({ name: z.string().min(1), qty: z.number().positive(), unit: unitSchema }))
-    .min(1)
-    .max(60),
-  note: z.string().max(300).optional(),
-});
-
 /** PUT /invoices/:id/reconcile — resolve a delivery-note row manually. */
 export const reconcileSchema = z.object({
   invoiceId: z.string().nullable().optional(), // manual link (or clear)

@@ -7,8 +7,9 @@ import { useQueryAction } from '../composables/useQueryAction'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
+import { mailtoLink } from '../lib/mailto'
 import { whatsappLink } from '../lib/phone'
-import { groceryList, normalizeName, possibleDuplicates, productionPlan, vendorKey, type GroceryRow } from '../lib/domain'
+import { GROCERY_COVER_DAYS, groceryList, normalizeName, possibleDuplicates, productionPlan, vendorKey, type GroceryRow } from '../lib/domain'
 import { CATEGORIES, type Category, type Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import PageLoader from '../components/PageLoader.vue'
@@ -115,7 +116,7 @@ const plan = computed(() => {
 const planToBuy = computed(() => plan.value.filter((r) => r.toBuy > 0))
 
 // ── Grocery list: usage rate (last 14 days of sales) vs stock ───
-const COVER_DAYS = 7
+const COVER_DAYS = GROCERY_COVER_DAYS
 const showGrocery = ref(false)
 const copied = ref(false)
 
@@ -148,9 +149,8 @@ const groceryByVendor = computed(() => {
   return [...map.entries()].map(([vendor, rows]) => ({ vendor, rows }))
 })
 
-// ── Send order per vendor (email via API, WhatsApp via wa.me) ───
-const sentVendor = ref<string | null>(null)
-
+// ── Order per vendor: from the owner's own mail app (mailto:) or
+// WhatsApp (wa.me). Teremu never sends the order itself. ──────────
 function contactFor(vendorName: string) {
   return kitchen.vendorContacts.find((c) => c.vendorKey === vendorKey(vendorName))
 }
@@ -161,16 +161,8 @@ function orderLines(rows: GroceryRow[]) {
     .map((r) => ({ name: r.ingredient.name, qty: r.suggestedQty, unit: r.ingredient.unit }))
 }
 
-async function emailOrder(vendorName: string, rows: GroceryRow[]): Promise<void> {
-  const lines = orderLines(rows)
-  if (!lines.length) return
-  const ok = await kitchen.sendOrder(vendorKey(vendorName), vendorName, lines)
-  if (ok) {
-    sentVendor.value = vendorName
-    setTimeout(() => (sentVendor.value = null), 2500)
-  } else {
-    alert(kitchen.error?.includes('mail_limit') ? t('pantry.grocery.orderLimit') : t('pantry.grocery.orderFailed'))
-  }
+function emailUrl(vendorName: string, rows: GroceryRow[]): string {
+  return mailtoLink(contactFor(vendorName)?.email ?? '', t('pantry.grocery.emailSubject'), orderText(vendorName, rows))
 }
 
 /** The order as text — what WhatsApp opens with and what "copy order" copies. */
@@ -525,14 +517,13 @@ async function commit(id: string): Promise<void> {
                 {{ group.vendor || t('pantry.grocery.vendorUnknown') }}
               </div>
               <div v-if="group.vendor" class="flex gap-1.5">
-                <button
-                  v-if="canEdit && contactFor(group.vendor)?.email"
+                <a
+                  v-if="emailUrl(group.vendor, group.rows)"
+                  :href="emailUrl(group.vendor, group.rows)"
                   class="rounded-full bg-ember-50 px-2.5 py-1 text-[11px] font-semibold text-ember-700 hover:bg-ember-100"
-                  @click="emailOrder(group.vendor, group.rows)"
                 >
-                  {{ sentVendor === group.vendor ? t('pantry.grocery.orderSent') : t('pantry.grocery.sendEmail') }}
-                  <AppIcon v-if="sentVendor === group.vendor" name="check" class="icon-inline" />
-                </button>
+                  {{ t('pantry.grocery.sendEmail') }}
+                </a>
                 <a
                   v-if="whatsappUrl(group.vendor, group.rows)"
                   :href="whatsappUrl(group.vendor, group.rows)"

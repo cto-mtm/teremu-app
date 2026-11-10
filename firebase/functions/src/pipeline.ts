@@ -837,18 +837,18 @@ const CONTACT_NAME_MAX = 80;
 /**
  * A vendor's contact document: under its vendor key, else under the pre-B1
  * legacy key (normalizeName, legal suffix kept) it may still live under.
- * `key` overrides the derived key (POST /orders sends it); `get` lets a
+ * `get` lets a
  * transaction do the reads. Returns the existing snapshot, or the
  * (missing) one at the vendor key.
  */
 export async function findVendorContact(
   rid: string,
   vendorName: string,
-  opts: { key?: string; get?: (ref: FirebaseFirestore.DocumentReference) => Promise<FirebaseFirestore.DocumentSnapshot> } = {},
+  opts: { get?: (ref: FirebaseFirestore.DocumentReference) => Promise<FirebaseFirestore.DocumentSnapshot> } = {},
 ): Promise<FirebaseFirestore.DocumentSnapshot> {
   const get = opts.get ?? ((ref) => ref.get());
   const contacts = restCol(rid, "vendorContacts");
-  const key = opts.key ?? vendorKey(vendorName);
+  const key = vendorKey(vendorName);
   const snap = await get(contacts.doc(key));
   if (snap.exists) return snap;
   const legacy = normalizeName(vendorName);

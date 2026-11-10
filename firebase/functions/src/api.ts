@@ -37,7 +37,6 @@ import {
   memberDocSchema,
   menuItemSchema,
   normalizeName,
-  orderSchema,
   OWNER_PERMS,
   posCategoryUpdateSchema,
   posConfirmSectionsSchema,
@@ -82,7 +81,7 @@ import { toNodeHandler } from "@mtmcya/assistant/node";
 import { assistant, type AssistantPrincipal } from "./assistant/manifest.js";
 import { draftRecipes, extractMenu, type CatalogEntry } from "./menuscan.js";
 import { mergeIngredients, setAliases } from "./merge.js";
-import { consumeMailQuota, inviteEmail, mailAccepted, mailKeyHash, orderEmail, sendMail, senderName } from "./mail.js";
+import { consumeMailQuota, inviteEmail, mailAccepted, mailKeyHash, sendMail } from "./mail.js";
 import { consumeScan, getPlanInfo, MAX_FREE_LOCATIONS_PER_OWNER, monthKey, PLAN_LIMITS, planOf, refundScan, upgradeFrom } from "./plan.js";
 import {
   billingConfigured,
@@ -106,7 +105,6 @@ import {
   updateRevenue,
   fileVendorTaxId,
   forgetBuyerTaxId,
-  findVendorContact,
   forgetPayslipText,
   taxIdToFile,
 } from "./pipeline.js";
@@ -1673,7 +1671,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       // The vendor key is a normalized NAME ("frutas selectas"), so it
       // arrives percent-encoded in the path; req.path is not decoded. Stored
       // raw, the doc id ("frutas%20selectas") would never match the key the
-      // app and POST /orders look it up by.
+      // app looks it up by.
       let key: string;
       try {
         key = decodeURIComponent(id);
@@ -1697,38 +1695,6 @@ async function route(req: Request, res: Response): Promise<unknown> {
       const snap = await col("vendorContacts").doc(key).get();
       return json(res, 200, { vendorKey: key, ...snap.data() });
     }
-  }
-
-  if (head === "orders" && m === "POST" && seg.length === 1) {
-    if (!can(member, "pantry", "edit")) return forbidden(res);
-    const body = orderSchema.parse(req.body);
-    // Contacts saved before vendor keys dropped legal suffixes (B1) live
-    // under the old normalizeName key ("… sl"); the app folds them on
-    // display, so the order must find them too.
-    const contact = await findVendorContact(rid, body.vendorName, { key: body.vendorKey });
-    const email = contact.get("email") as string | null | undefined;
-    if (!email) return json(res, 400, { error: "no email on file for this vendor" });
-    const quota = await consumeMailQuota(rid, member.uid, email, "supplier-order");
-    if (!quota.ok) {
-      return json(res, 429, { error: "mail_limit", limit: quota.limit });
-    }
-    const [name, locale] = await Promise.all([restaurantName(), userLocale()]);
-    const order = {
-      ...orderEmail({ locale, vendorName: body.vendorName, restaurantName: name, replyToEmail: member.email, lines: body.lines, note: body.note }),
-      to: email,
-      fromName: senderName(name),
-      replyTo: member.email,
-    };
-    // Sending IS the action here, so unlike invites a mail failure is
-    // reported. The key covers the full content plus a 10-minute window:
-    // a double-tap or retry dedupes, a deliberate resend later goes out.
-    const sent = await sendMail({
-      ...order,
-      kind: "supplier-order",
-      idempotencyKey: `order-${mailKeyHash(rid, JSON.stringify(order))}-${Math.floor(Date.now() / 600_000)}`,
-    });
-    if (!mailAccepted(sent)) return json(res, 502, { error: "the order email could not be sent" });
-    return json(res, 201, { ok: true });
   }
 
   // ── assistant: the shared MTM assistant (@mtmcya/assistant) ──────

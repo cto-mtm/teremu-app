@@ -98,7 +98,7 @@ Ports Dirumed's helpers, adapted to HTTP + Teremu's Firestore-based membership (
 - `POST /menu/scan` (mock) returns dishes; `POST /menu/draft-recipes` returns catalog-matched drafts; **assert the scan quota is NOT consumed** (menu setup is quota-free); 5s cooldown → 429.
 
 **6. Vendors & orders**
-- `PUT /vendor-contacts/:key` upserts; `POST /orders` writes a `mail` doc (assert contents); 400 when the vendor has no email.
+- `PUT /vendor-contacts/:key` upserts. (Orders are not sent by the API: the grocery list prefills the owner's own mail app or WhatsApp.)
 
 **7. Billing**
 - `POST /billing/checkout` with no Stripe key → 501 `billing_not_configured`.

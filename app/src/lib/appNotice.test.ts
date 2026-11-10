@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bankNoticeActive, pickNotice, posNoticeActive } from './appNotice'
+import { bankNoticeActive, lowStockNoticeActive, pickNotice, posNoticeActive } from './appNotice'
 
 const pending = { provider: 'square', questions: 2, sections: 1 }
 const pos = (over: Partial<Parameters<typeof posNoticeActive>[0]> = {}) =>
@@ -48,6 +48,20 @@ describe('bankNoticeActive', () => {
   it('hides when /me says no (no finance:edit, put off, covered, feed-linked) and on chromeless pages', () => {
     expect(bankNoticeActive({ due: false, chrome: true })).toBe(false)
     expect(bankNoticeActive({ due: true, chrome: false })).toBe(false)
+  })
+})
+
+describe('lowStockNoticeActive', () => {
+  it('shows with something about to run out, on normal pages only', () => {
+    expect(lowStockNoticeActive({ count: 2, chrome: true })).toBe(true)
+    expect(lowStockNoticeActive({ count: 0, chrome: true })).toBe(false)
+    expect(lowStockNoticeActive({ count: 2, chrome: false })).toBe(false)
+  })
+
+  it('never takes the slot from a notice that needs an answer', () => {
+    expect(pickNotice({ lowStock: true })).toBe('lowStock')
+    expect(pickNotice({ lowStock: true, bankStatement: true })).toBe('bankStatement')
+    expect(pickNotice({ lowStock: true, posPending: true })).toBe('posPending')
   })
 })
 

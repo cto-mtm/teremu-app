@@ -31,7 +31,8 @@ test.describe('POS notice', () => {
 
     // ── On any page: what waits, why, one action ──
     await page.goto('/menu')
-    const notice = page.getByTestId('app-notice')
+    // This notice only: the slot can hold another one (bank, low stock) once it steps aside.
+    const notice = page.locator('[data-testid="app-notice"][data-notice="posPending"]')
     await expect(notice).toBeVisible()
     await expect(notice).toContainText('Square: 2 productos y 3 secciones por confirmar')
     await expect(notice).toContainText('Deciden a qué plato va cada venta de Square.')

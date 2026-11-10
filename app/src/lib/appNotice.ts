@@ -12,10 +12,16 @@
  *                  editors; it waits while the POS notice is up and shows
  *                  once that one is answered or put off.
  *
+ *   lowStock       "Se acaban X, Y" — ingredients about to run out
+ *                  (lib/lowStock.ts). Computed in the browser from the
+ *                  grocery list; "done" / "later" are kept in this browser,
+ *                  not on the server. Last in priority: it never hides a
+ *                  notice that needs an answer.
+ *
  * Email invoices waiting (`emailWaiting`, Triage's paywall banner) can join
  * the same way: an id here, a rule below, its copy in useAppNotice.
  */
-export const APP_NOTICES = ['posPending', 'bankStatement'] as const
+export const APP_NOTICES = ['posPending', 'bankStatement', 'lowStock'] as const
 export type AppNoticeId = (typeof APP_NOTICES)[number]
 
 /** The notice that wins: the first active one in `APP_NOTICES` order. */
@@ -55,3 +61,6 @@ export function posNoticeActive(p: {
  * its own to step aside on.
  */
 export const bankNoticeActive = (p: { due: boolean; chrome: boolean }): boolean => p.due && p.chrome
+
+/** The low-stock banner: something is about to run out and the member can see the pantry. */
+export const lowStockNoticeActive = (p: { count: number; chrome: boolean }): boolean => p.count > 0 && p.chrome

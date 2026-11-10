@@ -319,20 +319,6 @@ export const useKitchenStore = defineStore('kitchen', () => {
     return res.ok
   }
 
-  /** Email the grocery-list order for one vendor (via sendMail server-side). */
-  async function sendOrder(
-    vendorKey: string,
-    vendorName: string,
-    lines: { name: string; qty: number; unit: Unit }[],
-  ): Promise<boolean> {
-    const res = await apiFetch<{ ok: boolean }>('/orders', {
-      method: 'POST',
-      body: JSON.stringify({ vendorKey, vendorName, lines }),
-    })
-    if (!res.ok) error.value = res.error
-    return res.ok
-  }
-
   /**
    * Create an ingredient manually (cold-start / while building the menu).
    * Price & stock fill themselves once invoices are scanned — the AI's
@@ -573,7 +559,6 @@ export const useKitchenStore = defineStore('kitchen', () => {
     reset,
     vendorContacts,
     saveVendorContact,
-    sendOrder,
     addIngredient,
     saveMenuItem,
     addRevenue,

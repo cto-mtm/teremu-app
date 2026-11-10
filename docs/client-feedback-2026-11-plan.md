@@ -125,7 +125,7 @@ The decisions that shaped the briefs are recorded at the end (§ Decisions). Wav
 
 **Today:** `mail.ts:208` `layout()` uses plain bold text "Teremu" as the header, with a deliberate "no images" comment. The mailer (`docs/mtmcya-mailer.md:205-221`) allows PNG/JPG at a public HTTPS URL on our domain, no SVG, no base64, and the mail must read fine with images blocked. Repo assets are SVG only.
 
-**Do:** export the logo as PNG at 2× (e.g. 320×80 for a 160×40 slot, plus a square mark) into `app/public/email/` so Hosting serves it from the app domain; the header becomes an `<img>` with width, height and the text fallback in `alt`. The base URL comes from existing config, not a string per template. Check every builder (`orderEmail`, `inviteEmail`, `claimCodeEmail`, `emailQuotaEmail`, `emailReauthEmail`, `claimTransferredEmail`) in the mailer's preview, with and without images.
+**Do:** export the logo as PNG at 2× (e.g. 320×80 for a 160×40 slot, plus a square mark) into `app/public/email/` so Hosting serves it from the app domain; the header becomes an `<img>` with width, height and the text fallback in `alt`. The base URL comes from existing config, not a string per template. Check every builder (`inviteEmail`, `claimCodeEmail`, `emailQuotaEmail`, `emailReauthEmail`, `claimTransferredEmail`) in the mailer's preview, with and without images.
 
 **Done:** preview screenshots with and without images; the domain comes from config.
 

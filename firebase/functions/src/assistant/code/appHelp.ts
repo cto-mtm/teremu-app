@@ -128,7 +128,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Grocery list (lista de compra)",
     does: "What to order this week: for each ingredient, the usage rate from dishes sold in the last 14 days against current stock, enough to cover 7 days, grouped by the vendor it was last bought from.",
-    actions: "Pantry → 'Grocery list'. Per vendor: 'Order by email' sends the order to the vendor's saved email (needs the pantry edit permission and the vendor's email saved on its page), the WhatsApp button opens a chat with the order prefilled (needs the vendor's phone), 'Copy order' copies that vendor's lines. 'Copy list' at the bottom copies everything. Items with no sales show 'check' instead of a quantity.",
+    actions: "Pantry → 'Grocery list'. Per vendor: 'Email' opens the owner's own mail app with the order prefilled for the vendor's saved email (Teremu never sends it; needs the vendor's email saved on its page), the WhatsApp button opens a chat with the order prefilled (needs the vendor's phone), 'Copy order' copies that vendor's lines. 'Copy list' at the bottom copies everything. Items with no sales show 'check' instead of a quantity.",
     where: "Pantry → Grocery list",
     open: S("pantry", '"sheet":"grocery"'),
     aka: ["lista de la compra", "lista de compra", "shopping list", "grocery", "pedido", "order", "que tengo que comprar", "what to buy", "reorder", "whatsapp", "pedir", "comprar"],
@@ -160,7 +160,7 @@ const TOPICS: Topic[] = [
   {
     topic: "Vendors",
     does: "Every supplier derived from approved invoices: spend, deliveries, weekly trend, receipts and the ingredients they supply.",
-    actions: "Vendors → search, filter by tag, sort by spend / name / recent; tap one for its page. On a vendor's page the 'Ordering contact' card saves their email and phone — that is what the grocery list uses to send orders by email or WhatsApp. Vendor names are matched ignoring legal suffixes (S.L., Inc.).",
+    actions: "Vendors → search, filter by tag, sort by spend / name / recent; tap one for its page. On a vendor's page the 'Ordering contact' card saves their email and phone — that is what the grocery list uses to prefill orders in the owner's mail app or WhatsApp. Vendor names are matched ignoring legal suffixes (S.L., Inc.).",
     where: "Vendors",
     open: `${S("vendors")} or openVendor (key from getVendors)`,
     aka: ["proveedores", "suministradores", "compras", "contacto", "contact", "email del proveedor", "telefono", "phone", "supplier", "distribuidor"],
