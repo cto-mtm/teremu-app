@@ -37,7 +37,7 @@ test.describe('Email import at the plan limit', () => {
     await setScanUsageEverywhere(25, location)
 
     // ── Connect: the first check finds the invoices and holds them ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=email')
     const card = page.locator('.card').filter({ hasText: 'Facturas por correo' })
     await card.getByRole('button', { name: 'Conectar Gmail' }).click()
     await page.waitForURL(/\/settings/, { timeout: 20_000 })
@@ -50,6 +50,7 @@ test.describe('Email import at the plan limit', () => {
     await expect(card.getByText('Revisado: las facturas nuevas esperan a que tu plan tenga hueco.')).toBeVisible()
     await expect(card.getByText('Revisión terminada.')).toHaveCount(0)
     // The Plan card says it too, beside the upgrade button.
+    await page.getByTestId('settings-tab-plan').click()
     await expect(page.locator('#card-plan').getByText('7 facturas esperando en tu correo.')).toBeVisible()
 
     // ── Triage: the banner where the invoices would land ──
@@ -65,7 +66,7 @@ test.describe('Email import at the plan limit', () => {
     await expect(ghosts.first()).toContainText('Mi Tienda Online')
 
     // ── Pricing, from the notice: why the owner is here, and email in each plan ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=email')
     await notice.getByRole('link', { name: 'Ver planes', exact: true }).click()
     await expect(page).toHaveURL(/\/pricing\?reason=email_quota/)
     await expect(page.getByText('Tienes 7 facturas esperando en tu correo. Con Pro entran hoy y tienes 500 documentos al mes.')).toBeVisible()
@@ -82,7 +83,9 @@ test.describe('Email import at the plan limit', () => {
     await expect(page).toHaveURL(/\/settings$/)
 
     // ── Upgrade with the card open: the backlog comes in, in front of the owner ──
+    await page.getByTestId('settings-tab-plan').click()
     await page.locator('#card-plan').getByRole('button', { name: 'Cambiar plan (dev)' }).click()
+    await page.getByTestId('settings-tab-connections').click()
     await expect(card.getByText(/^Tu plan creció: \d+ facturas importadas\.$/)).toBeVisible({ timeout: 90_000 })
     await expect(card.getByRole('alert')).toHaveCount(0)
     await expect(page.locator('#card-plan').getByText(/facturas esperando en tu correo/)).toHaveCount(0)
@@ -94,7 +97,7 @@ test.describe('Email import at the plan limit', () => {
     await expect(page.getByRole('button').filter({ hasText: 'Esperando tu plan' })).toHaveCount(0)
 
     // ── Free the fake inbox for email.spec.ts ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=email')
     page.once('dialog', (d) => void d.accept())
     await card.getByRole('button', { name: 'Desconectar' }).click()
     await expect(card.getByRole('button', { name: 'Conectar Gmail' })).toBeVisible()

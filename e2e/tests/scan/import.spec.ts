@@ -123,6 +123,7 @@ test.describe('Import your documents', () => {
 
     // Reached from Settings.
     await page.goto('/settings')
+    await page.getByTestId('settings-tab-connections').click()
     await page.getByTestId('settings-import').click()
     await expect(page).toHaveURL(/\/import$/)
 

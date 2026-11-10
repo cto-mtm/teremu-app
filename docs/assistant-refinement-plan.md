@@ -162,7 +162,9 @@ Nothing exists: no `@capacitor/push-notifications`, no FCM in `app/` or `functio
 - **Tests:** integration for the token routes (401 / 403 / happy path) and the brief builder (pure,
   unit-tested: permissions, "nothing to say", closed days); FCM mocked offline like the other providers.
 
-## 7. Settings restructure (not built)
+## 7. Settings restructure (built: tabs and search, 2026-11-10)
+
+**Decision (Luis): tabs, plus a search box.** Built: six tabs (You, Restaurant, Money, Connections, Team, Plan; a tab with no card the member can see is hidden) and a search over every card's title and description, accent- and case-insensitive; while it has text the tabs step aside. lib/settingsGroups.ts maps card to tab; the open tab is remembered for the session (sessionStorage), and ?card= opens the card's tab. The OAuth returns from the POS and the reauth email now carry card= so they land on their card; a return from Checkout with no card opens Plan. The proposal below is kept for the reasoning; per-member notification settings (§4) still need their place in You.
 
 `SettingsPage.vue` is one ~700-line scroll of 14 cards (`SETTINGS_CARDS`, plus `import`, which is a card
 but not in the list). Proposal: groups, each its own page (sidebar on desktop, drill-down on phones).
@@ -185,7 +187,7 @@ Settings: the restructure includes updating those locators (`e2e/flows/*`), not 
 ## Order
 
 1. Commit what is built (§1, §3a). Run the unit, integration and e2e tiers first.
-2. Settings restructure (§7) — it unblocks every setting below.
+2. ~~Settings restructure (§7)~~ — built (tabs + search).
 3. Exports (§5) — independent; highest value for owners and gestorías.
 4. `groceryList` → shared, then `getLowStock`, `draftVendorMessage` (after the card check),
    `getTriageQueue`, `getPosStatus`; then the Pantry "Low" chip and thresholds.

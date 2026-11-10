@@ -41,7 +41,8 @@ setup('sign in with Google and complete onboarding', async ({ page }) => {
   // (The email beat shows because the emulator's fake inbox makes email
   // import available and verified — GET /me features.emailImport.)
   for (const step of ['Escanea sin frenar', 'Facturas por correo, sin escanear', 'Márgenes y despensa, solos', 'Tu equipo y tu asistente', 'Empieza gratis']) {
-    await page.getByRole('button', { name: 'Siguiente' }).click()
+    // exact: the Pulse tax card has a "Periodo siguiente" button under the tour.
+    await page.getByRole('button', { name: 'Siguiente', exact: true }).click()
     await expect(page.getByRole('heading', { name: step, level: 2 })).toBeVisible()
   }
   // The last step shows the plan ladder with the free plan marked current.

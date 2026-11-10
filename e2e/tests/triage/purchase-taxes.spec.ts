@@ -65,7 +65,7 @@ test.describe('Purchase taxes (IVA) on a Spanish restaurant', () => {
     await expect(page).not.toHaveURL(/\/setup\/restaurant$/)
 
     // Spain's pack is what makes the mock print IVA.
-    await page.goto('/settings')
+    await page.goto('/settings?card=region')
     const region = page.locator('#card-region')
     await region.getByLabel('País').selectOption('ES')
     await region.getByRole('button', { name: 'Guardar' }).click()

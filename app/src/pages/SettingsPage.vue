@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import type { z } from 'zod'
 import { useI18n } from 'vue-i18n'
 import { currencyOptionLabel, currencySymbol, type SupportedLocale } from '../i18n'
@@ -21,6 +21,7 @@ import BankAccountsCard from '../components/BankAccountsCard.vue'
 import ListingCard from '../components/ListingCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { useQueryAction } from '../composables/useQueryAction'
+import { CARD_GROUP, matchCards, SETTINGS_GROUPS, visibleGroups, type SettingsCardName, type SettingsGroup } from '../lib/settingsGroups'
 
 // Settings. The health check proves the app → Cloud Function wiring end
 // to end (against the emulator in local dev). Custom per-page transition
@@ -34,6 +35,71 @@ const router = useRouter()
 const route = useRoute()
 const { data, error, loading, execute } = useApi('/health', undefined, healthSchema)
 
+const isOwner = computed(() => auth.profile?.role === 'owner')
+
+// ── Tabs and search ─────────────────────────────────────────────
+// Which cards this person has at all (owner-only ones are absent for a
+// member), the tabs that follow from it, and the search over their text.
+// Declared before the deep-link handler below, which runs at setup.
+const allowed = computed<Record<SettingsCardName, boolean>>(() => ({
+  plan: !!auth.profile,
+  location: isOwner.value,
+  listing: isOwner.value,
+  language: true,
+  units: true,
+  region: isOwner.value,
+  currency: isOwner.value,
+  tax: isOwner.value,
+  labor: isOwner.value,
+  integrations: auth.can('integrations'),
+  email: auth.can('integrations'),
+  import: auth.can('scan'),
+  bank: auth.can('finance'),
+  team: isOwner.value,
+  legal: true,
+  health: true,
+}))
+const groups = computed(() => visibleGroups((c) => allowed.value[c]))
+const TAB_KEY = 'teremu-settings-tab'
+const tab = ref<SettingsGroup>(SETTINGS_GROUPS.find((g) => g === sessionStorage.getItem(TAB_KEY)) ?? 'you')
+// The open tab is remembered for the session: a reload, or coming back
+// from another page, lands where the person was. A `?card=` link overrides.
+function openTab(g: SettingsGroup): void {
+  tab.value = g
+  try {
+    sessionStorage.setItem(TAB_KEY, g)
+  } catch {
+    /* private mode: it lasts until reload */
+  }
+}
+const query = ref('')
+// What each card says about itself: the search looks at these keys' text.
+const CARD_TEXT: Record<SettingsCardName, string[]> = {
+  plan: ['settings.plan.title'],
+  location: ['settings.location.title', 'settings.location.desc'],
+  listing: ['settings.listing.title'],
+  language: ['settings.language', 'settings.languageDesc'],
+  units: ['settings.units', 'settings.unitsDesc'],
+  region: ['settings.region.title', 'settings.region.desc'],
+  currency: ['settings.currency.title', 'settings.currency.desc'],
+  tax: ['settings.tax.title', 'settings.tax.desc'],
+  labor: ['settings.labor.title', 'settings.labor.desc'],
+  integrations: ['integrations.title', 'integrations.desc'],
+  email: ['email.title', 'email.desc'],
+  import: ['import.settingsTitle', 'import.settingsDesc'],
+  bank: ['bank.settings.title'],
+  team: ['settings.members.title', 'settings.members.desc'],
+  legal: ['legal.settingsTitle', 'legal.settingsDesc'],
+  health: ['settings.healthTitle', 'settings.healthDesc'],
+}
+const found = computed(() => matchCards(query.value, (c) => CARD_TEXT[c].map((k) => t(k)).join(' ')))
+/** A card shows when this person has it and it is in the open tab, or matches the search. */
+const shown = (name: SettingsCardName): boolean =>
+  allowed.value[name] && (found.value ? found.value.has(name) : CARD_GROUP[name] === tab.value)
+const noResults = computed(() => !!found.value && ![...found.value].some((c) => allowed.value[c]))
+// A tab this person does not have falls back to the first one they do.
+watch(groups, (g) => { if (!g.includes(tab.value)) tab.value = g[0] ?? 'you' }, { immediate: true })
+
 onMounted(() => {
   void execute()
   if (isOwner.value) void loadMembers()
@@ -41,6 +107,8 @@ onMounted(() => {
   // the plan; re-read the profile so the UI reflects it, then clean the URL
   // (only `billing`: a `card` deep link scrolls to its card on its own).
   if (route.query.billing === 'success') {
+    // Back from Checkout with no card to land on: the plan is what they came to see.
+    if (!route.query.card) openTab('plan')
     void reloadUntilPaid()
     void router.replace({ query: { ...route.query, billing: undefined } })
   }
@@ -62,7 +130,10 @@ async function reloadUntilPaid(): Promise<void> {
 // this page mounts, so the cards are there after one render; owner-only
 // ones are absent for a member (main.ts tells them before navigating).
 const focusedCard = ref<string | null>(null)
-async function focusCard(name: string): Promise<void> {
+async function focusCard(name: SettingsCardName): Promise<void> {
+  // Its tab first (and out of any search), or the card is not on the page.
+  query.value = ''
+  openTab(CARD_GROUP[name])
   // After the render AND the router's own scroll reset (a frame after the
   // route commits), or the reset would undo the scroll.
   await nextTick()
@@ -272,7 +343,6 @@ async function saveLocationName(): Promise<void> {
 
 // ── Team management (owner only) ────────────────────────────────
 type MembersResponse = z.infer<typeof membersResponseSchema>
-const isOwner = computed(() => auth.profile?.role === 'owner')
 const team = ref<MembersResponse | null>(null)
 const teamBusy = ref(false)
 
@@ -339,8 +409,33 @@ async function cancelInvite(emailKey: string): Promise<void> {
   <div class="space-y-4" style="view-transition-name: settings-page">
     <h1 class="text-xl font-bold">{{ t('settings.title') }}</h1>
 
+    <!-- Search across every tab; while it has text the tabs step aside. -->
+    <input
+      v-model="query"
+      type="search"
+      class="input"
+      data-testid="settings-search"
+      :placeholder="t('settings.search.placeholder')"
+      :aria-label="t('settings.search.aria')"
+    />
+    <div v-if="!found" class="-mx-1 flex gap-1 overflow-x-auto px-1" role="tablist" :aria-label="t('settings.title')">
+      <button
+        v-for="g in groups"
+        :key="g"
+        role="tab"
+        :aria-selected="tab === g"
+        :data-testid="`settings-tab-${g}`"
+        class="shrink-0 rounded-full px-3.5 py-1.5 text-sm font-semibold transition-colors"
+        :class="tab === g ? 'bg-ink text-white' : 'bg-gray-100 text-smoke hover:bg-gray-200'"
+        @click="openTab(g)"
+      >
+        {{ t('settings.tabs.' + g) }}
+      </button>
+    </div>
+    <p v-else-if="noResults" class="text-sm text-smoke" role="status">{{ t('settings.search.empty') }}</p>
+
     <!-- Plan & usage -->
-    <div v-if="auth.profile" id="card-plan" class="card space-y-3" :class="cardClass('plan')">
+    <div v-if="auth.profile" v-show="shown('plan')" id="card-plan" class="card space-y-3" :class="cardClass('plan')">
       <div class="flex items-center justify-between">
         <div class="text-sm font-semibold">{{ t('settings.plan.title') }}</div>
         <span :class="auth.profile.plan !== 'free' ? 'chip-down' : 'chip-up'">
@@ -397,7 +492,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- Location name (owner only) -->
-    <div v-if="isOwner" id="card-location" class="card space-y-3" :class="cardClass('location')">
+    <div v-if="allowed.location" v-show="shown('location')" id="card-location" class="card space-y-3" :class="cardClass('location')">
       <div class="text-sm font-semibold">{{ t('settings.location.title') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.location.desc') }}</p>
       <div class="flex flex-wrap items-center gap-2">
@@ -416,17 +511,17 @@ async function cancelInvite(emailKey: string): Promise<void> {
       </div>
     </div>
 
-    <div v-if="isOwner" id="card-listing" class="rounded-2xl" :class="cardClass('listing')">
+    <div v-if="allowed.listing" v-show="shown('listing')" id="card-listing" class="rounded-2xl" :class="cardClass('listing')">
       <ListingCard :key="auth.profile?.restaurantId" />
     </div>
 
-    <div id="card-language" class="card space-y-3" :class="cardClass('language')">
+    <div v-show="shown('language')" id="card-language" class="card space-y-3" :class="cardClass('language')">
       <div class="text-sm font-semibold">{{ t('settings.language') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.languageDesc') }}</p>
       <LocaleSwitcher />
     </div>
 
-    <div id="card-units" class="card space-y-3" :class="cardClass('units')">
+    <div v-show="shown('units')" id="card-units" class="card space-y-3" :class="cardClass('units')">
       <div class="text-sm font-semibold">{{ t('settings.units') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.unitsDesc') }}</p>
       <div class="inline-flex overflow-hidden rounded-lg border border-gray-200 text-xs font-semibold">
@@ -443,7 +538,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- Country & timezone (owner only) — device-region defaults, editable -->
-    <div v-if="isOwner" id="card-region" class="card space-y-3" :class="cardClass('region')">
+    <div v-if="allowed.region" v-show="shown('region')" id="card-region" class="card space-y-3" :class="cardClass('region')">
       <div class="text-sm font-semibold">{{ t('settings.region.title') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.region.desc') }}</p>
       <div class="flex flex-wrap items-end gap-2">
@@ -470,7 +565,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- Base currency of every aggregated amount (owner only; locks once used) -->
-    <div v-if="isOwner" id="card-currency" class="card space-y-3" :class="cardClass('currency')">
+    <div v-if="allowed.currency" v-show="shown('currency')" id="card-currency" class="card space-y-3" :class="cardClass('currency')">
       <div class="text-sm font-semibold">{{ t('settings.currency.title') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.currency.desc') }}</p>
       <div class="flex flex-wrap items-center gap-2">
@@ -490,7 +585,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- Menu-price tax → margins on the net price (owner only; A6) -->
-    <div v-if="isOwner" id="card-tax" class="card space-y-3" :class="cardClass('tax')">
+    <div v-if="allowed.tax" v-show="shown('tax')" id="card-tax" class="card space-y-3" :class="cardClass('tax')">
       <div class="text-sm font-semibold">{{ t('settings.tax.title') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.tax.desc') }}</p>
       <div class="space-y-2 text-sm">
@@ -520,7 +615,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- Kitchen labor rate → prep-time plate costing (owner only) -->
-    <div v-if="isOwner" id="card-labor" class="card space-y-3" :class="cardClass('labor')">
+    <div v-if="allowed.labor" v-show="shown('labor')" id="card-labor" class="card space-y-3" :class="cardClass('labor')">
       <div class="text-sm font-semibold">{{ t('settings.labor.title') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.labor.desc') }}</p>
       <div class="flex flex-wrap items-center gap-2">
@@ -545,19 +640,19 @@ async function cancelInvite(emailKey: string): Promise<void> {
     </div>
 
     <!-- POS connections (integrations area; owners always) -->
-    <div v-if="auth.can('integrations')" id="card-integrations" class="rounded-2xl" :class="cardClass('integrations')">
+    <div v-if="allowed.integrations" v-show="shown('integrations')" id="card-integrations" class="rounded-2xl" :class="cardClass('integrations')">
       <IntegrationsCard />
     </div>
 
     <!-- Email inboxes (same integrations area). Keyed on the location like
          ListingCard: a switch remounts it, which also stops a check still
          running for the previous location's inbox. -->
-    <div v-if="auth.can('integrations')" id="card-email" class="rounded-2xl" :class="cardClass('email')">
+    <div v-if="allowed.email" v-show="shown('email')" id="card-email" class="rounded-2xl" :class="cardClass('email')">
       <EmailCard :key="auth.profile?.restaurantId" />
     </div>
 
     <!-- Batch import (#14): a year of paper at once, through the scanner's upload -->
-    <div v-if="auth.can('scan')" id="card-import" class="card space-y-3" :class="cardClass('import')">
+    <div v-if="allowed.import" v-show="shown('import')" id="card-import" class="card space-y-3" :class="cardClass('import')">
       <div class="text-sm font-semibold">{{ t('import.settingsTitle') }}</div>
       <p class="text-xs text-smoke">{{ t('import.settingsDesc') }}</p>
       <RouterLink to="/import" class="btn-ghost inline-block" data-testid="settings-import">{{ t('import.settingsButton') }}</RouterLink>
@@ -565,12 +660,12 @@ async function cancelInvite(emailKey: string): Promise<void> {
 
     <!-- Bank statements (docs/bank-feeds.md): the accounts, and the way to /bank.
          Keyed on the location, like the email card. -->
-    <div v-if="auth.can('finance')" id="card-bank" class="rounded-2xl" :class="cardClass('bank')">
+    <div v-if="allowed.bank" v-show="shown('bank')" id="card-bank" class="rounded-2xl" :class="cardClass('bank')">
       <BankAccountsCard :key="auth.profile?.restaurantId" />
     </div>
 
     <!-- Team & granular permissions (owner only) -->
-    <div v-if="isOwner" id="card-team" class="card space-y-4" :class="cardClass('team')">
+    <div v-if="allowed.team" v-show="shown('team')" id="card-team" class="card space-y-4" :class="cardClass('team')">
       <div>
         <div class="text-sm font-semibold">{{ t('settings.members.title') }}</div>
         <p class="mt-0.5 text-xs text-smoke">{{ t('settings.members.desc') }}</p>
@@ -665,7 +760,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
       </div>
     </div>
 
-    <div class="card space-y-2">
+    <div v-show="shown('legal')" id="card-legal" class="card space-y-2">
       <div class="text-sm font-semibold">{{ t('legal.settingsTitle') }}</div>
       <p class="text-xs text-smoke">{{ t('legal.settingsDesc') }}</p>
       <div class="flex flex-wrap gap-4 text-sm">
@@ -674,7 +769,7 @@ async function cancelInvite(emailKey: string): Promise<void> {
       </div>
     </div>
 
-    <div class="card space-y-3">
+    <div v-show="shown('health')" id="card-health" class="card space-y-3">
       <div class="text-sm font-semibold">{{ t('settings.healthTitle') }}</div>
       <p class="text-xs text-smoke">{{ t('settings.healthDesc') }}</p>
       <div class="flex items-center gap-3">

@@ -117,17 +117,17 @@ async function consumeState(nonce: string): Promise<OauthStateDoc | null> {
 export async function oauthReturnUrl(query: { state?: unknown; code?: unknown; error?: unknown }): Promise<string> {
   const nonce = validNonce(query.state) ? query.state : null;
   const state = nonce ? ((await stateRef(nonce).get()).data() as OauthStateDoc | undefined) : undefined;
-  if (!nonce || !state || state.expiresAt <= Date.now()) return `${returnBase()}/settings?pos=invalid_state`;
+  if (!nonce || !state || state.expiresAt <= Date.now()) return `${returnBase()}/settings?pos=invalid_state&card=integrations`;
   const code = query.code;
   if (query.error || typeof code !== "string" || !code) {
     await stateRef(nonce).delete();
-    return `${state.returnTo}/settings?pos=denied`;
+    return `${state.returnTo}/settings?pos=denied&card=integrations`;
   }
-  return `${state.returnTo}/settings?${new URLSearchParams({ pos: "complete", state: nonce, code })}`;
+  return `${state.returnTo}/settings?${new URLSearchParams({ pos: "complete", state: nonce, code, card: "integrations" })}`;
 }
 
 /** Where the callback sends the browser when it could not even read the state. */
-export const oauthFailureUrl = (): string => `${returnBase()}/settings?pos=failed`;
+export const oauthFailureUrl = (): string => `${returnBase()}/settings?pos=failed&card=integrations`;
 
 export type OAuthResult = "connected" | "forbidden" | "not_configured" | "invalid_state" | "failed";
 

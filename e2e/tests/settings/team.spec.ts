@@ -20,8 +20,8 @@ const inviteLevel = (page: Page, area: string) =>
 test.describe('Team', () => {
   test('free plan refuses a member invite', async ({ page }, testInfo) => {
     await setPlanEverywhere('free')
-    await page.goto('/settings')
-    await expect(page.getByText('Equipo', { exact: true })).toBeVisible()
+    await page.goto('/settings?card=team')
+    await expect(page.locator('#card-team')).toBeVisible()
 
     await page.getByPlaceholder('Correo de Google').fill(`nobody-${testInfo.project.name}@test.teremu`)
     const alert = new Promise<string>((resolve) =>
@@ -41,7 +41,7 @@ test.describe('Team', () => {
     const cook = { email: `e2e-cook-${testInfo.project.name}@test.teremu`, displayName: `E2E Cook ${testInfo.project.name}` }
 
     // ── Owner invites: scan off, pantry read, triage none ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=team')
     await page.getByPlaceholder('Correo de Google').fill(cook.email)
     const scan = page.locator('label').filter({ hasText: 'Escanear' }).getByRole('checkbox').last()
     await scan.uncheck()

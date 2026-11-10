@@ -26,7 +26,7 @@ test.describe('POS notice', () => {
     const burger = unique(testInfo, 'Burger')
     await createDish(page, { name: burger, price: 12 })
     await setDishSection(burger, 'Principales')
-    await page.goto('/settings')
+    await page.goto('/settings?card=integrations')
     await connectMockPos(page)
 
     // ── On any page: what waits, why, one action ──

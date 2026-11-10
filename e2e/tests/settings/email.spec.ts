@@ -31,7 +31,7 @@ test.describe('Email import', () => {
     await expect(page.getByRole('button', { name: 'Ubicación actual' })).toContainText(location)
 
     // ── Connect: a real redirect round trip through the callback function ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=email')
     const card = page.locator('.card').filter({ hasText: 'Facturas por correo' })
     await card.getByRole('button', { name: 'Conectar Gmail' }).click()
     await page.waitForURL(/\/settings/, { timeout: 20_000 })
@@ -58,7 +58,7 @@ test.describe('Email import', () => {
     await expect(page.getByText(/Llegó por correo · /)).toBeVisible()
 
     // ── Disconnect (confirm): the invoices stay, the inbox is free again ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=email')
     page.once('dialog', (d) => void d.accept())
     await card.getByRole('button', { name: 'Desconectar' }).click()
     await expect(card.getByRole('button', { name: 'Conectar Gmail' })).toBeVisible()

@@ -51,7 +51,7 @@ export async function freshPosLocation(page: Page, name: string, isMobile: boole
 
   // POS is on every plan, per location; Pro syncs live (never held). The new location starts on Free.
   await setPlanEverywhere('pro')
-  await page.goto('/settings')
+  await page.goto('/settings?card=currency')
 
   // A fresh location's currency is still unlocked: match the POS (EUR).
   const currency = page.getByLabel('Moneda base')
@@ -69,7 +69,7 @@ export async function freshPosLocation(page: Page, name: string, isMobile: boole
   await page.goto('/setup/restaurant')
   await page.getByRole('button', { name: 'Prefiero empezar de cero' }).click()
   await expect(page).not.toHaveURL(/\/setup\/restaurant$/)
-  await page.goto('/settings')
+  await page.goto('/settings?card=integrations')
 }
 
 /** The Settings POS card. */

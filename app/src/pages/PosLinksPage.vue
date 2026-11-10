@@ -350,7 +350,7 @@ onUnmounted(() => {
   <div class="mx-auto max-w-2xl space-y-4">
     <!-- Header + status: where the menu comes from, and the one action -->
     <div class="space-y-3">
-      <RouterLink to="/settings" class="inline-flex items-center gap-1 text-xs font-medium text-smoke hover:text-ink">
+      <RouterLink to="/settings?card=integrations" class="inline-flex items-center gap-1 text-xs font-medium text-smoke hover:text-ink">
         <AppIcon name="arrow-left" class="h-3.5 w-3.5 shrink-0" /> {{ t('settings.title') }}
       </RouterLink>
       <div>
@@ -366,7 +366,7 @@ onUnmounted(() => {
             {{ connected && data ? menuLine : statusHead }}
           </p>
           <p v-if="connected" class="text-xs text-smoke">{{ statusHead }} · {{ salesLine }}</p>
-          <RouterLink v-if="!connected" to="/settings" class="text-xs font-medium text-ember-700 hover:underline">
+          <RouterLink v-if="!connected" to="/settings?card=integrations" class="text-xs font-medium text-ember-700 hover:underline">
             {{ t('integrations.reconnectInSettings') }}
           </RouterLink>
         </div>
@@ -392,7 +392,7 @@ onUnmounted(() => {
 
     <div v-if="errorMsg" class="flex flex-wrap items-center gap-2 rounded-xl bg-coral-50 px-3 py-2 text-sm text-coral-600" role="alert">
       <span>{{ errorMsg }}</span>
-      <RouterLink v-if="errorAction === 'reconnect'" to="/settings" class="font-medium text-ember-700 hover:underline">
+      <RouterLink v-if="errorAction === 'reconnect'" to="/settings?card=integrations" class="font-medium text-ember-700 hover:underline">
         {{ t('integrations.reconnectInSettings') }}
       </RouterLink>
       <RouterLink v-else-if="errorAction === 'upgrade'" to="/pricing" class="font-medium text-ember-700 hover:underline">

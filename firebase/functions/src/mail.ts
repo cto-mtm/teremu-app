@@ -348,7 +348,7 @@ export function emailQuotaEmail(args: {
  */
 export function emailReauthEmail(args: { locale: Locale; accountEmail: string }): MailContent {
   const c = COPY[args.locale].emailReauth;
-  const settingsUrl = `${APP_URL}/settings`;
+  const settingsUrl = `${APP_URL}/settings?card=email`;
   return {
     subject: c.subject(args.accountEmail).slice(0, 200),
     text: [c.body(args.accountEmail), "", c.next, "", settingsUrl, footerText(c.footer)].join("\n"),

@@ -40,6 +40,7 @@ test('a US sign-up lands in English with imperial units and dollars', async ({ p
   await expect(imperial).toHaveClass(/bg-ink/)
   await expect(page.getByRole('button', { name: 'Metric', exact: true })).not.toHaveClass(/bg-ink/)
 
+  await page.goto('/settings?card=tax')
   // Menu prices are pre-tax in the US: the tax card says so by default.
   await expect(page.getByText('Menu price tax')).toBeVisible()
   await expect(page.getByText(/Default for your country: Menu prices exclude tax/)).toBeVisible()

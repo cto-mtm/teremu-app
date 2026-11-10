@@ -55,7 +55,7 @@ test.describe('Main currency confirmation', () => {
     await expect(prompt).toBeHidden()
 
     // Locked from now on.
-    await page.goto('/settings')
+    await page.goto('/settings?card=currency')
     await expect(page.getByLabel('Moneda base')).toBeDisabled()
   })
 })

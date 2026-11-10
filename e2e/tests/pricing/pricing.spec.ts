@@ -37,7 +37,7 @@ test.describe('Pricing & plan gates', () => {
 
   test('Free sees the POS cap and can still connect; Pro has no cap note', async ({ page }) => {
     await setPlanEverywhere('free')
-    await page.goto('/settings')
+    await page.goto('/settings?card=integrations')
     const pos = page.locator('.card').filter({ hasText: 'Punto de venta (TPV)' })
     const capNote = pos.getByText(/^Plan Free: las ventas de ayer llegan cada mañana/)
     await expect(capNote).toBeVisible()

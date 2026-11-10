@@ -34,7 +34,7 @@ test.describe('Locations & POS', () => {
     await freshPosLocation(page, location, false)
     // A dish the menu already had: the POS's two burger sizes look like it.
     await createDish(page, { name: 'Burger', price: 12 })
-    await page.goto('/settings')
+    await page.goto('/settings?card=integrations')
 
     // ── Connect: a real redirect round trip through the callback function ──
     const pos = await connectMockPos(page)
@@ -125,7 +125,7 @@ test.describe('Locations & POS', () => {
     await expect(page.getByTestId('dish-pos-price')).toContainText('Precio de Square · cámbialo en Square')
 
     // ── Disconnect (confirm) ──
-    await page.goto('/settings')
+    await page.goto('/settings?card=integrations')
     await disconnectPos(page)
   })
 })
