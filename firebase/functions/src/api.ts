@@ -1,5 +1,5 @@
 import { onRequest, type Request } from "firebase-functions/v2/https";
-import { DEFAULT_TIMEZONE, EMPLOYER_COST_MISSING, payslipAmount, payslipDate, todayIn, type TaxSetting } from "@teremu/shared";
+import { DEFAULT_TIMEZONE, EMPLOYER_COST_MISSING, exportDatasetSchema, payslipAmount, payslipDate, quarterStartOf, todayIn, type TaxSetting } from "@teremu/shared";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions/v2";
 import { FieldPath, FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -80,6 +80,7 @@ import {
 import { toNodeHandler } from "@mtmcya/assistant/node";
 import { assistant, type AssistantPrincipal } from "./assistant/manifest.js";
 import { draftRecipes, extractMenu, type CatalogEntry } from "./menuscan.js";
+import { buildExport } from "./exports.js";
 import { mergeIngredients, setAliases } from "./merge.js";
 import { consumeMailQuota, inviteEmail, mailAccepted, mailKeyHash, sendMail } from "./mail.js";
 import { consumeScan, getPlanInfo, MAX_FREE_LOCATIONS_PER_OWNER, monthKey, PLAN_LIMITS, planOf, refundScan, upgradeFrom } from "./plan.js";
@@ -535,6 +536,35 @@ async function route(req: Request, res: Response): Promise<unknown> {
     const q = taxesQuerySchema.parse(req.query);
     if (q.from > q.to) return json(res, 400, { error: "from_after_to" });
     return json(res, 200, await taxesPaid(rid, q, { timezone: planInfo.timezone, historyDays: planInfo.limits.historyDays }));
+  }
+
+  // ── data exports: the books as CSV (docs/assistant-refinement-plan.md §5) ──
+  // Time-gated like the charts, but by CALENDAR period: Free exports the
+  // current quarter, a paid plan any period (a rolling window would cut the
+  // previous quarter for anyone filing in the first weeks of the next).
+  if (m === "GET" && head === "exports" && seg.length === 2) {
+    const dataset = exportDatasetSchema.safeParse(id);
+    if (!dataset.success) return json(res, 404, { error: "unknown_dataset" });
+    // The books are finance; the invoices behind them are triage's too.
+    const invoices = dataset.data === "invoices" || dataset.data === "invoice-lines";
+    if (!can(member, "finance") || (invoices && !can(member, "triage"))) return forbidden(res);
+    const q = taxesQuerySchema.parse(req.query);
+    if (q.from > q.to) return json(res, 400, { error: "from_after_to" });
+    if (planInfo.plan === "free" && q.from < quarterStartOf(todayIn(planInfo.timezone))) return paywall("export_history");
+    const file = await buildExport(
+      { rid, locale: await userLocale(), currency: planInfo.currency, timezone: planInfo.timezone, historyDays: planInfo.limits.historyDays },
+      dataset.data,
+      q.from,
+      q.to,
+    );
+    res
+      .set("Content-Type", "text/csv; charset=utf-8")
+      .set("Content-Disposition", `attachment; filename="${file.filename}"`)
+      .set("Cache-Control", "private, no-store")
+      .set("Access-Control-Expose-Headers", "Content-Disposition, X-Export-Truncated");
+    if (file.truncated) res.set("X-Export-Truncated", "1");
+    // The BOM makes Excel read the accents as UTF-8.
+    return res.status(200).send("\uFEFF" + file.csv);
   }
 
   // ── invoices ──────────────────────────────────────────────────

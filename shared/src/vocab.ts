@@ -356,9 +356,14 @@ export type SetupListing = z.infer<typeof setupListingSchema>;
 /** The Settings cards a link may land on (`/settings?card=<name>`): the
  * assistant's openScreen, the email mails, and Stripe Checkout's return
  * (`returnCard`) all name one. Each is `#card-<name>` in SettingsPage. */
-export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team"] as const;
+export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team", "export"] as const;
 export const settingsCardSchema = z.enum(SETTINGS_CARDS);
 export type SettingsCard = z.infer<typeof settingsCardSchema>;
+
+/** What the data export can hand over (`GET /exports/:dataset`, docs/assistant-refinement-plan.md §5). */
+export const EXPORT_DATASETS = ["invoices", "invoice-lines", "expenses", "revenue", "taxes"] as const;
+export const exportDatasetSchema = z.enum(EXPORT_DATASETS);
+export type ExportDataset = z.infer<typeof exportDatasetSchema>;
 
 /** What kind of place a restaurant is — from its Google listing, confirmed
  * by the owner. Rendered via i18n `setup.cuisine.<id>`. */

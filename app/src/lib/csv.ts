@@ -8,12 +8,12 @@
  * are honored, so a comma decimal never splits a column.
  */
 
-import { DECIMAL_POINT_CURRENCIES, type DateOrder, type Delimiter } from '@teremu/shared'
+import type { DateOrder, Delimiter } from '@teremu/shared'
 
 // The generic primitives (quoted-field split, amount and date reading) live
 // in @teremu/shared (shared/src/csv.ts): the bank statement parser reads
 // exports by the same rules.
-export { parseAmount, parseDate, splitCsvLine, type DateOrder, type Delimiter } from '@teremu/shared'
+export { decimalMarkForCurrency, parseAmount, parseDate, splitCsvLine, type DateOrder, type Delimiter } from '@teremu/shared'
 
 /** Semicolon or tab if the file uses them anywhere, else comma. */
 export function detectDelimiter(text: string): Delimiter {
@@ -35,11 +35,6 @@ export function decimalMarkFor(locale: string): ',' | '.' {
   return part?.value === ',' ? ',' : '.'
 }
 
-/** The decimal mark a currency's documents use ("USD" → ".", "EUR" → ",") —
- * for exports and paper, which follow the money, not the reader. */
-export function decimalMarkForCurrency(currency: string | null | undefined): ',' | '.' {
-  return currency && (DECIMAL_POINT_CURRENCIES as ReadonlySet<string>).has(currency) ? '.' : ','
-}
 
 /**
  * The amount column of a split line. A comma-delimited file with an

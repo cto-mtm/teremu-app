@@ -19,6 +19,7 @@ import IntegrationsCard from '../components/IntegrationsCard.vue'
 import EmailCard from '../components/EmailCard.vue'
 import BankAccountsCard from '../components/BankAccountsCard.vue'
 import ListingCard from '../components/ListingCard.vue'
+import ExportCard from '../components/ExportCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { useQueryAction } from '../composables/useQueryAction'
 import { CARD_GROUP, matchCards, SETTINGS_GROUPS, visibleGroups, type SettingsCardName, type SettingsGroup } from '../lib/settingsGroups'
@@ -56,6 +57,7 @@ const allowed = computed<Record<SettingsCardName, boolean>>(() => ({
   import: auth.can('scan'),
   bank: auth.can('finance'),
   team: isOwner.value,
+  export: auth.can('finance'),
   legal: true,
   health: true,
 }))
@@ -89,6 +91,7 @@ const CARD_TEXT: Record<SettingsCardName, string[]> = {
   import: ['import.settingsTitle', 'import.settingsDesc'],
   bank: ['bank.settings.title'],
   team: ['settings.members.title', 'settings.members.desc'],
+  export: ['settings.export.title', 'settings.export.desc'],
   legal: ['legal.settingsTitle', 'legal.settingsDesc'],
   health: ['settings.healthTitle', 'settings.healthDesc'],
 }
@@ -637,6 +640,11 @@ async function cancelInvite(emailKey: string): Promise<void> {
         </BaseButton>
         <span v-if="laborSaved" class="chip-down">{{ t('settings.labor.saved') }}</span>
       </div>
+    </div>
+
+    <!-- Data export for the accountant (finance): CSV by dataset and calendar period -->
+    <div v-if="allowed.export" v-show="shown('export')" id="card-export" class="rounded-2xl" :class="cardClass('export')">
+      <ExportCard />
     </div>
 
     <!-- POS connections (integrations area; owners always) -->

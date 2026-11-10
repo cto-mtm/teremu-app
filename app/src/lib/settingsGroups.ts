@@ -12,7 +12,7 @@ export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]
 /** Cards the page draws: the vocabulary's `SETTINGS_CARDS`, plus the three that are not deep-link targets. */
 export type SettingsCardName =
   | 'plan' | 'location' | 'listing' | 'language' | 'units' | 'region' | 'currency' | 'tax' | 'labor'
-  | 'integrations' | 'email' | 'import' | 'bank' | 'team' | 'legal' | 'health'
+  | 'integrations' | 'email' | 'import' | 'bank' | 'team' | 'export' | 'legal' | 'health'
 
 export const CARD_GROUP: Record<SettingsCardName, SettingsGroup> = {
   language: 'you',
@@ -24,6 +24,7 @@ export const CARD_GROUP: Record<SettingsCardName, SettingsGroup> = {
   currency: 'money',
   tax: 'money',
   labor: 'money',
+  export: 'money',
   integrations: 'connections',
   email: 'connections',
   bank: 'connections',

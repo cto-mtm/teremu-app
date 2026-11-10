@@ -157,3 +157,38 @@ export async function fetchBlobUrl(path: string): Promise<string | null> {
     return null
   }
 }
+
+/**
+ * Download a file endpoint (the CSV exports): the auth header, the blob and
+ * the filename the server chose. `truncated` = the server cut the file at
+ * its row limit. A refusal (402 paywall, 403) arrives as JSON and comes
+ * back like any apiFetch error, with its status.
+ */
+export async function apiDownload(
+  path: string,
+): Promise<ApiResult<{ blob: Blob; filename: string; truncated: boolean }>> {
+  try {
+    const res = await fetch(BASE_URL + path, { headers: await authHeaders() })
+    if (!res.ok) {
+      const body: unknown = await res.json().catch(() => null)
+      return { ok: false, error: extractError(body, res.status), status: res.status }
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1]
+    return {
+      ok: true,
+      data: { blob: await res.blob(), filename: name ?? 'teremu.csv', truncated: res.headers.get('X-Export-Truncated') === '1' },
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'network error' }
+  }
+}
+
+/** Hand a blob to the browser as a file download. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}

@@ -54,7 +54,7 @@ export function weekStartOf(day: string, weekStartsOn: WeekStart): string {
 }
 
 const monthStartOf = (day: string): string => `${day.slice(0, 7)}-01`
-const quarterStartOf = (day: string): string => {
+export const quarterStartOf = (day: string): string => {
   const m = +day.slice(5, 7)
   return `${day.slice(0, 4)}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0')}-01`
 }
@@ -66,6 +66,31 @@ const nextMonth = (monthStart: string): string => {
 
 /** Days from `from` to `to`, both counted. */
 export const daysBetween = (from: string, to: string): number => Math.round((utc(to) - utc(from)) / DAY_MS) + 1
+
+/** The periods an owner hands an accountant (the data exports). */
+export const EXPORT_PERIODS = ['quarter', 'prevQuarter', 'year', 'prevYear'] as const
+export type ExportPeriod = (typeof EXPORT_PERIODS)[number]
+
+/**
+ * The inclusive days of an export period as of `today`: this quarter or
+ * year so far, or the whole previous one. Calendar periods, never a
+ * rolling count of days: a rolling window would cut the start of the
+ * previous quarter for anyone filing in the first weeks of the next.
+ */
+export function periodBounds(period: ExportPeriod, today: string): { from: string; to: string } {
+  const quarter = quarterStartOf(today)
+  const year = +today.slice(0, 4)
+  switch (period) {
+    case 'quarter':
+      return { from: quarter, to: today }
+    case 'prevQuarter':
+      return { from: quarterStartOf(addDays(quarter, -1)), to: addDays(quarter, -1) }
+    case 'year':
+      return { from: `${year}-01-01`, to: today }
+    case 'prevYear':
+      return { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` }
+  }
+}
 
 /**
  * The window a range covers, ending today (a restaurant day):

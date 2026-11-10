@@ -124,7 +124,11 @@ What the brief says (to decide; draft): yesterday's net sales vs the same weekda
 this month, ingredients about to run out, invoices waiting in triage, POS products to confirm. Each line
 only when it has something to say; nothing to say = no push.
 
-## 5. Exports (none today)
+## 5. Exports (built: CSV, 2026-11-10)
+
+**Decision (Luis):** the free window is the current period only. Built as the current calendar quarter on Free (`402 export_history` for an earlier start), any period on a paid plan. Datasets so far: invoices, invoice lines, expenses, revenue, tax paid by rate (`docs/architecture.md` § Data exports). Not built: vendor spend, stock value, dish costs, XLSX, the accountant ZIP and the expiring link. Note the cost of the choice: on Free, last quarter's books are out of reach in the first weeks of the next one, which is when they are filed.
+
+The original plan, kept for the reasoning:
 
 1. **Export sheet** (screen `export`, permission `finance:read`; invoices also need `triage:read`):
    pick a dataset and a period. Datasets: invoices (header and lines), expenses, revenue, tax paid by
