@@ -23,6 +23,9 @@ describe('screenDenied (the assistant openScreen handoff)', () => {
     expect(screenDenied({ screen: 'pantry', sheet: 'grocery' }, scanOnly)).toBe(true)
     expect(screenDenied({ screen: 'triage' }, scanOnly)).toBe(false)
     expect(screenDenied({ screen: 'settings' }, scanOnly)).toBe(false)
+    // The bank page is finance's.
+    expect(screenDenied({ screen: 'bank' }, scanOnly)).toBe(true)
+    expect(screenDenied({ screen: 'bank' }, member({ finance: 'read' }))).toBe(false)
   })
 
   it('needs the edit level for sheets that create or log something', () => {

@@ -437,3 +437,55 @@ export const FAKE_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
  * per restaurant (409 duplicate_image), so any test that uploads more
  * than once to the same rid must vary the payload. */
 export const uniqueJpeg = (): Buffer => Buffer.concat([FAKE_JPEG, Buffer.from(uniqueId())]);
+
+// ── The assistant (@mtmcya/assistant, mounted at /assistant) ──
+
+const ASSISTANT = `${FUNCTIONS_BASE}/api/assistant`;
+
+export interface AssistantTurn {
+  status: number;
+  text: string;
+  toolCalls: Array<{ toolName: string; input: unknown }>;
+  toolOutputs: unknown[];
+  errors: string[];
+  /** The whole stream (or JSON body) as text, for negative assertions. */
+  raw: string;
+  body?: unknown;
+}
+
+/** POST a turn and parse the UI message stream (SSE `data:` lines). */
+export async function assistantTurn(token: string, rid: string, message: string): Promise<AssistantTurn> {
+  const res = await fetch(`${ASSISTANT}/conversation/turn`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "X-Restaurant-Id": rid,
+      "X-Assistant-Version": "0",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ message: { text: message } }),
+  });
+  const raw = await res.text();
+  if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+    return { status: res.status, text: "", toolCalls: [], toolOutputs: [], errors: [], raw, body: raw ? JSON.parse(raw) : undefined };
+  }
+  const chunks: Array<Record<string, unknown>> = [];
+  for (const line of raw.split("\n")) {
+    if (!line.startsWith("data: ")) continue;
+    const payload = line.slice(6).trim();
+    if (payload === "[DONE]") continue;
+    try {
+      chunks.push(JSON.parse(payload) as Record<string, unknown>);
+    } catch {
+      /* partial line */
+    }
+  }
+  return {
+    status: res.status,
+    text: chunks.filter((c) => c.type === "text-delta").map((c) => String(c.delta ?? "")).join(""),
+    toolCalls: chunks.filter((c) => c.type === "tool-input-available").map((c) => ({ toolName: String(c.toolName), input: c.input })),
+    toolOutputs: chunks.filter((c) => c.type === "tool-output-available").map((c) => c.output),
+    errors: chunks.filter((c) => c.type === "error" || c.type === "tool-output-error").map((c) => String(c.errorText ?? "")),
+    raw,
+  };
+}

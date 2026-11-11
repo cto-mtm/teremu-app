@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getFirestore } from "firebase-admin/firestore";
 import {
   clearFirestore,
+  assistantTurn as turn,
   FUNCTIONS_BASE,
   get,
   makeOwner,
@@ -31,55 +32,8 @@ const quarterStart = (day: string): string =>
  * Vertex. Prompts are the script keys.
  */
 
+
 const ASSISTANT = `${FUNCTIONS_BASE}/api/assistant`;
-
-interface Turn {
-  status: number;
-  text: string;
-  toolCalls: Array<{ toolName: string; input: unknown }>;
-  toolOutputs: unknown[];
-  errors: string[];
-  /** The whole stream (or JSON body) as text, for negative assertions. */
-  raw: string;
-  body?: unknown;
-}
-
-/** POST a turn and parse the UI message stream (SSE `data:` lines). */
-async function turn(token: string, rid: string, message: string): Promise<Turn> {
-  const res = await fetch(`${ASSISTANT}/conversation/turn`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "X-Restaurant-Id": rid,
-      "X-Assistant-Version": "0",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ message: { text: message } }),
-  });
-  const raw = await res.text();
-  if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
-    return { status: res.status, text: "", toolCalls: [], toolOutputs: [], errors: [], raw, body: raw ? JSON.parse(raw) : undefined };
-  }
-  const chunks: Array<Record<string, unknown>> = [];
-  for (const line of raw.split("\n")) {
-    if (!line.startsWith("data: ")) continue;
-    const payload = line.slice(6).trim();
-    if (payload === "[DONE]") continue;
-    try {
-      chunks.push(JSON.parse(payload) as Record<string, unknown>);
-    } catch {
-      /* partial line */
-    }
-  }
-  return {
-    status: res.status,
-    text: chunks.filter((c) => c.type === "text-delta").map((c) => String(c.delta ?? "")).join(""),
-    toolCalls: chunks.filter((c) => c.type === "tool-input-available").map((c) => ({ toolName: String(c.toolName), input: c.input })),
-    toolOutputs: chunks.filter((c) => c.type === "tool-output-available").map((c) => c.output),
-    errors: chunks.filter((c) => c.type === "error" || c.type === "tool-output-error").map((c) => String(c.errorText ?? "")),
-    raw,
-  };
-}
 
 beforeEach(async () => {
   await clearFirestore();

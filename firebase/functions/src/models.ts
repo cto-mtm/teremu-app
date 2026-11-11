@@ -456,9 +456,12 @@ export const menuItemSchema = menuItemDocSchema.refine((m) => m.kind !== "prep" 
 export const revenueSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   amount: z.number().min(0),
-  itemsSold: z.array(
-    z.object({ menuItemId: z.string().min(1), qty: z.number().int().positive() })
-  ),
+  // Absent = a day's total with no dishes (the assistant's proposeRevenue, a typed-in day).
+  itemsSold: z
+    .array(
+      z.object({ menuItemId: z.string().min(1), qty: z.number().int().positive() })
+    )
+    .default([]),
 });
 
 /** PUT /ingredients/:id/recipe-use — "this never goes in a recipe". */

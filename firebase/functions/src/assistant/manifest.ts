@@ -116,7 +116,10 @@ export const manifest = {
   // planned next (docs/client-feedback-2026-11-plan.md §5). Raised to 20k
   // when those landed (getTaxSummary, getFoodBeverageCost and net / tax
   // on the invoice rows, the period / truncation prompt line: ~19.4k used).
-  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 20_000 },
+  // Raised to 25k with the second batch (docs/assistant-refinement-plan.md
+  // §2): getSales, compareVendors, getCostImpact, getTriageQueue,
+  // getPosStatus, getBankStatus, proposeRevenue, proposeExpense (23.4k used). The next batch trims first.
+  limits: { maxQueryLimit: 90, maxPromptPrefixChars: 25_000 },
   tools,
 } satisfies Manifest;
 

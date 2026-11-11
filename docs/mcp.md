@@ -103,6 +103,13 @@ decision does not block step 1 of the rollout.
 | `getVendors` | yes | |
 | `getCounts` | yes | |
 | `getLowStock` | yes | `pantry:read`; the Pantry grocery sheet's rows (`groceryList` in `@teremu/shared`): days of stock left and a quantity to order, never the sales behind them; with `vendor`, that vendor's order lines and whether an email / phone is saved (the address stays on the server) |
+| `getSales` | yes | `finance:read`; plates by dish, or sales by weekday (average day) or week, over a period (default 28 days, max 366, plan history); `code/insights.ts` |
+| `compareVendors` | yes | `vendors:read`; per vendor, last and lowest base-currency unit price of one ingredient from approved invoices (delivery notes, credit memos and bills out), last 12 months |
+| `getCostImpact` | yes | `menu:read`; dishes an ingredient's price moves, cost and margin before / after, via `plateCost`: its last real change or a what-if `changePct` |
+| `getTriageQueue` | yes | `triage:read`; `query` row: documents in `needs_review`, newest first (index status + createdAt) |
+| `getPosStatus` | yes | `integrations:read`; the Settings POS card's `listIntegrations` |
+| `getBankStatus` | yes | `finance:read`; one month of `reconciliationView` (the /bank page's read; it re-runs the matcher when the restaurant is dirty, as the page does) |
+| `proposeRevenue` / `proposeExpense` | yes | `finance:write`; confirm card, then the existing `POST /revenue` (a day's total, `itemsSold` defaults to none) / `POST /expenses` |
 | `getAppHelp` | yes | static help; answers "how do I upload" too, and its upload entry carries the `/scan` URL so a member without `scan:write` still gets the link |
 | `getRevenue`, `getExpenses` | yes | `finance:read` |
 | (payslips) | — | a `payslip` document (#16) carries figures only (period, employees, gross, net, employer cost) and no lines or vendor; invoice rows, `search` and `fetch` must expose those figures and nothing else — never its page image |

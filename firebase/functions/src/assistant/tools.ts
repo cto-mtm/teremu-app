@@ -14,6 +14,8 @@ import { ingredientsByCategory } from "./code/byCategory.js";
 import { taxSummary } from "./code/taxSummary.js";
 import { lowStock } from "./code/groceryTools.js";
 import { foodBeverageCost } from "./code/foodBeverage.js";
+import { costImpact, sales, vendorPrices } from "./code/insights.js";
+import { bankStatus, posStatus } from "./code/status.js";
 
 /**
  * The assistant's capabilities, as data. Each row is a `query` the engine
@@ -141,6 +143,102 @@ export const LowStockRow = z.object({
   hasPhone: z.boolean().optional().describe("With `vendor`, first row: a phone is saved for them").meta(card({ hidden: true })),
 });
 export type LowStockRowT = z.infer<typeof LowStockRow>;
+
+/** What sells (getSales): one row per dish, weekday or week. The first row
+ *  alone carries the period and how many sales days it holds (hidden). */
+export const SalesRow = z.object({
+  key: z.string().meta(card({ hidden: true })),
+  label: z.string().max(60).meta(card({ label: { es: "Qué", en: "What" } })),
+  plates: z.number().nullable().meta(card({ label: { es: "Platos", en: "Plates" }, format: "number" })),
+  sales: z.number().nullable().meta(card({ label: { es: "Ventas", en: "Sales" }, format: "money" })),
+  avgPerDay: z.number().nullable().meta(card({ label: { es: "Media por día", en: "Average day" }, format: "money" })),
+  from: z.string().optional().meta(card({ hidden: true })),
+  to: z.string().optional().meta(card({ hidden: true })),
+  cappedFrom: z.string().nullable().optional().describe("Plan history or the 366-day maximum cut the period here").meta(card({ hidden: true })),
+  salesDays: z.number().optional().describe("Days with sales in the period; 0 = no sales data, say so").meta(card({ hidden: true })),
+});
+export type SalesRowT = z.infer<typeof SalesRow>;
+
+/** A document waiting in Triage (getTriageQueue). */
+const TriageRow = z.object({
+  id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "invoice" })),
+  vendorName: z.string().nullable().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  invoiceDate: z.string().nullable().meta(card({ label: { es: "Fecha", en: "Date" }, format: "date" })),
+  docType: z.string().meta(card({ label: { es: "Tipo", en: "Type" }, format: "badge" })),
+  total: z.number().nullable().meta(card({ hidden: true })),
+  currency: z.string().nullable().describe("The document's own currency (not converted yet)").meta(card({ hidden: true })),
+});
+
+/** A POS connection (getPosStatus), as the Settings card shows it. */
+export const PosStatusRow = z.object({
+  provider: z.string().meta(card({ label: { es: "TPV", en: "POS" }, format: "badge" })),
+  status: z.string().describe("active | pending_location | needs_reauth | disconnected | not_connected").meta(card({ label: { es: "Estado", en: "Status" }, format: "badge" })),
+  location: z.string().max(80).nullable().meta(card({ label: { es: "Local", en: "Location" } })),
+  lastSalesSync: z.string().nullable().meta(card({ label: { es: "Ventas al día hasta", en: "Sales synced" }, format: "datetime" })),
+  importing: z.boolean().describe("The first sales import is still running").meta(card({ hidden: true })),
+  toConfirm: z.number().describe("Products and sections waiting on the POS review page").meta(card({ label: { es: "Por confirmar", en: "To confirm" }, format: "number" })),
+  salesSync: z.string().describe("live = every few minutes; daily = once each morning (Free)").meta(card({ hidden: true })),
+});
+export type PosStatusRowT = z.infer<typeof PosStatusRow>;
+
+/** One month of the bank reconciliation (getBankStatus), as /bank shows it. */
+export const BankStatusRow = z.object({
+  month: z.string().meta(card({ label: { es: "Mes", en: "Month" } })),
+  payments: z.number().meta(card({ label: { es: "Pagos", en: "Payments" }, format: "number" })),
+  matched: z.number().meta(card({ label: { es: "Con documento", en: "Matched" }, format: "number" })),
+  suggested: z.number().describe("Matches waiting for a confirmation").meta(card({ hidden: true })),
+  paidNoReceipt: z.number().meta(card({ label: { es: "Sin factura", en: "No receipt" }, format: "number" })),
+  paidNoReceiptAmount: z.number().meta(card({ label: { es: "Importe sin factura", en: "Amount, no receipt" }, format: "money" })),
+  receiptNotPaid: z.number().meta(card({ label: { es: "Facturas sin pagar", en: "Unpaid invoices" }, format: "number" })),
+  receiptNotPaidAmount: z.number().meta(card({ hidden: true })),
+  accounts: z.number().meta(card({ hidden: true })),
+  statementsThrough: z.string().nullable().describe("Last day any statement covers").meta(card({ hidden: true })),
+});
+export type BankStatusRowT = z.infer<typeof BankStatusRow>;
+
+/** What each vendor charged for one ingredient (compareVendors), cheapest last price first. */
+export const VendorPriceRow = z.object({
+  key: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "vendor" })),
+  vendor: z.string().max(60).meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  ingredient: z.string().max(60).meta(card({ hidden: true })),
+  lastPrice: z.number().meta(card({ label: { es: "Último precio", en: "Last price" }, format: "money" })),
+  lastDate: z.string().meta(card({ label: { es: "Fecha", en: "Date" }, format: "date" })),
+  lowestPrice: z.number().meta(card({ label: { es: "Mínimo", en: "Lowest" }, format: "money" })),
+  unit: z.string().meta(card({ label: { es: "Unidad", en: "Unit" } })),
+  deliveries: z.number().meta(card({ hidden: true })),
+});
+export type VendorPriceRowT = z.infer<typeof VendorPriceRow>;
+
+/** A dish an ingredient's price moves (getCostImpact). The first row alone
+ *  carries the ingredient, the two prices and how many dishes it touches. */
+export const CostImpactRow = z.object({
+  id: z.string().meta(card({ label: { es: "Ver", en: "Open" }, entity: "dish" })),
+  name: z.string().max(80).meta(card({ label: { es: "Plato", en: "Dish" } })),
+  price: z.number().meta(card({ hidden: true })),
+  costBefore: z.number().meta(card({ label: { es: "Coste antes", en: "Cost before" }, format: "money" })),
+  costAfter: z.number().meta(card({ label: { es: "Coste después", en: "Cost after" }, format: "money" })),
+  marginBefore: z.number().nullable().meta(card({ label: { es: "Margen antes %", en: "Margin before %" }, format: "number" })),
+  marginAfter: z.number().nullable().meta(card({ label: { es: "Margen después %", en: "Margin after %" }, format: "number" })),
+  ingredient: z.string().optional().meta(card({ hidden: true })),
+  priceBefore: z.number().optional().meta(card({ hidden: true })),
+  priceAfter: z.number().optional().meta(card({ hidden: true })),
+  whatIf: z.boolean().optional().describe("true = a simulated change; false = its last real price change").meta(card({ hidden: true })),
+  dishesAffected: z.number().optional().meta(card({ hidden: true })),
+});
+export type CostImpactRowT = z.infer<typeof CostImpactRow>;
+
+/** POST /revenue and POST /expenses, as the model drafts them for the user to confirm. */
+const ProposedRevenue = z.object({
+  date: z.string().regex(DATE).describe("YYYY-MM-DD").meta(card({ label: { es: "Fecha", en: "Date" }, format: "date" })),
+  amount: z.number().min(0).describe("Total sales of that day, base currency").meta(card({ label: { es: "Ventas", en: "Sales" }, format: "money" })),
+});
+const ProposedExpense = z.object({
+  date: z.string().regex(DATE).describe("YYYY-MM-DD").meta(card({ label: { es: "Fecha", en: "Date" }, format: "date" })),
+  amount: z.number().positive().describe("Base currency").meta(card({ label: { es: "Importe", en: "Amount" }, format: "money" })),
+  tag: z.string().min(1).max(40).describe("What it is: rent, electricity, cleaning…").meta(card({ label: { es: "Etiqueta", en: "Tag" }, format: "badge" })),
+  vendorName: z.string().max(80).optional().meta(card({ label: { es: "Proveedor", en: "Vendor" } })),
+  note: z.string().max(200).optional().meta(card({ label: { es: "Nota", en: "Note" } })),
+});
 
 /** How much data the restaurant has (getCounts): one row of totals. */
 export const CountsRow = z.object({
@@ -497,6 +595,93 @@ export const tools: ToolRow[] = [
     execute: lowStock,
   },
   {
+    // Code: an aggregate of the revenue days (code/insights.ts).
+    kind: "code",
+    name: "getSales",
+    label: { es: "Ventas", en: "Sales" },
+    description: "What sells: plates by dish, or sales by weekday (average day) or week, over a period (default last 28 days).",
+    permission: "finance:read",
+    input: z.object({
+      by: z.enum(["dish", "weekday", "week"]),
+      from: z.string().regex(DATE).optional(),
+      to: z.string().regex(DATE).optional(),
+      limit: z.number().int().min(1).max(30).default(15),
+    }),
+    output: z.array(SalesRow),
+    execute: sales,
+  },
+  {
+    // Code: approved invoices' lines for one ingredient, grouped by vendor.
+    kind: "code",
+    name: "compareVendors",
+    label: { es: "Precio por proveedor", en: "Price by vendor" },
+    description: "What each vendor charged for one ingredient (last and lowest unit price, last year), cheapest first.",
+    permission: "vendors:read",
+    input: z.object({ ingredient: z.string().min(2).max(80) }),
+    output: z.array(VendorPriceRow),
+    execute: vendorPrices,
+  },
+  {
+    // Code: plateCost on every dish at two prices of one ingredient.
+    kind: "code",
+    name: "getCostImpact",
+    label: { es: "Impacto en platos", en: "Impact on dishes" },
+    description: "Dishes an ingredient's price moves, with cost and margin before/after: its last real change, or a what-if changePct.",
+    permission: "menu:read",
+    input: z.object({
+      ingredient: z.string().min(2).max(80),
+      changePct: z.number().min(-90).max(500).optional(),
+      limit: z.number().int().min(1).max(20).default(10),
+    }),
+    output: z.array(CostImpactRow),
+    execute: costImpact,
+  },
+  {
+    kind: "query",
+    name: "getTriageQueue",
+    label: { es: "Por revisar", en: "To review" },
+    description: "Documents waiting for review in Triage, newest first.",
+    permission: "triage:read",
+    input: z.object({}),
+    query: {
+      collection: "restaurants/{tenant}/invoices",
+      where: [["status", "==", "needs_review"]],
+      orderBy: ["createdAt", "desc"],
+      limit: 20,
+      map: (d) => ({
+        id: d.id,
+        vendorName: d.docType === "payslip" ? "Nómina / Payslip" : str(d.vendorName),
+        invoiceDate: str(d.invoiceDate),
+        docType: String(d.docType ?? "invoice"),
+        total: num(d.total),
+        currency: str(d.currency),
+      }),
+    },
+    output: z.array(TriageRow),
+  },
+  {
+    // Code: the Settings POS card's own reader (pos/connections.ts listIntegrations).
+    kind: "code",
+    name: "getPosStatus",
+    label: { es: "Estado del TPV", en: "POS status" },
+    description: "The POS connection: status, location, when sales last synced, products to confirm.",
+    permission: "integrations:read",
+    input: z.object({}),
+    output: z.array(PosStatusRow),
+    execute: posStatus,
+  },
+  {
+    // Code: the /bank page's own reader (bank/reconcile.ts reconciliationView).
+    kind: "code",
+    name: "getBankStatus",
+    label: { es: "Banco", en: "Bank" },
+    description: "Bank reconciliation of a month (default: the latest a statement covers): payments, matched, paid with no receipt, unpaid invoices.",
+    permission: "finance:read",
+    input: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }),
+    output: z.array(BankStatusRow),
+    execute: bankStatus,
+  },
+  {
     kind: "code",
     name: "getCounts",
     label: { es: "Tus datos en Teremu", en: "Your Teremu data" },
@@ -635,6 +820,24 @@ export const tools: ToolRow[] = [
     confirm: { method: "POST", path: "/menu-items" },
   },
   {
+    kind: "propose",
+    name: "proposeRevenue",
+    label: { es: "Registrar ventas", en: "Log sales" },
+    description: "Log a day's total sales the user tells you (a day the POS does not already report).",
+    permission: "finance:write",
+    input: ProposedRevenue,
+    confirm: { method: "POST", path: "/revenue" },
+  },
+  {
+    kind: "propose",
+    name: "proposeExpense",
+    label: { es: "Registrar gasto", en: "Log expense" },
+    description: "Log a non-food expense the user tells you (rent, electricity, cleaning), with a tag.",
+    permission: "finance:write",
+    input: ProposedExpense,
+    confirm: { method: "POST", path: "/expenses" },
+  },
+  {
     kind: "handoff",
     name: "openScanner",
     label: { es: "Escanear factura", en: "Scan invoice" },
@@ -691,7 +894,7 @@ export const tools: ToolRow[] = [
     description: "Open an app screen — optionally a sheet, tab or Settings card on it. getAppHelp's `open` gives the exact call.",
     permission: "app:read",
     input: z.object({
-      screen: z.enum(["pulse", "scan", "import", "triage", "menu", "pantry", "vendors", "settings", "pricing", "setup"]),
+      screen: z.enum(["pulse", "scan", "import", "triage", "menu", "pantry", "vendors", "bank", "settings", "pricing", "setup"]),
       sheet: z.enum(["grocery", "plan", "add-ingredient", "revenue", "expense", "menu-scan", "new-dish", "new-prep"]).optional(),
       tab: z.enum(["providers", "preps"]).optional(),
       card: settingsCardSchema.optional(),

@@ -28,6 +28,7 @@ const SCREEN_NEEDS: Record<string, [PermArea, PermLevel] | null> = {
   menu: ['menu', 'read'],
   pantry: ['pantry', 'read'],
   vendors: ['vendors', 'read'],
+  bank: ['finance', 'read'],
   settings: null,
   pricing: null,
   setup: null, // owner-only, below
