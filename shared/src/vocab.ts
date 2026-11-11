@@ -356,7 +356,7 @@ export type SetupListing = z.infer<typeof setupListingSchema>;
 /** The Settings cards a link may land on (`/settings?card=<name>`): the
  * assistant's openScreen, the email mails, and Stripe Checkout's return
  * (`returnCard`) all name one. Each is `#card-<name>` in SettingsPage. */
-export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team", "export"] as const;
+export const SETTINGS_CARDS = ["plan", "location", "listing", "language", "units", "region", "currency", "tax", "labor", "integrations", "email", "bank", "team", "export", "notifications"] as const;
 export const settingsCardSchema = z.enum(SETTINGS_CARDS);
 export type SettingsCard = z.infer<typeof settingsCardSchema>;
 

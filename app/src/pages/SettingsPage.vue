@@ -20,6 +20,7 @@ import EmailCard from '../components/EmailCard.vue'
 import BankAccountsCard from '../components/BankAccountsCard.vue'
 import ListingCard from '../components/ListingCard.vue'
 import ExportCard from '../components/ExportCard.vue'
+import NotificationsCard from '../components/NotificationsCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import { useQueryAction } from '../composables/useQueryAction'
 import { CARD_GROUP, matchCards, SETTINGS_GROUPS, visibleGroups, type SettingsCardName, type SettingsGroup } from '../lib/settingsGroups'
@@ -48,6 +49,7 @@ const allowed = computed<Record<SettingsCardName, boolean>>(() => ({
   listing: isOwner.value,
   language: true,
   units: true,
+  notifications: true,
   region: isOwner.value,
   currency: isOwner.value,
   tax: isOwner.value,
@@ -92,6 +94,7 @@ const CARD_TEXT: Record<SettingsCardName, string[]> = {
   bank: ['bank.settings.title'],
   team: ['settings.members.title', 'settings.members.desc'],
   export: ['settings.export.title', 'settings.export.desc'],
+  notifications: ['settings.notifications.title', 'settings.notifications.desc'],
   legal: ['legal.settingsTitle', 'legal.settingsDesc'],
   health: ['settings.healthTitle', 'settings.healthDesc'],
 }
@@ -538,6 +541,10 @@ async function cancelInvite(emailKey: string): Promise<void> {
           {{ t('settings.' + system) }}
         </button>
       </div>
+    </div>
+
+    <div v-show="shown('notifications')" id="card-notifications" class="rounded-2xl" :class="cardClass('notifications')">
+      <NotificationsCard />
     </div>
 
     <!-- Country & timezone (owner only) — device-region defaults, editable -->

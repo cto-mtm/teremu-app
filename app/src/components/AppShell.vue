@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useInvoicesStore } from '../stores/invoices'
@@ -17,6 +17,8 @@ import OnboardingWizard from './OnboardingWizard.vue'
 import PwaBanners from './PwaBanners.vue'
 import { useRange } from '../composables/useRange'
 import { useAppNotice } from '../composables/useAppNotice'
+import { useBrowserNotify } from '../composables/useBrowserNotify'
+import { isNotifyMessage } from '../lib/browserNotify'
 import logoColor from '../assets/logo-color.svg'
 
 const { t } = useI18n()
@@ -72,6 +74,37 @@ function secondaryNotice(): void {
   else if (noticeId.value === 'lowStock') lowStockDone()
 }
 
+// Browser reminders (lib/browserNotify.ts): the notice in the slot is also
+// raised as a system notification when the person is looking elsewhere, with
+// its action and "later" as buttons. The service worker reports a click.
+const browserNotify = useBrowserNotify()
+function raiseNotice(): void {
+  const n = notice.value
+  if (!n) return
+  void browserNotify.maybeRaise({
+    id: n.id,
+    title: n.title,
+    body: n.body,
+    url: n.to ? router.resolve(n.to).fullPath : '/',
+    actionLabel: n.actionLabel,
+    dismissLabel: n.dismissLabel,
+  })
+}
+function onWorkerMessage(e: MessageEvent): void {
+  if (!isNotifyMessage(e.data)) return
+  if (e.data.type === 'teremu-notify-open') void router.push(e.data.url)
+  // "Later" on a notification means what it means on the banner, if that notice is still the one showing.
+  else if (e.data.id === noticeId.value) dismissNotice()
+}
+watch(notice, raiseNotice)
+onMounted(() => {
+  document.addEventListener('visibilitychange', raiseNotice)
+  navigator.serviceWorker?.addEventListener('message', onWorkerMessage)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', raiseNotice)
+  navigator.serviceWorker?.removeEventListener('message', onWorkerMessage)
+})
 // Mobile: the sidebar is an off-canvas drawer toggled by the hamburger;
 // from md up it's always visible and this flag is ignored.
 const navOpen = ref(false)

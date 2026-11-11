@@ -103,7 +103,10 @@ Next, after §3a:
   access never sees it; answers are per browser, so a shared kitchen tablet and the owner's phone each
   ask once; the computation runs on every page (cheap today, revisit with large menus).
 
-## 4. Notifications
+## 4. Notifications (built: browser reminders, 2026-11-10)
+
+**Decision (Luis, 2026-11-10): browser notifications with no backend.** Built: Settings → You → Browser notifications (`NotificationsCard.vue`, `composables/useBrowserNotify.ts`, `lib/browserNotify.ts`). While Teremu is open but out of sight (a background tab, the installed app's window) for 3 seconds, the notice in the app slot (low stock, POS products to confirm, bank statement) is also raised as a system notification through the service worker, with the notice's action and *later* as buttons (Chromium shows buttons; other browsers the notification only). A click focuses the app and navigates where the banner would (`public/sw.js` `notificationclick` posts the in-app path; only paths, never another site); *later* does what the banner's *later* does. Once a day per notice text, per device (`localStorage` `teremu-notify`); the permission is asked from the button, never on load; not offered in the native shell. Limits: nothing with the app closed (that is push, §6); one notice at a time, the one the slot shows. The rest of this section (push topics, the daily brief) still stands for §6.
+
 
 Channels: **in-app notice** (exists) and **push** (§6). No email for briefs or reminders (decision 3);
 existing transactional emails (invites, listing claims, email-quota, re-auth) are unchanged.

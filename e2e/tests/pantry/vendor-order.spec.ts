@@ -21,6 +21,19 @@ test.describe('Vendor order', () => {
 
   test('shows the order, the ways to send it, and the way to add a contact', async ({ page }, testInfo) => {
     test.slow()
+    // Browser reminders: allowed up front, and the worker's showNotification recorded
+    // (headless Chromium shows nothing we could look at).
+    await page.context().grantPermissions(['notifications'])
+    await page.addInitScript(() => {
+      const w = window as unknown as { __notifs: Array<{ title: string; data: { id: string; url: string }; actions: Array<{ action: string; title: string }> }> }
+      w.__notifs = []
+      // Headless Chromium grants the permission (permissions.query says so) but still reports 'denied' here.
+      Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' })
+      ServiceWorkerRegistration.prototype.showNotification = function (title: string, options?: NotificationOptions & { actions?: Array<{ action: string; title: string }> }) {
+        w.__notifs.push({ title, data: options?.data, actions: options?.actions ?? [] })
+        return Promise.resolve()
+      }
+    })
     // An owner holds at most 3 Free locations: on Pro first, so the create is never refused.
     await setPlanEverywhere('pro')
     const location = unique(testInfo, 'Sucursal Pedido')
@@ -68,6 +81,36 @@ test.describe('Vendor order', () => {
     const wa = withContact.getByRole('link', { name: 'WhatsApp' })
     await expect(wa).toHaveAttribute('href', /^https:\/\/wa\.me\/34600111222\?text=/)
     await expect(withContact.getByTestId('vendor-order-nocontact')).toHaveCount(0)
+
+    // ── Browser reminders: the banner is also raised as a notification when the app is out of sight ──
+    await page.goto('/settings?card=notifications')
+    await page.getByTestId('notifications-enable').click()
+    await expect(page.getByTestId('notifications-test')).toBeVisible()
+    await page.goto('/menu')
+    await expect(banner).toBeVisible()
+    const hide = () =>
+      page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    const raised = () => page.evaluate(() => (window as unknown as { __notifs: unknown[] }).__notifs.length)
+    // Out of sight for a few seconds (not just leaving the page): raised once.
+    await hide()
+    await expect.poll(raised, { timeout: 10_000 }).toBe(1)
+    const [note] = await page.evaluate(() => (window as unknown as { __notifs: unknown[] }).__notifs) as Array<{ title: string; data: { id: string; url: string }; actions: Array<{ action: string; title: string }> }>
+    expect(note.title).toContain('se acaba pronto')
+    expect(note.data).toEqual({ id: 'lowStock', url: '/pantry?sheet=grocery' })
+    expect(note.actions.map((a) => a.action)).toEqual(['open', 'later'])
+    // Once a day: hiding it again changes nothing.
+    await hide()
+    await page.waitForTimeout(4000)
+    expect(await raised()).toBe(1)
+    // The worker reports a click on its button: the app goes where the notice leads.
+    await page.evaluate(() =>
+      navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'teremu-notify-open', id: 'lowStock', url: '/pantry?sheet=grocery' } })),
+    )
+    await expect(page).toHaveURL(/\/pantry\?sheet=grocery|\/pantry$/)
+    await expect(page.getByTestId('vendor-order').filter({ hasText: vendor })).toBeVisible()
 
     // ── "Ya lo pedí": the banner stays away, also after a reload ──
     await page.goto('/menu')

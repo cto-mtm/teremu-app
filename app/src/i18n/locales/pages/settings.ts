@@ -165,7 +165,19 @@ const es = {
     failed: 'No se pudo preparar la descarga.',
     truncated: 'El periodo tiene más filas de las que caben en un archivo: se descargaron las primeras. Prueba con un periodo más corto.',
   },
-  tabs: {
+  notifications: {
+    title: 'Avisos del navegador',
+    desc: 'Con Teremu abierto en segundo plano, te avisa de lo que importa (se acaba un ingrediente, productos del TPV por confirmar, el extracto del banco) con un botón para ir directo. Una vez al día por aviso, solo en este dispositivo. Con la app cerrada no avisa.',
+    enable: 'Activar avisos',
+    disable: 'Desactivar',
+    on: 'Activados en este dispositivo',
+    test: 'Probar',
+    testTitle: 'Así te avisará Teremu',
+    testBody: 'Toca el aviso o su botón para volver aquí.',
+    testDismiss: 'Más tarde',
+    denied: 'El navegador tiene bloqueados los avisos de Teremu. Actívalos en los permisos del sitio (el candado junto a la dirección) y vuelve aquí.',
+    unsupported: 'Este navegador o dispositivo no permite avisos.',
+  },  tabs: {
     you: 'Tú',
     restaurant: 'Local',
     money: 'Dinero',
@@ -352,7 +364,19 @@ const en: typeof es = {
     failed: 'Could not prepare the download.',
     truncated: 'The period has more rows than fit in one file: the first ones were downloaded. Try a shorter period.',
   },
-  tabs: {
+  notifications: {
+    title: 'Browser notifications',
+    desc: 'With Teremu open in the background, it tells you what matters (an ingredient running out, POS products to confirm, the bank statement) with a button that takes you straight there. Once a day per notice, on this device only. With the app closed it does not notify.',
+    enable: 'Turn on notifications',
+    disable: 'Turn off',
+    on: 'On for this device',
+    test: 'Try it',
+    testTitle: 'This is how Teremu will notify you',
+    testBody: 'Tap the notification or its button to come back here.',
+    testDismiss: 'Later',
+    denied: 'Your browser is blocking notifications from Teremu. Allow them in the site permissions (the padlock next to the address) and come back.',
+    unsupported: 'This browser or device does not support notifications.',
+  },  tabs: {
     you: 'You',
     restaurant: 'Restaurant',
     money: 'Money',

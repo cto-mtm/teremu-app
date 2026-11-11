@@ -65,3 +65,32 @@ async function receiveShare(req) {
   }
   return Response.redirect(new URL('./scan', self.registration.scope).href, 303)
 }
+
+// Browser reminders (src/lib/browserNotify.ts): the app raises a notification
+// through this worker (registration.showNotification) when it is open but
+// out of sight. A click, or its action button, brings the app forward and
+// tells it what to do; "later" is answered by the app, which knows the
+// notice. No push: nothing here runs while the app is closed.
+self.addEventListener('notificationclick', (event) => {
+  const n = event.notification
+  const { id, url } = n.data || {}
+  n.close()
+  event.waitUntil(
+    (async () => {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const win = wins[0]
+      if (event.action === 'later') {
+        if (win) win.postMessage({ type: 'teremu-notify-later', id })
+        return
+      }
+      // In-app paths only: never another site, never `//host`.
+      const path = typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') ? url : '/'
+      if (win) {
+        await win.focus()
+        win.postMessage({ type: 'teremu-notify-open', id, url: path })
+      } else {
+        await self.clients.openWindow(path)
+      }
+    })(),
+  )
+})
