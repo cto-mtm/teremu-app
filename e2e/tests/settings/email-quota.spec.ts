@@ -24,7 +24,8 @@ test.describe('Email import at the plan limit', () => {
 
   test('holds the invoices at the cap, says so everywhere, and lets them in on upgrade', async ({ page }, testInfo) => {
     test.slow()
-    await setPlanEverywhere('free')
+    // An owner holds at most 3 Free locations: create on Pro, then go Free.
+    await setPlanEverywhere('pro')
     const location = unique(testInfo, 'Sucursal Límite')
 
     // ── A fresh location, its month's documents already spent ──
@@ -34,6 +35,7 @@ test.describe('Email import at the plan limit', () => {
     await page.getByPlaceholder('Nombre de la ubicación').fill(location)
     await page.getByRole('button', { name: 'Crear' }).click()
     await expect(page.getByRole('button', { name: 'Ubicación actual' })).toContainText(location)
+    await setPlanEverywhere('free')
     await setScanUsageEverywhere(25, location)
 
     // ── Connect: the first check finds the invoices and holds them ──

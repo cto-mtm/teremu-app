@@ -14,12 +14,15 @@
  */
 import { test, expect } from '../../fixtures'
 import { unique } from '../../flows/data'
+import { setPlanEverywhere } from '../../flows/plan.flow'
 
 test.describe('Email import', () => {
   test.skip(({ isMobile }) => !!isMobile, 'desktop-only: the location switcher is in the sidebar')
 
   test('connects an inbox, brings its invoices into Triage and disconnects', async ({ page }, testInfo) => {
     test.slow()
+    // An owner holds at most 3 Free locations: on Pro, so the create is never refused.
+    await setPlanEverywhere('pro')
     const location = unique(testInfo, 'Sucursal Correo')
 
     // ── A fresh location becomes the active one ──

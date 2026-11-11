@@ -27,8 +27,8 @@ async function logVendorExpense(page: Page, vendor: string, date: string): Promi
   await page.getByRole('button', { name: 'Gasto', exact: true }).click()
   await page.getByLabel('Fecha').fill(date)
   await page.getByLabel(/^Importe/).fill('25')
-  await page.getByLabel('Categoría').fill('Mantenimiento')
-  await page.getByLabel(/^Proveedor/).fill(vendor)
+  await page.getByRole('combobox', { name: 'Categoría', exact: true }).fill('Mantenimiento')
+  await page.getByRole('textbox', { name: /^Proveedor/ }).fill(vendor)
   const saved = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/expenses') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Guardar', exact: true }).click()
   expect((await saved).ok(), 'the expense was saved').toBe(true)
@@ -125,12 +125,12 @@ test.describe('Chart range tabs', () => {
     await expect(panel.getByText('Gasto por proveedor')).toBeVisible()
 
     await tab(page, '12 semanas').click()
-    await expect(panel.getByText(recent).first()).toBeVisible()
-    await expect(panel.getByText(older).first()).toBeVisible()
+    await expect(panel.getByRole('button', { name: recent }).first()).toBeVisible()
+    await expect(panel.getByRole('button', { name: older }).first()).toBeVisible()
 
     // 4 weeks: the older payee is out of the range, list and pie alike.
     await tab(page, '4 semanas').click()
-    await expect(panel.getByText(recent).first()).toBeVisible()
+    await expect(panel.getByRole('button', { name: recent }).first()).toBeVisible()
     await expect(panel.getByText(older)).toHaveCount(0)
     await expect(panel.getByText('últimas 4 semanas').first()).toBeVisible()
   })
