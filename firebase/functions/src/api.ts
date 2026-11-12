@@ -1200,6 +1200,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         lastUnitPrice: body.lastUnitPrice ?? null,
         prevUnitPrice: null,
         lastPriceAt: body.lastUnitPrice != null ? Date.now() : null,
+        ...(body.estUnitPrice != null ? { estUnitPrice: body.estUnitPrice } : {}),
         lastVendorName: null,
         theoreticalQty: body.theoreticalQty ?? 0,
         lastCountQty: null,
@@ -1339,7 +1340,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         unit: d.get("unit") as CatalogEntry["unit"],
         ...(Array.isArray(d.get("aliases")) ? { aliases: d.get("aliases") as string[] } : {}),
       }));
-      const drafts = await draftRecipes(dishes, catalog);
+      const drafts = await draftRecipes(dishes, catalog, { country: planInfo.country ?? "unknown", currency: planInfo.currency });
       return json(res, 200, { drafts });
     }
   }

@@ -10,6 +10,7 @@ import { useEmailWaiting } from '../composables/useEmailWaiting'
 import { useAuthStore } from '../stores/auth'
 import BaseButton from '../components/BaseButton.vue'
 import AppIcon from '../components/AppIcon.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /**
  * In-app plan comparison. Copy mirrors PLAN_LIMITS on the server and
@@ -104,6 +105,7 @@ async function changePlan(): Promise<void> {
 
 <template>
   <div class="mx-auto max-w-3xl space-y-6">
+    <PageNavButton />
     <div class="space-y-2 text-center">
       <h1 class="text-2xl font-bold">{{ t('pricing.title') }}</h1>
       <p class="mx-auto max-w-xl text-sm leading-relaxed text-smoke">{{ t('pricing.subtitle') }}</p>

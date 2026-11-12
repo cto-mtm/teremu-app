@@ -2,7 +2,7 @@ const es = {
   tab: {
     pulse: 'Panel',
     scan: 'Escanear',
-    triage: 'Triaje',
+    triage: 'Revisar',
     menu: 'Menú',
     pantry: 'Despensa',
     vendors: 'Proveedores',
@@ -51,7 +51,7 @@ const en: typeof es = {
   tab: {
     pulse: 'Dashboard',
     scan: 'Scan',
-    triage: 'Triage',
+    triage: 'Review',
     menu: 'Menu',
     pantry: 'Pantry',
     vendors: 'Vendors',

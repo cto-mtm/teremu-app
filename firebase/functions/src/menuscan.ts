@@ -150,7 +150,8 @@ export async function extractMenuFromText(text: string): Promise<MenuScanResult>
 }
 
 /**
- * Offline stand-in (no key, no cassette): "Name ..... 12,50 €" lines are
+ * Offline stand-in (no key, no cassette): "Name ..... 12,50 €" (or
+ * "Name ..... $14.50") lines are
  * dishes, short price-less lines above them are section headings. Good
  * enough for the emulator fixtures and an honest first pass on simple
  * sites; the model does the real work when it is available.
@@ -158,7 +159,7 @@ export async function extractMenuFromText(text: string): Promise<MenuScanResult>
 export function mockMenuFromText(text: string): MenuScanResult {
   const dishes: MenuScanResult["dishes"] = [];
   let section: string | null = null;
-  const line = /^(.{2,80}?)[\s.·…:\-–—]*(?:€\s*)?(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:€|eur|euros)?$/i;
+  const line = /^(.{2,80}?)[\s.·…:\-–—]*(?:[€$]\s*)?(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:€|eur|euros)?$/i;
   for (const raw of text.split(/\n+/)) {
     const l = raw.trim();
     if (!l) continue;
@@ -183,7 +184,7 @@ Reply with ONLY a JSON object (no markdown fences, no commentary) in exactly thi
     {
       "dish": "copy the DISH name exactly",
       "lines": [
-        { "match": "EXACT name from CATALOG if the ingredient is the same product, else null", "name": "ingredient name (used when match is null)", "qty": 180, "unit": "one of: kg, g, L, ml, lb, oz, gal, qt, pt, floz, each, dozen", "category": "one of: produce, meat, poultry, seafood, dairy, bakery, dry, beverage, alcohol, cleaning, other" }
+        { "match": "EXACT name from CATALOG if the ingredient is the same product, else null", "name": "ingredient name (used when match is null)", "qty": 180, "unit": "one of: kg, g, L, ml, lb, oz, gal, qt, pt, floz, each, dozen", "category": "one of: produce, meat, poultry, seafood, dairy, bakery, dry, beverage, alcohol, cleaning, other", "estPrice": 0.00, "estPriceUnit": "the unit estPrice is per — one of: kg, L, lb, gal, each, dozen" }
       ]
     }
   ]
@@ -194,6 +195,7 @@ Rules:
 - STRONGLY prefer CATALOG entries — copy the entry EXACTLY into "match" when it is the same product in any language or spelling. Only invent a new "name" when nothing on the list fits.
 - Quantities are per ONE plate, in sensible kitchen units (g/ml for most things, "each" for countables). E.g. a salmon main ≈ 160-200 g of salmon.
 - These are estimates for a starting point — plausible over precise.
+- "estPrice": what a small independent restaurant in the MARKET below typically pays its supplier (wholesale, not supermarket retail) for this ingredient today, in the MARKET currency, per "estPriceUnit" — the unit it is bought by (kg or lb for solids, L or gal for liquids, each or dozen for countables). A number, no currency symbol. null only if you truly cannot guess.
 - Answer in the same language the dish names are written in.`;
 
 const draftLineSchema = z.object({
@@ -202,6 +204,8 @@ const draftLineSchema = z.object({
   qty: z.coerce.number().positive().catch(0),
   unit: unitSchema.catch("g"),
   category: categorySchema.catch("other"),
+  estPrice: z.coerce.number().positive().max(100_000).nullable().catch(null),
+  estPriceUnit: unitSchema.nullable().catch(null),
 });
 
 const draftSchema = z.object({
@@ -239,6 +243,17 @@ export interface DraftLine {
   qty: number;
   unit: Unit;
   category: Category;
+  /** Typical supplier price per `estPriceUnit` in the restaurant's base
+   * currency (docs/prep-recipes.md § Estimated prices). The app stores it
+   * on an ingredient it creates; costing uses it until a receipt prices it. */
+  estPrice: number | null;
+  estPriceUnit: Unit | null;
+}
+
+/** Where the restaurant buys: the estimate's country and currency. */
+export interface DraftMarket {
+  country: string;
+  currency: string;
 }
 
 export interface RecipeDraft {
@@ -249,12 +264,13 @@ export interface RecipeDraft {
 export async function draftRecipes(
   dishes: string[],
   catalog: CatalogEntry[],
+  market: DraftMarket,
 ): Promise<RecipeDraft[]> {
   if (!llmEnabled()) {
     logger.warn("LLM backend not configured — returning mock recipe drafts");
     return mockDrafts(dishes, catalog);
   }
-  const prompt = `${DRAFT_PROMPT}\n\nCATALOG:\n${JSON.stringify(
+  const prompt = `${DRAFT_PROMPT}\n\nMARKET: country ${market.country}, currency ${market.currency}\n\nCATALOG:\n${JSON.stringify(
     catalog.slice(0, 300).map((c) => c.name),
   )}\n\nDISHES:\n${JSON.stringify(dishes)}`;
   const raw = await callModel([{ type: "text", text: prompt }], 4096, "recipe-drafts", {
@@ -282,6 +298,9 @@ export async function draftRecipes(
           qty: l.qty,
           unit: l.unit,
           category: l.category,
+          // A price without its unit can't be converted: drop both.
+          estPrice: l.estPrice != null && l.estPriceUnit ? l.estPrice : null,
+          estPriceUnit: l.estPrice != null ? l.estPriceUnit : null,
         };
       })
       .filter((l) => l.name.length > 0),
@@ -301,7 +320,8 @@ function mockDrafts(dishes: string[], catalog: CatalogEntry[]): RecipeDraft[] {
     if (catalog.length === 0) {
       return {
         dish,
-        lines: [{ ingredientId: null, name: "Main ingredient", qty: 150, unit: "g" as Unit, category: "other" as Category }],
+        // A round mock estimate, so the offline flow shows an estimated cost.
+        lines: [{ ingredientId: null, name: "Main ingredient", qty: 150, unit: "g" as Unit, category: "other" as Category, estPrice: 10, estPriceUnit: "kg" as Unit }],
       };
     }
     const picks = new Map<string, CatalogEntry>();
@@ -316,6 +336,8 @@ function mockDrafts(dishes: string[], catalog: CatalogEntry[]): RecipeDraft[] {
         name: c.name,
         ...qtyFor(c.unit),
         category: "other" as Category,
+        estPrice: null,
+        estPriceUnit: null,
       })),
     };
   });

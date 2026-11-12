@@ -1,6 +1,7 @@
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { extractMenu, extractMenuFromText } from "../menuscan.js";
+import { packFor } from "../countries/index.js";
 import { RequestError } from "../pipeline.js";
 import type { MatchDish } from "../pos/matching.js";
 import { mergeCandidates, type Candidate, type FoundDish } from "./merge.js";
@@ -62,10 +63,14 @@ const DAY_MS = 86_400_000;
 const db = () => getFirestore();
 export const importsCol = (rid: string) => db().collection(`restaurants/${rid}/listingImports`);
 
-/** What the client sees — page texts stay server-side. */
+/** What the client sees — page texts stay server-side. `currency` is the
+ * one the place's own prices are written in (its country pack's), so the
+ * review screen shows "$14.50" for a Louisville menu before the commit
+ * sets the location's country (docs/multi-currency.md: packs decide). */
 export function importView(id: string, job: ImportJob) {
   const { pages: _pages, expiresAt: _exp, createdBy: _by, ...rest } = job;
-  return { id, ...rest };
+  const country = job.place?.country ?? null;
+  return { id, ...rest, currency: country ? packFor(country).defaultCurrency : null };
 }
 
 export async function loadImport(rid: string, id: string): Promise<ImportJob> {

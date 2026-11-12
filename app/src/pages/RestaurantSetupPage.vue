@@ -4,10 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import BaseButton from '../components/BaseButton.vue'
 import BaseSpinner from '../components/BaseSpinner.vue'
-import { useEmailConnect } from '../composables/useEmailConnect'
-import { apiFetch } from '../lib/api'
 import { decimalMarkFor, parseAmount } from '../lib/csv'
-import { emailStatusSchema } from '../lib/schemas'
 import { useAuthStore } from '../stores/auth'
 import { useKitchenStore } from '../stores/kitchen'
 import { priceChanged, useListingStore, type ReviewDish } from '../stores/listing'
@@ -25,22 +22,6 @@ const auth = useAuthStore()
 const kitchen = useKitchenStore()
 const listing = useListingStore()
 const router = useRouter()
-
-// The done screen invites the owner to connect an inbox (docs/email-
-// quota-paywall-plan.md Phase 5): only when the app may advertise email
-// import (Gmail verified) and this person may connect one, and not when
-// an inbox already feeds this location. One GET /email, on arrival.
-const { busy: emailBusy, connect: connectEmail } = useEmailConnect()
-const emailOffer = ref<string | null>(null) // the provider to offer
-const emailFailed = ref(false)
-async function offerEmail(): Promise<void> {
-  if (!auth.profile?.features.emailImport || !auth.can('integrations', 'edit')) return
-  const res = await apiFetch('/email', undefined, emailStatusSchema)
-  if (res.ok && !res.data.inboxes.length) emailOffer.value = res.data.providers.find((p) => p.available)?.provider ?? null
-}
-async function onConnectEmail(): Promise<void> {
-  emailFailed.value = emailOffer.value ? (await connectEmail(emailOffer.value)) !== null : false
-}
 
 type Phase = 'search' | 'importing' | 'review' | 'done'
 const phase = ref<Phase>('search')
@@ -199,7 +180,10 @@ function toggleSection(list: ReviewDish[]): void {
   for (const d of list) d.selected = !all
 }
 
-const money = (x: number) => n(x, 'currency')
+// The listing's prices are in the place's currency, which may not be the
+// location's yet (the commit adopts it): format with it when known.
+const money = (x: number) =>
+  listing.job?.currency ? n(x, { key: 'currency', currency: listing.job.currency }) : n(x, 'currency')
 const plainPrice = (x: number) => n(x, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false })
 
 // Inline edit — one row at a time.
@@ -265,6 +249,14 @@ async function onPhoto(e: Event): Promise<void> {
   if (!file) return
   photoMessage.value = ''
   if (!(await listing.addMenuPhoto(file))) photoMessage.value = errorText(listing.error)
+}
+
+/** A price only waiting for a "looks right" (not a two-price conflict,
+ * which needs the owner's pick). */
+const plainPending = (d: ReviewDish): boolean => d.selected && !d.confirmed && d.price !== null && d.altPrice === undefined
+const plainToReview = computed(() => listing.dishes.filter(plainPending).length)
+function confirmAllPrices(): void {
+  for (const d of listing.dishes.filter(plainPending)) d.confirmed = true
 }
 
 const websiteUrl = ref('')
@@ -378,12 +370,10 @@ async function confirmImport(): Promise<void> {
   await auth.reloadProfile()
   void kitchen.refresh()
   phase.value = 'done'
-  void offerEmail()
 }
 
-/** Hand off to the recipe wizard; the first-login tour waits for it. */
+/** Hand off to the recipe wizard on the Menu page (it drafts at once). */
 function estimateRecipes(): void {
-  listing.handoff = true
   void router.replace({ path: '/menu', query: { recipes: 'listing' } })
 }
 
@@ -626,6 +616,15 @@ const initials = (name: string) => {
               <span v-else class="chip-down"><AppIcon name="check" class="h-3 w-3 shrink-0" /> {{ t('setup.review.allReviewed') }}</span>
             </div>
             <p class="text-xs text-smoke">{{ t('setup.review.menuHint') }}</p>
+            <!-- A photographed menu flags every price: one tap instead of one per dish -->
+            <button
+              v-if="plainToReview >= 3"
+              class="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-semibold hover:border-herb"
+              data-testid="setup-confirm-all"
+              @click="confirmAllPrices"
+            >
+              <AppIcon name="check" class="icon-inline" /> {{ t('setup.review.allLookRight', { n: plainToReview }, plainToReview) }}
+            </button>
 
             <div v-for="[section, list] in sections" :key="section ?? '—'" class="space-y-1">
               <div class="flex items-center justify-between pt-1">
@@ -729,6 +728,10 @@ const initials = (name: string) => {
             <div class="text-sm font-semibold">{{ t('setup.review.emptyTitle') }}</div>
             <p class="mx-auto max-w-sm text-xs text-smoke">
               {{ listing.job.menuNote === 'pdf' ? t('setup.review.pdfMenu') : t('setup.review.emptyBody') }}
+            </p>
+            <!-- No menu online is fine: the task is done either way (persona: no setup project) -->
+            <p class="mx-auto max-w-sm text-xs font-medium text-herb-700" data-testid="setup-no-menu-ok">
+              {{ t('setup.review.emptyOk') }}
             </p>
           </div>
 
@@ -854,27 +857,34 @@ const initials = (name: string) => {
         </div>
         <h1 class="text-3xl font-bold">{{ t('setup.done.title') }}</h1>
         <p class="max-w-sm text-sm leading-relaxed text-smoke">
-          {{ t('setup.done.body', { n: outcome.saved, name: restaurantName }, outcome.saved) }}
+          {{
+            outcome.saved
+              ? t('setup.done.body', { n: outcome.saved, name: restaurantName }, outcome.saved)
+              : t('setup.done.bodyNoMenu', { name: restaurantName })
+          }}
         </p>
         <p v-if="outcome.link === 'contested'" class="max-w-sm rounded-xl bg-ember-50 px-3 py-2 text-xs leading-relaxed text-ember-700">
           {{ t('setup.done.contested') }}
         </p>
-        <div v-if="emailOffer" class="w-full max-w-sm space-y-2 rounded-xl border border-gray-200 p-4 text-left">
-          <p class="text-sm font-semibold"><AppIcon name="mail" class="icon-inline" /> {{ t('setup.done.email.title') }}</p>
-          <p class="text-xs leading-relaxed text-smoke">{{ t('setup.done.email.body') }}</p>
-          <p class="text-xs leading-relaxed text-smoke">{{ t('setup.done.email.otherAccount') }}</p>
-          <p v-if="emailFailed" class="text-xs text-coral-600" role="alert">{{ t('email.error.generic') }}</p>
-          <BaseButton :disabled="emailBusy" @click="onConnectEmail">
-            {{ emailBusy ? t('email.connecting') : t('email.connect', { provider: t('email.provider.' + emailOffer) }) }}
-          </BaseButton>
-        </div>
         <div class="flex gap-2">
-          <BaseButton variant="ghost" @click="router.replace('/')">{{ t('setup.done.toPulse') }}</BaseButton>
-          <!-- New dishes have prices but no recipes yet: draft them next -->
-          <BaseButton v-if="outcome.created" variant="herb" @click="estimateRecipes">
-            <AppIcon name="sparkles" class="h-4 w-4 shrink-0" /> {{ t('setup.done.estimate') }}
-          </BaseButton>
-          <BaseButton v-else variant="herb" @click="router.replace('/menu')">{{ t('setup.done.toMenu') }}</BaseButton>
+          <!-- New dishes have prices but no recipes yet: what each costs is the next step -->
+          <template v-if="outcome.created">
+            <BaseButton variant="ghost" @click="router.replace('/')">{{ t('setup.done.toPulse') }}</BaseButton>
+            <BaseButton variant="herb" @click="estimateRecipes">
+              <AppIcon name="sparkles" class="h-4 w-4 shrink-0" /> {{ t('setup.done.estimate') }}
+            </BaseButton>
+          </template>
+          <!-- Saved without a menu: the POS brings the dishes in on its own -->
+          <template v-else-if="!outcome.saved">
+            <BaseButton variant="ghost" @click="router.replace('/')">{{ t('setup.done.later') }}</BaseButton>
+            <BaseButton v-if="auth.can('integrations', 'edit')" variant="herb" @click="router.replace({ path: '/settings', query: { card: 'integrations' } })">
+              {{ t('setup.done.connectPos') }}
+            </BaseButton>
+          </template>
+          <template v-else>
+            <BaseButton variant="ghost" @click="router.replace('/')">{{ t('setup.done.toPulse') }}</BaseButton>
+            <BaseButton variant="herb" @click="router.replace('/menu')">{{ t('setup.done.toMenu') }}</BaseButton>
+          </template>
         </div>
       </section>
     </Transition>

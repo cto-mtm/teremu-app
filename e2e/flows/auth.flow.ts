@@ -26,7 +26,7 @@ const WIDGET_HINT =
  * Click "Continuar con Google" on /login and complete the emulator popup.
  * Resolves once the app has left /login — i.e. the SDK has the session and
  * the router has moved on. Callers still decide what to wait for next
- * (the boot loader, the profile, the onboarding tour).
+ * (the boot loader, the profile, the first steps).
  */
 export async function signInWithGoogle(
   page: Page,

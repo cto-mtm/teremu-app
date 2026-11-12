@@ -7,6 +7,7 @@ import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
 import { normalizeName, vendorSummaries } from '../lib/domain'
 import PageLoader from '../components/PageLoader.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /** Vendor directory: food vendors (invoices) + service payees (expenses). */
 const { t, n, d } = useI18n()
@@ -55,7 +56,10 @@ const vendors = computed(() => {
 
 <template>
   <div class="space-y-4">
-    <h1 class="text-xl font-bold">{{ t('vendors.title') }}</h1>
+    <div class="flex items-center gap-2">
+      <PageNavButton />
+      <h1 class="text-xl font-bold">{{ t('vendors.title') }}</h1>
+    </div>
 
     <PageLoader v-if="!invoicesStore.loaded || (invoicesStore.loading && !all.length)" :cards="0" :lines="5" />
 

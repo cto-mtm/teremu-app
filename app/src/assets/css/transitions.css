@@ -284,9 +284,6 @@
    cross-fades on navigation. Reduced motion: it simply appears. */
 .app-notice-slot {
   view-transition-name: app-notice;
-  /* Phones: main's pt-14 clears the hamburger row; a taller status-bar
-     inset (viewport-fit=cover) pushes the notice below it. 0 elsewhere. */
-  margin-top: max(0px, calc(env(safe-area-inset-top) - 3rem));
 }
 .app-notice-enter-active,
 .app-notice-leave-active {

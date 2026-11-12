@@ -83,7 +83,7 @@ Map each change to its guard:
 | The LLM path (`firebase/functions/src/llm.ts`) | Its deterministic-mock coverage (the `llm-json` / OCR suites, `TEREMU_TEST_MOCKS=1`). |
 | A compound Firestore query | An entry in `firestore.indexes.json` (the emulator does not enforce indexes — tests pass, prod throws `FAILED_PRECONDITION`). |
 | A user-visible flow (scan/triage, pantry, margins, revenue, auth/onboarding) | The matching `e2e/tests/` spec. A locator that moved is a spec update, not a reason to delete the spec. |
-| Anything in `app/src/components/AppShell.vue` that gates a first-run overlay | `e2e/fixtures.ts` — it suppresses the onboarding tour and the mobile launcher by their exact storage keys. |
+| Anything in `app/src/components/AppShell.vue` that gates a first-run overlay | `e2e/fixtures.ts` — it suppresses the mobile launcher by its exact storage key — and `e2e/tests/auth.setup.ts`, which hides the first-steps card for the shared owner. |
 
 Also check the inverse: a test **deleted or weakened** to make the suite pass is a
 finding; a test edited to match genuinely-new behavior is fine.

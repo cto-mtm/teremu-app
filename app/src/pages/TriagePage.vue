@@ -36,6 +36,7 @@ import { approvableAsIs } from '../lib/batchImport'
 import CurrencyConfirmSheet from '../components/CurrencyConfirmSheet.vue'
 import { DEFAULT_CURRENCY } from '../lib/schemas'
 import AppIcon from '../components/AppIcon.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 const { t, n, d } = useI18n()
 const store = useInvoicesStore()
@@ -209,6 +210,7 @@ onUnmounted(() => {
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="flex items-center gap-2">
+        <PageNavButton />
         <h1 class="text-xl font-bold">{{ t('triage.title') }}</h1>
         <button
           class="flex h-6 w-6 items-center justify-center rounded-full text-smoke hover:bg-gray-100 hover:text-ink"
@@ -238,6 +240,7 @@ onUnmounted(() => {
       <Transition name="fade">
         <div
           v-if="showInfo"
+          data-sheet
           class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
           @click.self="showInfo = false"
         >

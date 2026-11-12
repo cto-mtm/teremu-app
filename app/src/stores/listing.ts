@@ -69,12 +69,6 @@ export const useListingStore = defineStore('listing', () => {
   const busy = ref<ListingBusy>(false)
   /** API error code of the last failed step (the page maps it to copy). */
   const error = ref<string | null>(null)
-  /**
-   * Set by the setup "done" screen when it hands off to the recipe wizard
-   * on the Menu page; cleared when that wizard closes. The first-login
-   * tour waits for it so the two overlays never stack. Survives reset().
-   */
-  const handoff = ref(false)
   let session = newSession()
   let localKey = 0
   let epoch = 0
@@ -193,9 +187,16 @@ export const useListingStore = defineStore('listing', () => {
       error.value = res.error
       return false
     }
+    // Dedupe against the rows already here AND within this photo: a menu
+    // printed in two columns (or read twice) lists a dish twice.
     const have = new Set(dishes.value.map((d) => normalizeName(d.name)))
     const fresh = res.data.dishes
-      .filter((d) => d.name.trim() && !have.has(normalizeName(d.name)))
+      .filter((d) => {
+        const key = normalizeName(d.name)
+        if (!d.name.trim() || have.has(key)) return false
+        have.add(key)
+        return true
+      })
       .map((d) => toDish(d, 'photos', `photo-${localKey++}`))
     dishes.value = [...dishes.value, ...fresh]
     return true
@@ -257,7 +258,6 @@ export const useListingStore = defineStore('listing', () => {
     dishes,
     busy,
     error,
-    handoff,
     toReview,
     missingPrice,
     reset,

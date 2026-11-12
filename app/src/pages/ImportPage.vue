@@ -23,6 +23,7 @@ import { importListSchema, importPrecheckSchema, importViewSchema } from '../lib
 import { useAuthStore } from '../stores/auth'
 import { useInvoicesStore } from '../stores/invoices'
 import AppIcon from '../components/AppIcon.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /**
  * "Import your documents" (docs/client-feedback-2026-11-plan.md #14): a
@@ -383,7 +384,10 @@ const STATUS_CLASS: Record<RowStatus, string> = {
 
 <template>
   <div class="mx-auto max-w-2xl space-y-4">
-    <h1 class="text-xl font-bold">{{ t('import.title') }}</h1>
+    <div class="flex items-center gap-2">
+      <PageNavButton />
+      <h1 class="text-xl font-bold">{{ t('import.title') }}</h1>
+    </div>
 
     <!-- Where we are: what · choose · summary -->
     <ol class="flex gap-2 text-xs font-semibold text-smoke" :aria-label="t('import.title')">

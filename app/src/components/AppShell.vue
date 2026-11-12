@@ -4,7 +4,6 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useInvoicesStore } from '../stores/invoices'
 import { useKitchenStore } from '../stores/kitchen'
-import { useListingStore } from '../stores/listing'
 import { useAuthStore } from '../stores/auth'
 import { PUBLIC } from '../router'
 import { AssistantModal, useAssistant } from '@mtmcya/assistant/vue'
@@ -13,11 +12,11 @@ import LocationSwitcher from './LocationSwitcher.vue'
 import MobileLauncher from './MobileLauncher.vue'
 import AppIcon from './AppIcon.vue'
 import AppNotice from './AppNotice.vue'
-import OnboardingWizard from './OnboardingWizard.vue'
 import PwaBanners from './PwaBanners.vue'
 import { useRange } from '../composables/useRange'
 import { useAppNotice } from '../composables/useAppNotice'
 import { useBrowserNotify } from '../composables/useBrowserNotify'
+import { useNavDrawer } from '../composables/useNavDrawer'
 import { isNotifyMessage } from '../lib/browserNotify'
 import logoColor from '../assets/logo-color.svg'
 
@@ -26,7 +25,6 @@ const route = useRoute()
 const router = useRouter()
 const invoicesStore = useInvoicesStore()
 const kitchenStore = useKitchenStore()
-const listingStore = useListingStore()
 const authStore = useAuthStore()
 
 // Chromeless routes: the scanner owns the viewport, login has no nav, and
@@ -107,7 +105,7 @@ onBeforeUnmount(() => {
 })
 // Mobile: the sidebar is an off-canvas drawer toggled by the hamburger;
 // from md up it's always visible and this flag is ignored.
-const navOpen = ref(false)
+const { navOpen } = useNavDrawer()
 watch(() => route.path, () => (navOpen.value = false))
 
 // The shared assistant (@mtmcya/assistant): opened from its FAB (bottom-
@@ -129,12 +127,13 @@ watch(assistantOpen, (open) => {
 // it's reopened on demand via the bottom-right FAB. sessionStorage (not
 // localStorage) so it re-greets on a fresh launch but never nags across
 // in-app navigations. Never on desktop (the sidebar is always visible),
-// and it yields to the first-login onboarding tour: a brand-new user
-// sees the tour, and the launcher waits for their next session / the FAB
-// (checking onboarding's own localStorage key rather than its ref, which
-// is declared below). Keyed on the profile's PRESENCE, not the object:
-// every reloadProfile() swaps it, and once the tour has closed that would
-// pop the launcher mid-session on the next currency/plan/locale save.
+// and never in a person's FIRST session: a brand-new owner lands on the
+// home screen's first steps (FirstSteps.vue), not on a grid of pages
+// they don't know yet. `teremu-onboarded:<uid>` (the key the old
+// first-login tour used, so existing people keep their launcher) marks
+// that first session as over. Keyed on the profile's PRESENCE, not the
+// object: every reloadProfile() swaps it, and that would pop the
+// launcher mid-session on the next currency/plan/locale save.
 const launcherOpen = ref(false)
 const LAUNCHER_SEEN = 'teremu-launcher-seen'
 watch(
@@ -142,49 +141,23 @@ watch(
   ([ready, user, hasProfile]) => {
     if (!ready || !user || !hasProfile) return
     const isMobile = matchMedia('(max-width: 767px)').matches
-    const onboardingPending = !localStorage.getItem(`teremu-onboarded:${user.uid}`)
-    if (isMobile && !onboardingPending && !sessionStorage.getItem(LAUNCHER_SEEN)) {
-      launcherOpen.value = true
-      sessionStorage.setItem(LAUNCHER_SEEN, '1')
+    const firstKey = `teremu-onboarded:${user.uid}`
+    try {
+      if (!localStorage.getItem(firstKey)) {
+        localStorage.setItem(firstKey, '1')
+        sessionStorage.setItem(LAUNCHER_SEEN, '1') // not this session either
+        return
+      }
+      if (isMobile && !sessionStorage.getItem(LAUNCHER_SEEN)) {
+        launcherOpen.value = true
+        sessionStorage.setItem(LAUNCHER_SEEN, '1')
+      }
+    } catch {
+      /* storage blocked: no auto-open; the FAB still opens it */
     }
   },
   { immediate: true },
 )
-
-// First-login tour: per DEVICE (localStorage, keyed by uid so shared
-// tablets behave). Skipping counts as seen; closing it marks it seen.
-// It waits for "find your restaurant" (docs/restaurant-listing.md): the
-// tour makes more sense once the owner's own restaurant is in.
-const onboardingOpen = ref(false)
-const onboardingKey = (uid: string) => `teremu-onboarded:${uid}`
-// Also not while the owner is still ON the setup page: finishing it marks
-// setup done, and the tour must not cover the "¡Listo!" screen.
-watch(
-  () =>
-    [authStore.profile, authStore.user, authStore.listingSetupPending, route.name, listingStore.handoff, bare.value] as const,
-  ([profile, user, setupPending, routeName, handoff, isBare]) => {
-    if (
-      profile &&
-      user &&
-      !setupPending &&
-      routeName !== 'restaurant-setup' &&
-      // …nor over a chromeless page: the scanner owns the viewport (a
-      // /scan link or shared file can be a new member's first screen).
-      !isBare &&
-      // …nor over the recipe wizard the setup hands off to (MenuPage).
-      !handoff &&
-      !localStorage.getItem(onboardingKey(user.uid))
-    ) {
-      onboardingOpen.value = true
-    }
-  },
-  { immediate: true },
-)
-watch(onboardingOpen, (isOpen) => {
-  if (!isOpen && authStore.user) {
-    localStorage.setItem(onboardingKey(authStore.user.uid), '1')
-  }
-})
 
 // Nav filtered by the member's granular perms (server enforces too).
 const tabs = computed(() =>
@@ -265,18 +238,6 @@ watch(
 
 <template>
   <div class="flex min-h-screen">
-    <!-- Mobile hamburger (md+ has the persistent sidebar instead) -->
-    <button
-      v-if="authStore.user && !bare"
-      class="glass fixed top-3 left-3 z-30 flex h-10 w-10 items-center justify-center rounded-xl shadow-card md:hidden"
-      :aria-label="t('shell.openNav')"
-      @click="navOpen = true"
-    >
-      <svg viewBox="0 0 24 24" class="h-5 w-5 text-ink" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 6h16M4 12h16M4 18h16" />
-      </svg>
-    </button>
-
     <!-- Backdrop for the mobile drawer. Drawer + backdrop sit above the
          mobile FABs (z-55) and the install card (z-56), below the launcher
          and the assistant (z-60). -->
@@ -346,8 +307,9 @@ watch(
       </div>
     </aside>
 
-    <!-- pt-14 on mobile clears the floating hamburger -->
-    <main :class="bare ? 'flex-1' : 'min-w-0 flex-1 px-4 pt-14 pb-6 md:px-8 md:py-6'">
+    <!-- Phones: the drawer button sits in each page's title row
+         (PageNavButton), so main only clears the status-bar inset. -->
+    <main :class="bare ? 'flex-1' : 'min-w-0 flex-1 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 md:px-8 md:py-6'">
       <!-- The auth guard holds navigation until the auth state is known,
            so the slot is empty during that first beat. -->
       <div v-if="!authStore.ready || (authStore.user && !authStore.profile)" class="hidden" />
@@ -356,8 +318,7 @@ watch(
              never moves on navigation (its own view-transition group keeps
              it out of the page cross-fade). One notice at a time: when
              the POS one is answered or put off, the bank one takes over
-             (out-in, keyed by id). On phones it sits under the hamburger
-             row (pt-14) and clears a status-bar inset taller than that. -->
+             (out-in, keyed by id). -->
         <Transition name="app-notice" mode="out-in">
           <div v-if="notice" :key="notice.id" class="app-notice-slot mb-4 md:mb-6">
             <AppNotice v-bind="notice" :busy="noticeBusy" @dismiss="dismissNotice" @secondary="secondaryNotice" />
@@ -381,10 +342,12 @@ watch(
          takes the bottom-right corner as the one primary FAB. Hidden on
          bare routes (the scanner owns the viewport) and focused flows
          (setup); the assistant one also steps aside while either overlay
-         is up. -->
+         is up, and both while any page sheet or dialog is open
+         ([data-sheet], main.css) so they never cover its buttons. -->
     <template v-if="authStore.user && authStore.profile && !bare && !focused">
       <button
         v-show="!launcherOpen && !assistantOpen"
+        data-fab
         class="pb-safe fixed bottom-4 left-4 z-[55] flex h-14 w-14 items-center justify-center rounded-full border border-ember-200 bg-white text-ember-700 shadow-lg transition-transform active:scale-90 md:right-6 md:bottom-6 md:left-auto md:border-transparent md:bg-ember md:text-white"
         :aria-label="t('assistant.open')"
         @click="assistant.open()"
@@ -392,6 +355,7 @@ watch(
         <AppIcon name="assistant" class="h-6 w-6 shrink-0" />
       </button>
       <button
+        data-fab
         class="pb-safe fixed right-4 bottom-4 z-[55] flex h-14 w-14 items-center justify-center rounded-full bg-ember text-white shadow-lg transition-transform active:scale-90 md:hidden"
         :aria-label="t('shell.launcher.open')"
         @click="launcherOpen = true"
@@ -406,12 +370,10 @@ watch(
       <MobileLauncher v-model="launcherOpen" />
     </template>
 
-    <OnboardingWizard v-if="authStore.user" v-model="onboardingOpen" />
-
     <!-- Offline notice (always) + "install the app" card (signed in, on a
          normal page, not over another overlay). -->
     <PwaBanners
-      :installable="!!authStore.profile && !bare && !focused && !onboardingOpen && !launcherOpen && !assistantOpen"
+      :installable="!!authStore.profile && !bare && !focused && !launcherOpen && !assistantOpen"
     />
   </div>
 </template>

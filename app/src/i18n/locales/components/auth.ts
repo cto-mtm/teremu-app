@@ -1,6 +1,6 @@
 const es = {
   title: 'Bienvenido a Teremu',
-  subtitle: 'Inicia sesión para escanear facturas, controlar márgenes y mantener tu despensa al día.',
+  subtitle: 'Hazle una foto a tus tickets y facturas, y descubre cuánto te cuesta de verdad cada plato.',
   google: 'Continuar con Google',
   signOut: 'Salir',
   error: 'No se pudo iniciar sesión — inténtalo de nuevo.',
@@ -19,7 +19,7 @@ const es = {
 // Typed against es: a missing or extra key here is a compile error.
 const en: typeof es = {
   title: 'Welcome to Teremu',
-  subtitle: 'Sign in to scan invoices, track margins, and keep your pantry current.',
+  subtitle: 'Snap your receipts and invoices, and see what every dish really costs you.',
   google: 'Continue with Google',
   signOut: 'Sign out',
   error: "Couldn't sign in — try again.",

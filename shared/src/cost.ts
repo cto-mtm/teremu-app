@@ -11,6 +11,18 @@ import { convertQty } from "./utils.js";
 export interface CostIngredient {
   unit: Unit;
   lastUnitPrice: number | null;
+  /** AI estimate of the typical price per stock unit, in base currency,
+   * set when the recipe drafts created the ingredient. Used ONLY while
+   * there is no real price (the first receipt replaces it for costing),
+   * and every cost it touches says so (`estimated`). */
+  estUnitPrice?: number | null;
+}
+
+/** The price costing uses: the real one, else the estimate (flagged). */
+export function costPrice(ing: CostIngredient): { price: number; estimated: boolean } | null {
+  if (ing.lastUnitPrice != null) return { price: ing.lastUnitPrice, estimated: false };
+  if (ing.estUnitPrice != null && ing.estUnitPrice > 0) return { price: ing.estUnitPrice, estimated: true };
+  return null;
 }
 
 export interface CostRecipeLine {
@@ -51,6 +63,11 @@ export interface PlateCost {
   laborCost: number;
   /** Some line could not be costed (unknown ingredient, no price, bad sub-recipe). */
   missing: boolean;
+  /** Some line was costed from an AI estimate, not a receipt price. */
+  estimated: boolean;
+  /** No ingredient line could be priced at all: the cost is unknown, not
+   * zero — callers show "needs prices", never a 100 % margin. */
+  unknown: boolean;
 }
 
 /** Recipe qty expressed in the ingredient's stock unit (price basis), or
@@ -83,6 +100,8 @@ export function plateCost<I extends CostIngredient, M extends CostMenuItem>(
   let foodCost = 0;
   let laborCost = prepLaborCost(item, laborRatePerHour);
   let missing = false;
+  let estimated = false;
+  let priced = 0; // lines (or subs) that contributed a price
   for (const line of item.recipe) {
     if (line.subItemId) {
       const sub = menuItems.get(line.subItemId);
@@ -95,17 +114,22 @@ export function plateCost<I extends CostIngredient, M extends CostMenuItem>(
       foodCost += rec.foodCost * mult;
       laborCost += rec.laborCost * mult;
       missing = missing || rec.missing;
+      estimated = estimated || rec.estimated;
+      if (!rec.unknown) priced += 1;
       continue;
     }
     const ing = line.ingredientId ? ingredients.get(line.ingredientId) : undefined;
     const qty = ing ? qtyInStockUnit(line, ing) : null;
-    if (!ing || ing.lastUnitPrice == null || qty == null) {
+    const p = ing ? costPrice(ing) : null;
+    if (!p || qty == null) {
       missing = true;
       continue;
     }
-    foodCost += ing.lastUnitPrice * qty;
+    foodCost += p.price * qty;
+    estimated = estimated || p.estimated;
+    priced += 1;
   }
-  return { cost: foodCost + laborCost, foodCost, laborCost, missing };
+  return { cost: foodCost + laborCost, foodCost, laborCost, missing, estimated, unknown: priced === 0 };
 }
 
 /**

@@ -68,7 +68,7 @@ const es = {
     title: 'También aparece como',
     intro: 'Formas de escribirlo que Teremu reconoce en las facturas. Quita una si se vinculó por error.',
     remove: 'Quitar «{alias}»',
-    empty: 'Ninguna todavía: aparecen al vincular líneas en Triage o al fusionar ingredientes.',
+    empty: 'Ninguna todavía: aparecen al vincular líneas en Revisar o al fusionar ingredientes.',
     failed: 'No se pudo guardar. Inténtalo de nuevo.',
   },
   detail: {
@@ -201,7 +201,7 @@ const en: typeof es = {
     title: 'Also appears as',
     intro: 'Spellings Teremu recognizes on invoices. Remove one if it was linked by mistake.',
     remove: 'Remove “{alias}”',
-    empty: 'None yet: they appear when you link lines in Triage or merge ingredients.',
+    empty: 'None yet: they appear when you link lines in Review or merge ingredients.',
     failed: 'Could not save. Try again.',
   },
   detail: {

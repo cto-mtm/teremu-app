@@ -32,7 +32,7 @@ const laborRate = computed(() => auth.profile?.laborRatePerHour ?? 0)
 const margin = computed(() =>
   dish.value
     ? actualMarginPct(dish.value, kitchen.ingredientMap, menuMap.value, laborRate.value, auth.tax)
-    : { margin: null, cost: 0, foodCost: 0, laborCost: 0, missing: false },
+    : { margin: null, cost: 0, foodCost: 0, laborCost: 0, missing: false, estimated: false, unknown: true },
 )
 const isPrep = computed(() => dish.value?.kind === 'prep')
 const unitCost = computed(() => (dish.value?.yield?.qty ? margin.value.cost / dish.value.yield.qty : null))
@@ -56,7 +56,8 @@ const breakdown = computed(() =>
 // margin shows no number.
 const noRecipe = computed(() => !!dish.value && dish.value.recipe.length === 0)
 /** Nothing at all to cost (no recipe, no labor): a dash, not 0,00 €. */
-const costUnknown = computed(() => noRecipe.value && margin.value.laborCost === 0)
+// A recipe whose ingredients have no price (nor an estimate) is unknown too.
+const costUnknown = computed(() => (noRecipe.value || margin.value.unknown) && margin.value.laborCost === 0)
 const canEdit = computed(() => auth.can('menu', 'edit') && !!dish.value?.active)
 /** The recipe editor on /menu (from=dish brings the user back here when it
  * closes). With no recipe yet the page builds one itself (RecipeBuilder). */
@@ -223,6 +224,8 @@ async function setActive(active: boolean): Promise<void> {
         <div v-if="margin.laborCost > 0" class="text-[11px] text-smoke">
           {{ t('menu.detail.inclLabor', { cost: n(margin.laborCost, 'currency') }) }}
         </div>
+        <div v-if="!noRecipe && margin.unknown" class="text-[11px] text-smoke">{{ t('menu.needsPrices') }}</div>
+        <div v-else-if="!noRecipe && margin.estimated" class="text-[11px] text-smoke">{{ t('menu.detail.estimatedNote') }}</div>
       </div>
       <div class="card">
         <div class="text-xs text-smoke">{{ t('menu.detail.margin') }}</div>
@@ -295,7 +298,7 @@ async function setActive(active: boolean): Promise<void> {
                 </span>
               </template>
             </span>
-            <span class="shrink-0 text-smoke">{{ n(row.cost, 'currency') }}</span>
+            <span class="shrink-0 text-smoke">{{ n(row.cost, 'currency') }}<template v-if="row.estimated"> {{ t('menu.estShort') }}</template></span>
           </div>
           <div class="h-2 rounded-full bg-gray-100">
             <div

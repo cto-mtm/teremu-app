@@ -40,6 +40,9 @@ import AxisTicks from '../components/AxisTicks.vue'
 import { useRange } from '../composables/useRange'
 import AppIcon from '../components/AppIcon.vue'
 import BankCard from '../components/BankCard.vue'
+import FirstSteps from '../components/FirstSteps.vue'
+import PageNavButton from '../components/PageNavButton.vue'
+import { useFirstSteps } from '../composables/useFirstSteps'
 
 const { t, n, d, locale } = useI18n()
 const route = useRoute()
@@ -48,6 +51,18 @@ const invoicesStore = useInvoicesStore()
 const kitchen = useKitchenStore()
 const auth = useAuthStore()
 const canEdit = computed(() => auth.can('finance', 'edit'))
+/** A brand-new workspace (nothing approved, no sales, no expenses) while
+ * the first steps show: one line about what will appear instead of a wall
+ * of zeros (docs/persona-owner-chef.md). Hiding the steps card brings the
+ * full dashboard back. */
+const firstSteps = useFirstSteps()
+const fresh = computed(
+  () =>
+    firstSteps.visible.value &&
+    invoicesStore.approved.length === 0 &&
+    kitchen.revenue.length === 0 &&
+    kitchen.expenses.length === 0,
+)
 // Restaurant labor rate (Settings) — 0/unset keeps costs ingredients-only.
 const laborRate = computed(() => auth.profile?.laborRatePerHour ?? 0)
 
@@ -257,8 +272,9 @@ const menuMap = computed(() => new Map(kitchen.menuItems.map((m) => [m.id, m])))
 const marginAlerts = computed(() => {
   const list: { m: MenuItem; margin: number; cost: number }[] = []
   for (const m of kitchen.dishes) {
-    const { margin, cost } = actualMarginPct(m, kitchen.ingredientMap, menuMap.value, laborRate.value, auth.tax)
-    if (margin != null && margin < m.targetMarginPct) list.push({ m, margin, cost })
+    const { margin, cost, estimated } = actualMarginPct(m, kitchen.ingredientMap, menuMap.value, laborRate.value, auth.tax)
+    // An alert is about real prices: an estimated cost (no receipt yet) never raises one.
+    if (margin != null && !estimated && margin < m.targetMarginPct) list.push({ m, margin, cost })
   }
   return list.slice(0, 3)
 })
@@ -489,7 +505,10 @@ watch(showExpense, (open) => {
 <template>
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <h1 class="text-xl font-bold">{{ t('pulse.title') }}</h1>
+      <div class="flex items-center gap-2">
+        <PageNavButton />
+        <h1 class="text-xl font-bold">{{ t('pulse.title') }}</h1>
+      </div>
       <div class="flex flex-wrap gap-2">
         <template v-if="canEdit">
           <BaseButton variant="ghost" :disabled="csvBusy" :title="t('pulse.csv.hint')" @click="csvInput?.click()">
@@ -503,11 +522,14 @@ watch(showExpense, (open) => {
       </div>
     </div>
 
+    <!-- A new owner's three first steps (hides itself once done) -->
+    <FirstSteps />
+
     <!-- The statement month's reconciliation counts, once a bank account exists -->
-    <BankCard :key="auth.profile?.restaurantId" />
+    <BankCard v-if="!fresh" :key="auth.profile?.restaurantId" />
 
     <!-- Tab strip: Overview / Providers -->
-    <div v-if="tabs.length > 1" class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">
+    <div v-if="tabs.length > 1 && !fresh" class="flex gap-1 rounded-xl bg-gray-100 p-1 sm:inline-flex" role="tablist" :aria-label="t('pulse.title')">
       <button
         v-for="tb in tabs"
         :key="tb"
@@ -522,10 +544,19 @@ watch(showExpense, (open) => {
     </div>
 
     <!-- Chart range: once for the whole page (and every other page) -->
-    <RangeTabs />
+    <RangeTabs v-if="!fresh" />
 
     <!-- Loading skeleton -->
     <PageLoader v-if="kitchen.loading && !kitchen.revenue.length" />
+
+    <!-- Nothing yet: say what will appear, instead of charts of zeros -->
+    <div v-else-if="fresh" class="card space-y-2 text-sm" data-testid="pulse-fresh">
+      <div class="font-semibold">{{ t('pulse.fresh.title') }}</div>
+      <p class="leading-relaxed text-smoke">{{ t('pulse.fresh.body') }}</p>
+      <RouterLink v-if="kitchen.dishes.length && auth.can('menu')" to="/menu" class="inline-block text-sm font-semibold text-ember-700 hover:underline">
+        {{ t('pulse.fresh.toMenu') }}
+      </RouterLink>
+    </div>
 
     <template v-else>
 
@@ -921,6 +952,7 @@ watch(showExpense, (open) => {
     <Transition name="list">
       <div
         v-if="showExpense"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="showExpense = false"
       >
@@ -966,6 +998,7 @@ watch(showExpense, (open) => {
     <Transition name="list">
       <div
         v-if="showSheet"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="showSheet = false"
       >

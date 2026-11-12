@@ -55,6 +55,32 @@ describe("plateCost", () => {
     expect(r.missing).toBe(true);
   });
 
+  it("knows when nothing could be priced: the cost is unknown, not zero", () => {
+    const r = plateCost(dish({ recipe: [{ ingredientId: "saffron", qty: 1 }, { ingredientId: "ghost", qty: 1 }] }), ings);
+    expect(r.cost).toBe(0);
+    expect(r.unknown).toBe(true);
+    expect(plateCost(dish({ recipe: [{ ingredientId: "lemon", qty: 1 }] }), ings).unknown).toBe(false);
+  });
+
+  it("costs an unpriced ingredient from its AI estimate, and says so", () => {
+    const est = new Map<string, CostIngredient>([
+      ...ings,
+      ["octopus", { unit: "kg", lastUnitPrice: null, estUnitPrice: 18 }],
+    ]);
+    const r = plateCost(dish({ recipe: [{ ingredientId: "octopus", qty: 250, unit: "g" }, { ingredientId: "lemon", qty: 1 }] }), est);
+    expect(r.foodCost).toBeCloseTo(5);
+    expect(r.estimated).toBe(true);
+    expect(r.missing).toBe(false);
+    expect(r.unknown).toBe(false);
+  });
+
+  it("prefers the receipt price over the estimate", () => {
+    const both = new Map<string, CostIngredient>([["octopus", { unit: "kg", lastUnitPrice: 22, estUnitPrice: 18 }]]);
+    const r = plateCost(dish({ recipe: [{ ingredientId: "octopus", qty: 1 }] }), both);
+    expect(r.foodCost).toBe(22);
+    expect(r.estimated).toBe(false);
+  });
+
   it("expands sub-recipes recursively, scaling food and labor by the line qty", () => {
     const side = dish({ id: "side-rice", price: 0, prepMinutes: 6, recipe: [{ ingredientId: "rice", qty: 100, unit: "g" }] });
     const main = dish({ prepMinutes: 12, recipe: [{ ingredientId: "salmon", qty: 0.2 }, { subItemId: "side-rice", qty: 2 }] });

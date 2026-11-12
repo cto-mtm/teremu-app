@@ -84,6 +84,7 @@ export const DishCostRow = z.object({
   marginPct: z.number().nullable().meta(card({ label: { es: "Margen %", en: "Margin %" }, format: "number" })),
   targetMarginPct: z.number().meta(card({ label: { es: "Objetivo %", en: "Target %" }, format: "number" })),
   incomplete: z.boolean().meta(card({ hidden: true })),
+  estimated: z.boolean().meta(card({ hidden: true })),
 });
 export type DishCostRowT = z.infer<typeof DishCostRow>;
 

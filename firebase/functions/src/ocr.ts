@@ -17,6 +17,7 @@ import {
   taxKindSchema,
   unitSchema,
   vendorKey,
+  type Category,
   type Currency,
   type DocType,
   type LineItem,
@@ -136,6 +137,10 @@ export interface ExtractionContext {
   /** Alias key → canonical ingredient name, so a `match` on an alias
    * renames the line to the ingredient it belongs to. */
   aliasNames?: Record<string, string>;
+  /** Catalog name → its category: a `match` whose category clashes with
+   * the line's own is refused (a "Haas Avocados" line, read as produce,
+   * never lands on the pantry's "Harina"). */
+  knownCategories?: Record<string, Category>;
   restaurantName?: string | null;
   /** The restaurant's base currency — a hint line, never an override. */
   baseCurrency?: Currency;
@@ -535,6 +540,7 @@ function sanitize(
   restaurantName: string | null,
   notVendorNames: string[] = [],
   aliasNames: Record<string, string> = {},
+  knownCategories: Record<string, Category> = {},
 ): OcrResult {
   const docType = docTypeFromTitle(parsed.title, parsed.docType);
   if (docType === "payslip") return payslipResult(parsed);
@@ -549,6 +555,14 @@ function sanitize(
   for (const [alias, name] of aliases) if (!canonical.has(alias)) canonical.set(alias, name);
   const canonicalOf = (match: string): string | undefined =>
     canonical.get(match.toLowerCase().trim()) ?? aliases.get(foldName(match));
+  // A match into another category is the model reaching for the nearest
+  // catalog name, not the same product: keep the line's own name (a new
+  // ingredient, linkable in Triage) rather than pricing the wrong one.
+  // "other" on either side is no evidence either way.
+  const accepted = (name: string | undefined, category: Category): string | undefined => {
+    const known = name ? knownCategories[name] : undefined;
+    return known && known !== "other" && category !== "other" && known !== category ? undefined : name;
+  };
   // A credit memo is stored as positive magnitudes (approval applies the
   // sign); on an ordinary invoice a negative line is a discount or a
   // return already reflected in the printed total — not a product.
@@ -557,7 +571,7 @@ function sanitize(
     .filter((l) => l.name.trim().length > 0 && (credit || l.total >= 0))
     .map(({ match, total, taxRate, ...l }) => ({
       ...l,
-      name: (match && canonicalOf(match)) || l.name.trim(),
+      name: (match && accepted(canonicalOf(match), l.category)) || l.name.trim(),
       // A crossed pair (meat + "fruit") degrades to null, never an error.
       subcategory: pairSubcategory(l.category, l.subcategory),
       // The magnitude; a missing line total is derived from qty × price.
@@ -712,6 +726,7 @@ export function toResult(raw: string, context: ExtractionContext): OcrResult {
     context.restaurantName ?? null,
     context.pack?.notVendorNames,
     context.aliasNames,
+    context.knownCategories,
   );
 }
 

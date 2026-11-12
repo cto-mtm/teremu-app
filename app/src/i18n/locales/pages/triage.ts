@@ -1,5 +1,5 @@
 const es = {
-  title: 'Bandeja de triaje',
+  title: 'Por revisar',
   // A link to a document that no longer exists (or another location's).
   notFound: 'No encontramos este documento.',
   loadFailed: 'No se pudo cargar este documento. Comprueba la conexión y reinténtalo.',
@@ -216,7 +216,7 @@ const es = {
 
 // Typed against es: a missing or extra key here is a compile error.
 const en: typeof es = {
-  title: 'Triage Inbox',
+  title: 'To review',
   notFound: "We couldn't find this document.",
   loadFailed: "This document couldn't be loaded. Check your connection and try again.",
   info: {

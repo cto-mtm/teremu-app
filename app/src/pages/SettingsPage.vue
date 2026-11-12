@@ -22,6 +22,7 @@ import ListingCard from '../components/ListingCard.vue'
 import ExportCard from '../components/ExportCard.vue'
 import NotificationsCard from '../components/NotificationsCard.vue'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 import { useQueryAction } from '../composables/useQueryAction'
 import { CARD_GROUP, matchCards, SETTINGS_GROUPS, visibleGroups, type SettingsCardName, type SettingsGroup } from '../lib/settingsGroups'
 
@@ -413,7 +414,10 @@ async function cancelInvite(emailKey: string): Promise<void> {
 
 <template>
   <div class="space-y-4" style="view-transition-name: settings-page">
-    <h1 class="text-xl font-bold">{{ t('settings.title') }}</h1>
+    <div class="flex items-center gap-2">
+      <PageNavButton />
+      <h1 class="text-xl font-bold">{{ t('settings.title') }}</h1>
+    </div>
 
     <!-- Search across every tab; while it has text the tabs step aside. -->
     <input

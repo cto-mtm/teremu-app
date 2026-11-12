@@ -41,6 +41,7 @@ import {
   type DocType,
   type VendorContactDoc,
   vendorContactDocSchema,
+  type Category,
 } from "./models.js";
 
 /** A request the pipeline refuses on business grounds (not a schema
@@ -412,8 +413,10 @@ async function extractionContext(rid: string): Promise<{ context: ExtractionCont
   const index = new IngredientIndex(live.map(({ id, ing }) => [id, ing] as const));
   const known: string[] = [];
   const aliasNames: Record<string, string> = {};
+  const knownCategories: Record<string, Category> = {};
   for (const { id, ing } of live) {
     known.push(ing.name);
+    knownCategories[ing.name] = ing.category;
     for (const a of ing.aliases ?? []) {
       if (!a || aliasNames[a] || index.ownerOf(a) !== id) continue;
       aliasNames[a] = ing.name;
@@ -423,6 +426,7 @@ async function extractionContext(rid: string): Promise<{ context: ExtractionCont
   const context: ExtractionContext = {
     knownIngredients: known,
     ...(Object.keys(aliasNames).length ? { aliasNames } : {}),
+    knownCategories,
     restaurantName: (restaurantSnap.get("name") as string | undefined) ?? null,
     baseCurrency: currencySchema.catch(DEFAULT_CURRENCY).parse(restaurantSnap.get("currency")),
     pack: packFor((restaurantSnap.get("country") as string | undefined) ?? null),

@@ -35,6 +35,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <Transition name="fade">
       <div
         v-if="open"
+        data-sheet
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4"
         @click.self="open = false"
       >

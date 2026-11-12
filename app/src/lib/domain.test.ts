@@ -547,6 +547,20 @@ describe('actualMarginPct (docs/us-market-readiness.md A6)', () => {
   it('nets an inclusive price by the rate before the margin', () => {
     expect(actualMarginPct(dish, ings, new Map(), 0, { pricesIncludeTax: true, rate: 0.1 }).margin).toBeCloseTo(70, 5)
   })
+
+  it('has no margin while nothing is priced: unknown, never 100 % (docs/prep-recipes.md § Estimated prices)', () => {
+    const unpriced = new Map([['i', ing({ id: 'i', lastUnitPrice: null })]])
+    const r = actualMarginPct(dish, unpriced)
+    expect(r.margin).toBeNull()
+    expect(r.unknown).toBe(true)
+  })
+
+  it('costs from the AI estimate until a receipt prices it, and says so', () => {
+    const estimated = new Map([['i', ing({ id: 'i', lastUnitPrice: null, estUnitPrice: 3 })]])
+    const r = actualMarginPct(dish, estimated)
+    expect(r.margin).toBeCloseTo(((11 - 3) / 11) * 100, 5)
+    expect(r.estimated).toBe(true)
+  })
 })
 
 describe('credit memos (docs/us-market-readiness.md A8)', () => {

@@ -38,9 +38,11 @@ export async function dishCosts(input: DishCostInput, ctx: AssistantContext): Pr
       cost: round2(c.cost),
       foodCost: round2(c.foodCost),
       laborCost: round2(c.laborCost),
-      marginPct: round1(marginPct(item.price, c.cost, tax)),
+      // Nothing priced yet: unknown, never a 100 % margin.
+      marginPct: c.unknown ? null : round1(marginPct(item.price, c.cost, tax)),
       targetMarginPct: item.targetMarginPct,
       incomplete: c.missing,
+      estimated: c.estimated,
     });
   }
 

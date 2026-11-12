@@ -343,6 +343,11 @@ export const ingredientDocSchema = z.object({
   lastUnitPrice: z.number().nullable(),
   prevUnitPrice: z.number().nullable(),
   lastPriceAt: z.number().nullable(),
+  // AI estimate of the typical price per stock unit (base currency), set
+  // when the recipe drafts created it (docs/prep-recipes.md § Estimated
+  // prices). Costing uses it only while lastUnitPrice is null, and flags
+  // the cost as estimated. Absent = no estimate. .catch: never block a doc.
+  estUnitPrice: z.number().positive().nullable().optional().catch(undefined),
   // The DOCUMENT date (YYYY-MM-DD) of the invoice that set lastUnitPrice.
   // Approval only moves the price forward from a document at least this
   // recent, so a backlog (a batch import, an old invoice approved late)
@@ -522,6 +527,8 @@ export const createIngredientSchema = z
     category: categorySchema,
     subcategory: subcategorySchema.nullable().optional(),
     lastUnitPrice: z.number().positive().optional(),
+    // The recipe drafts' AI estimate (base currency per stock unit).
+    estUnitPrice: z.number().positive().max(1_000_000).optional(),
     theoreticalQty: z.number().min(0).optional(),
   })
   .refine((b) => b.subcategory == null || isSubcategoryOf(b.category, b.subcategory), {

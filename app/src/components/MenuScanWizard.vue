@@ -5,6 +5,7 @@ import { currencySymbol } from '../i18n'
 import { apiFetch, apiUpload } from '../lib/api'
 import { compressReceipt } from '../lib/compress'
 import { foldName, ingredientKeys, normalizeName } from '../lib/domain'
+import { costPrice } from '@teremu/shared'
 import { convertQty } from '../lib/units'
 import { menuScanResponseSchema, recipeDraftsResponseSchema } from '../lib/schemas'
 import { useKitchenStore } from '../stores/kitchen'
@@ -39,25 +40,12 @@ const props = defineProps<{
     origin?: MenuItem['origin']
   }[]
   title?: string
+  /** The seed was already reviewed (the imported menu, docs/restaurant-
+   * listing.md): skip "pick" and go straight to the AI drafts. */
+  autoDraft?: boolean
 }>()
 const emit = defineEmits<{ saved: [created: { key: string; menuItemId: string }[]] }>()
 const seeded = computed(() => (props.seed?.length ?? 0) > 0)
-
-watch(open, (isOpen) => {
-  if (!isOpen || !seeded.value) return
-  reset()
-  dishes.value = props.seed!.map((s) => ({
-    key: s.key,
-    name: s.name,
-    price: s.price != null ? String(s.price) : '',
-    section: s.section ?? null,
-    origin: s.origin,
-    menuItemId: s.menuItemId,
-    selected: true,
-    lines: [],
-  }))
-  step.value = 'pick'
-})
 
 type Step = 'capture' | 'pick' | 'drafts' | 'done'
 const step = ref<Step>('capture')
@@ -172,31 +160,78 @@ async function requestDrafts(): Promise<void> {
   }
 }
 
-/** Estimated plate cost from pantry prices (new/unpriced lines excluded). */
-function estCost(dish: WizardDish): { cost: number; complete: boolean } {
+/** Estimated plate cost: pantry prices first (a real one, else its
+ * estimate — shared costPrice), then the AI's typical price for a new
+ * ingredient. `priced` = how many lines got a price; none = unknown. */
+function estCost(dish: WizardDish): { cost: number; complete: boolean; estimated: boolean; priced: number } {
   let cost = 0
   let complete = true
+  let estimated = false
+  let priced = 0
   for (const line of dish.lines) {
     const ing = line.ingredientId ? kitchen.ingredientMap.get(line.ingredientId) : undefined
-    if (!ing || ing.lastUnitPrice == null) {
-      complete = false
+    const p = ing ? costPrice(ing) : null
+    const inUnit = ing && p ? convertQty(line.qty, line.unit, ing.unit) : null
+    if (ing && p && inUnit != null) {
+      cost += inUnit * p.price
+      estimated ||= p.estimated
+      priced += 1
       continue
     }
-    const inStock = convertQty(line.qty, line.unit, ing.unit)
-    if (inStock == null) {
-      complete = false
+    // A new ingredient (or a catalog one with no price yet): the draft's estimate.
+    const inEstUnit = line.estPrice != null && line.estPriceUnit ? convertQty(line.qty, line.unit, line.estPriceUnit) : null
+    if (inEstUnit != null) {
+      cost += inEstUnit * line.estPrice!
+      estimated = true
+      priced += 1
       continue
     }
-    cost += inStock * ing.lastUnitPrice
+    complete = false
   }
-  return { cost, complete }
+  return { cost, complete, estimated, priced }
 }
 
+/** null = no price known for any line: the margin is unknown, never 100 %. */
 function estMargin(dish: WizardDish): number | null {
   const price = Number(dish.price)
-  if (!(price > 0) || dish.lines.length === 0) return null
-  return ((price - estCost(dish).cost) / price) * 100
+  const c = estCost(dish)
+  if (!(price > 0) || dish.lines.length === 0 || c.priced === 0) return null
+  return ((price - c.cost) / price) * 100
 }
+
+/** The estimate per STOCK unit for a new ingredient, or undefined when
+ * the draft's price unit doesn't convert (150 g priced "each"). */
+function estPerStockUnit(line: DraftLine, stockUnit: Unit): number | undefined {
+  if (line.estPrice == null || !line.estPriceUnit) return undefined
+  const perStock = convertQty(1, stockUnit, line.estPriceUnit)
+  return perStock == null || perStock <= 0 ? undefined : +(line.estPrice * perStock).toFixed(4)
+}
+
+// Seeded open: load the seed and start at "pick" (or straight at the
+// drafts). Immediate, and declared after everything it touches: the
+// parent may open the wizard in its own setup (MenuPage's deep link from
+// the setup "done" screen), before this component exists — a lazy watch
+// would never see that first `true` and leave the photo step showing.
+watch(
+  open,
+  (isOpen) => {
+    if (!isOpen || !seeded.value) return
+    reset()
+    dishes.value = props.seed!.map((s) => ({
+      key: s.key,
+      name: s.name,
+      price: s.price != null ? String(s.price) : '',
+      section: s.section ?? null,
+      origin: s.origin,
+      menuItemId: s.menuItemId,
+      selected: true,
+      lines: [],
+    }))
+    step.value = 'pick'
+    if (props.autoDraft) void requestDrafts()
+  },
+  { immediate: true },
+)
 
 // ── Save ────────────────────────────────────────────────────────
 /** Stock unit for an AI-proposed new ingredient (recipes use g/ml,
@@ -236,7 +271,8 @@ async function saveAll(withRecipes: boolean): Promise<void> {
           const key = foldName(line.name)
           ingredientId = created.get(key) ?? created.get(normalizeName(line.name)) ?? null
           if (!ingredientId) {
-            const ing = await kitchen.addIngredient(line.name, stockUnitFor(line.unit), line.category)
+            const unit = stockUnitFor(line.unit)
+            const ing = await kitchen.addIngredient(line.name, unit, line.category, undefined, undefined, estPerStockUnit(line, unit))
             if (!ing) continue // duplicate race or failure — skip the line, keep the dish
             created.set(key, ing.id)
             ingredientId = ing.id
@@ -296,6 +332,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
   <Transition name="list">
     <div
       v-if="open"
+      data-sheet
       class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
       @click="close"
     >
@@ -396,14 +433,13 @@ async function saveAll(withRecipes: boolean): Promise<void> {
                 <div class="flex items-baseline justify-between gap-2">
                   <div class="min-w-0 truncate text-sm font-semibold">{{ dish.name }}</div>
                   <div class="shrink-0 text-xs text-smoke">
-                    {{ t('menu.scan.estCost', { cost: n(estCost(dish).cost, 'currency') }) }}<template v-if="!estCost(dish).complete">*</template>
-                    <span
-                      v-if="estMargin(dish) != null"
-                      class="ml-1 font-semibold"
-                      :class="estMargin(dish)! >= 70 ? 'text-herb-700' : 'text-coral-600'"
-                    >
-                      {{ n(estMargin(dish)! / 100, 'percentWhole') }} {{ t('menu.scan.estMargin') }}
-                    </span>
+                    <template v-if="estMargin(dish) == null">{{ t('menu.scan.needsPrices') }}</template>
+                    <template v-else>
+                      {{ t('menu.scan.estCost', { cost: n(estCost(dish).cost, 'currency') }) }}<template v-if="!estCost(dish).complete">*</template>
+                      <span class="ml-1 font-semibold" :class="estMargin(dish)! >= 70 ? 'text-herb-700' : 'text-coral-600'">
+                        {{ n(estMargin(dish)! / 100, 'percentWhole') }} {{ t('menu.scan.estMargin') }}
+                      </span>
+                    </template>
                   </div>
                 </div>
                 <p v-if="dish.lines.length === 0" class="text-xs text-smoke">{{ t('menu.scan.noLines') }}</p>
@@ -457,7 +493,7 @@ async function saveAll(withRecipes: boolean): Promise<void> {
             </svg>
             <h3 class="text-lg font-bold">{{ t('menu.scan.doneTitle') }}</h3>
             <p class="max-w-sm text-sm leading-relaxed text-smoke">
-              {{ t('menu.scan.doneBody', { n: savedCount }) }}
+              {{ t('menu.scan.doneBody', { n: savedCount }, savedCount) }}
             </p>
             <BaseButton @click="close">{{ t('menu.scan.close') }}</BaseButton>
           </div>

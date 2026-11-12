@@ -85,6 +85,14 @@ h1 {
   vertical-align: -0.125em;
 }
 
+/* ── Floating buttons step aside for sheets ─────────────────────
+   The phone FABs (AppShell [data-fab]) float over the bottom corners,
+   exactly where a bottom sheet puts its action buttons. While any sheet
+   or dialog overlay ([data-sheet]) is in the page, they hide. */
+body:has([data-sheet]) [data-fab] {
+  display: none;
+}
+
 /* ── Reusable component classes ─────────────────────────────────── */
 @layer components {
   .card {

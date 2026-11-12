@@ -14,6 +14,7 @@ import { CATEGORIES, type Category, type Unit } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import PageLoader from '../components/PageLoader.vue'
 import AppIcon from '../components/AppIcon.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /**
  * The Theoretical Pantry — a reference table, not a daily ledger.
@@ -167,7 +168,10 @@ async function commit(id: string): Promise<void> {
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div>
-        <h1 class="text-xl font-bold">{{ t('pantry.title') }}</h1>
+        <div class="flex items-center gap-2">
+          <PageNavButton />
+          <h1 class="text-xl font-bold">{{ t('pantry.title') }}</h1>
+        </div>
         <p class="mt-1 text-xs text-smoke">{{ t('pantry.subtitle') }}</p>
       </div>
       <div class="flex shrink-0 flex-wrap gap-2">
@@ -187,6 +191,7 @@ async function commit(id: string): Promise<void> {
     <Transition name="list">
       <div
         v-if="showPlan"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="showPlan = false"
       >
@@ -254,6 +259,7 @@ async function commit(id: string): Promise<void> {
     <Transition name="list">
       <div
         v-if="showAdd"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="showAdd = false"
       >
@@ -436,6 +442,7 @@ async function commit(id: string): Promise<void> {
     <Transition name="list">
       <div
         v-if="showGrocery"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="showGrocery = false"
       >

@@ -11,6 +11,7 @@ const open = defineModel<boolean>({ required: true })
   <Transition name="list">
     <div
       v-if="open"
+      data-sheet
       class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
       @click="open = false"
     >

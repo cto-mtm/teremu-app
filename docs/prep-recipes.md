@@ -53,6 +53,32 @@ are unit-less portions, so its numbers do not move.
 Cost of a prep = `plateCost(prep)` = one batch (ingredients + prep labor). Cost per
 yield unit = batch cost / `yield.qty`, shown as "€2.10 / L".
 
+## Estimated prices (before the first receipt)
+
+A new owner's dishes come from the menu import with AI recipe drafts, but the
+pantry has no prices yet — every plate used to cost 0 and show a 100 % margin.
+Now:
+
+- The recipe drafts (`menuscan.ts draftRecipes`, one `llm.ts` call) also return,
+  per line, `estPrice` per `estPriceUnit`: what a small restaurant in the
+  location's country typically pays its supplier, in the base currency
+  (`MARKET` line in the prompt, from `planInfo.country` / `currency`).
+- When the wizard creates a new ingredient it stores that as
+  `estUnitPrice` (per stock unit) next to `lastUnitPrice: null`
+  (`models.ts` strict / `schemas.ts` lenient, `POST /ingredients`).
+- **One rule, in `costPrice()` (`shared/src/cost.ts`):** the receipt price
+  when there is one, else the estimate. `plateCost` reports `estimated`
+  (some line used an estimate) and `unknown` (no line could be priced at
+  all). The first approved invoice that prices the ingredient wins; the
+  estimate is never written over and never read again for it.
+- Every surface says so: the menu list ("estimated prices", "est." next to
+  the margin), the dish page ("From estimated prices…", "est." per
+  breakdown row), the assistant's `getDishCosts` (`estimated`, a null
+  margin when `unknown`). An `unknown` cost shows "prices needed", never 0.
+- Margin **alerts** (Pulse) ignore estimated costs: an alert is about real
+  prices moving. The menu-engineering matrix leaves `unknown` dishes out.
+- Pantry value and price history read only real prices.
+
 ## Where preps are excluded
 
 Preps are never sold, so every surface about **sales, prices or margins** reads

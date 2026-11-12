@@ -12,7 +12,7 @@ test.describe('Login page', () => {
     await page.goto('/login')
 
     await expect(page.getByRole('heading', { name: 'Bienvenido a Teremu' })).toBeVisible()
-    await expect(page.getByText(/Inicia sesión para escanear facturas/)).toBeVisible()
+    await expect(page.getByText(/Hazle una foto a tus tickets y facturas/)).toBeVisible()
     await expect(page.getByRole('button', { name: /continuar con google/i })).toBeEnabled()
     // No email/password path exists (app/src/lib/firebase.ts) — if one is
     // ever added, this test is the reminder to cover it.

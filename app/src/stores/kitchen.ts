@@ -330,10 +330,12 @@ export const useKitchenStore = defineStore('kitchen', () => {
     category: Category,
     lastUnitPrice?: number,
     theoreticalQty?: number,
+    /** The recipe drafts' AI estimate per stock unit (costing fallback). */
+    estUnitPrice?: number,
   ): Promise<Ingredient | null> {
     const res = await apiFetch<Ingredient>(
       '/ingredients',
-      { method: 'POST', body: JSON.stringify({ name, unit, category, lastUnitPrice, theoreticalQty }) },
+      { method: 'POST', body: JSON.stringify({ name, unit, category, lastUnitPrice, theoreticalQty, estUnitPrice }) },
       ingredientSchema,
     )
     if (res.ok) {

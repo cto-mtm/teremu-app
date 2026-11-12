@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAssistant } from '@mtmcya/assistant/vue'
@@ -9,7 +9,6 @@ import { useRecipeDraft } from '../composables/useRecipeDraft'
 import { currencySymbol } from '../i18n'
 import { useKitchenStore } from '../stores/kitchen'
 import { useAuthStore } from '../stores/auth'
-import { useListingStore } from '../stores/listing'
 import { useSettingsStore } from '../stores/settings'
 import { actualMarginPct, recipesUsing } from '../lib/domain'
 import { groupBySection } from '../lib/menuSections'
@@ -19,6 +18,7 @@ import MenuScanWizard from '../components/MenuScanWizard.vue'
 import PageLoader from '../components/PageLoader.vue'
 import RecipePickerSheet from '../components/RecipePickerSheet.vue'
 import AppIcon from '../components/AppIcon.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /**
  * Menu Margin Mapping — every dish costed from this week's rolling
@@ -31,7 +31,6 @@ const route = useRoute()
 const router = useRouter()
 const kitchen = useKitchenStore()
 const auth = useAuthStore()
-const listing = useListingStore()
 
 // Photo-of-the-menu import wizard (see MenuScanWizard.vue)
 const wizardOpen = ref(false)
@@ -60,11 +59,7 @@ function estimateImported(): void {
 watch(wizardOpen, (isOpen) => {
   if (isOpen) return
   recipeSeed.value = undefined
-  listing.handoff = false // the first-login tour may open now (AppShell)
 })
-// Leaving before the wizard closed (or before the imported dishes loaded
-// and it ever opened) must not hold the tour back for the whole session.
-onUnmounted(() => (listing.handoff = false))
 // Deep link from the setup "done" screen: /menu?recipes=listing.
 watch(
   () => [route.query.recipes, needRecipes.value.length] as const,
@@ -354,7 +349,10 @@ async function save(): Promise<void> {
 <template>
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <h1 class="text-xl font-bold">{{ t('menu.title') }}</h1>
+      <div class="flex items-center gap-2">
+        <PageNavButton />
+        <h1 class="text-xl font-bold">{{ t('menu.title') }}</h1>
+      </div>
       <div v-if="auth.can('menu', 'edit')" class="flex flex-wrap gap-2">
         <BaseButton @click="wizardOpen = true">
           <span class="inline-flex items-center gap-1.5">
@@ -518,7 +516,7 @@ async function save(): Promise<void> {
         <span class="shrink-0 text-xs font-normal text-smoke">{{ t('menu.sections.count', { n: g.rows.length }, g.rows.length) }}</span>
       </h2>
       <RouterLink
-        v-for="{ m, margin, cost, missing } in g.rows"
+        v-for="{ m, margin, cost, missing, estimated, unknown } in g.rows"
         :key="m.id"
         :to="`/menu/${m.id}`"
         class="card block w-full text-left hover:border-ember/40"
@@ -538,13 +536,17 @@ async function save(): Promise<void> {
             <div class="mt-0.5 text-xs text-smoke">
               <!-- No recipe yet: a quiet tag instead of a 0 cost, so the owner can find them -->
               <span v-if="!m.recipe.length" class="chip-muted" data-testid="dish-no-recipe-chip">{{ t('menu.noRecipe') }}</span>
-              <template v-else>{{ t('menu.plateCost', { cost: n(cost, 'currency') }) }}<template v-if="missing"> · {{ t('menu.unpriced') }}</template></template>
+              <!-- Nothing priced yet: say so, never a 0 cost -->
+              <span v-else-if="unknown" data-testid="dish-needs-prices">{{ t('menu.needsPrices') }}</span>
+              <template v-else>
+                {{ t('menu.plateCost', { cost: n(cost, 'currency') }) }}<template v-if="estimated"> · {{ t('menu.estimated') }}</template><template v-if="missing"> · {{ t('menu.unpriced') }}</template>
+              </template>
               · {{ t('menu.sellsAt', { price: n(m.price, 'currency') }) }}
             </div>
           </div>
           <div class="shrink-0 text-right">
             <div class="font-bold" :class="margin == null ? 'text-smoke' : margin < m.targetMarginPct ? 'text-coral-600' : 'text-herb-700'">
-              {{ margin != null ? n(margin / 100, 'percent') : '—' }}
+              {{ margin != null ? n(margin / 100, 'percent') : '—' }}<span v-if="margin != null && estimated" class="ml-0.5 text-[10px] font-semibold text-smoke">{{ t('menu.estShort') }}</span>
             </div>
             <div class="text-[11px] text-smoke">{{ t('menu.target', { pct: n(m.targetMarginPct / 100, 'percentWhole') }) }}</div>
           </div>
@@ -589,12 +591,19 @@ async function save(): Promise<void> {
       </template>
     </div>
 
-    <MenuScanWizard v-model="wizardOpen" :seed="recipeSeed" :title="recipeSeed ? t('menu.listing.wizardTitle') : undefined" />
+    <!-- The imported dishes were reviewed on the setup page: straight to the drafts. -->
+    <MenuScanWizard
+      v-model="wizardOpen"
+      :seed="recipeSeed"
+      :auto-draft="!!recipeSeed"
+      :title="recipeSeed ? t('menu.listing.wizardTitle') : undefined"
+    />
 
     <!-- Dish editor (within-page overlay) -->
     <Transition name="list">
       <div
         v-if="editing"
+        data-sheet
         class="fixed inset-0 z-40 flex items-end justify-center bg-black/30 backdrop-blur-sm sm:items-center"
         @click="closeEditor"
       >

@@ -68,7 +68,7 @@ export type ValuedNote = SharedValuedNote<LineItem>
  * historical name for the call sites below and in the pages.
  */
 export { plateCost } from '@teremu/shared'
-import { marginPct, NO_TAX, vendorKey, type GroceryRow as SharedGroceryRow, type TaxSetting } from '@teremu/shared'
+import { costPrice, marginPct, NO_TAX, vendorKey, type GroceryRow as SharedGroceryRow, type TaxSetting } from '@teremu/shared'
 
 /**
  * Margin over the NET menu price (docs/us-market-readiness.md A6): `tax`
@@ -83,9 +83,18 @@ export function actualMarginPct(
   menuItems: Map<string, MenuItem> = new Map(),
   laborRatePerHour = 0,
   tax: TaxSetting = NO_TAX,
-): { margin: number | null; cost: number; foodCost: number; laborCost: number; missing: boolean } {
+): {
+  margin: number | null
+  cost: number
+  foodCost: number
+  laborCost: number
+  missing: boolean
+  estimated: boolean
+  unknown: boolean
+} {
   const costs = plateCost(item, ingredients, menuItems, laborRatePerHour)
-  return { margin: marginPct(item.price, costs.cost, tax), ...costs }
+  // Nothing priced yet: the cost is unknown, not zero — never a 100 % margin.
+  return { margin: costs.unknown ? null : marginPct(item.price, costs.cost, tax), ...costs }
 }
 
 /** % change between the last two known prices for an ingredient. */
@@ -510,8 +519,10 @@ export function menuEngineering(
     .map((m) => ({
       item: m,
       units: units.get(m.id) ?? 0,
-      margin: actualMarginPct(m, ingredients, menuMap, laborRatePerHour, tax).margin ?? 0,
+      margin: actualMarginPct(m, ingredients, menuMap, laborRatePerHour, tax).margin,
     }))
+    // A dish whose cost is still unknown has no place on the margin axis.
+    .filter((p): p is typeof p & { margin: number } => p.margin != null)
   if (raw.length === 0) return { points: [], avgUnits: 0, avgMargin: 0 }
   const avgUnits = raw.reduce((s, p) => s + p.units, 0) / raw.length
   const avgMargin = raw.reduce((s, p) => s + p.margin, 0) / raw.length
@@ -706,6 +717,8 @@ export interface BreakdownRow {
   unit?: Unit
   cost: number
   share: number
+  /** Costed from the AI's estimate (no receipt price yet). */
+  estimated?: boolean
 }
 
 /** Each recipe component's share of the plate cost, largest first.
@@ -729,12 +742,14 @@ export function costBreakdown(
       }
       const ing = line.ingredientId ? ingredients.get(line.ingredientId) : undefined
       if (!ing) return null
+      const p = costPrice(ing) // the receipt price, else the AI estimate
       return {
         ingredient: ing,
         qty: line.qty,
         unit: line.unit ?? ing.unit, // display in the authored unit
         // null = the units do not convert: shown as a zero-cost row; plateCost marks the dish incomplete (A9).
-        cost: (ing.lastUnitPrice ?? 0) * (qtyInStockUnit(line, ing) ?? 0),
+        cost: (p?.price ?? 0) * (qtyInStockUnit(line, ing) ?? 0),
+        ...(p?.estimated ? { estimated: true } : {}),
       }
     })
     .filter((r): r is NonNullable<typeof r> => r !== null)

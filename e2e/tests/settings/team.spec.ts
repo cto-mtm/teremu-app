@@ -46,7 +46,7 @@ test.describe('Team', () => {
     const scan = page.locator('label').filter({ hasText: 'Escanear' }).getByRole('checkbox').last()
     await scan.uncheck()
     await inviteLevel(page, 'Despensa').selectOption('read')
-    await inviteLevel(page, 'Triaje').selectOption('none')
+    await inviteLevel(page, 'Revisar').selectOption('none')
     await inviteLevel(page, 'Menú').selectOption('read')
     await page.getByRole('button', { name: 'Invitar' }).click()
     const pending = page.locator('div').filter({ hasText: cook.email }).filter({ hasText: 'Invitación pendiente' }).last()
@@ -58,11 +58,8 @@ test.describe('Team', () => {
     const cookPage = await context.newPage()
     try {
       await signInWithGoogle(cookPage, cook)
-      // Joining someone else's restaurant skips "find your restaurant";
-      // the first-login tour may open over the landing page.
+      // Joining someone else's restaurant skips "find your restaurant".
       await expect(cookPage).not.toHaveURL(/\/setup\/restaurant/)
-      const skipTour = cookPage.getByRole('button', { name: 'Omitir' })
-      if (await skipTour.isVisible({ timeout: 5_000 }).catch(() => false)) await skipTour.click()
 
       // Pantry: readable, not editable.
       await cookPage.goto('/pantry')

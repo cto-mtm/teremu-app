@@ -13,6 +13,7 @@ import BottomSheet from '../components/BottomSheet.vue'
 import PageLoader from '../components/PageLoader.vue'
 import AppIcon from '../components/AppIcon.vue'
 import BankStatementSheet from '../components/BankStatementSheet.vue'
+import PageNavButton from '../components/PageNavButton.vue'
 
 /**
  * /bank — the reconciliation (docs/bank-feeds.md §Reconciliation UI): one
@@ -121,7 +122,10 @@ async function remove(s: BankStatement) {
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <h1 class="text-xl font-bold">{{ t('bank.title') }}</h1>
+        <div class="flex items-center gap-2">
+          <PageNavButton />
+          <h1 class="text-xl font-bold">{{ t('bank.title') }}</h1>
+        </div>
         <p class="text-xs text-smoke">{{ t('bank.subtitle') }}</p>
       </div>
       <BaseButton v-if="canEdit && auth.can('scan')" data-testid="bank-upload" @click="router.push('/scan')">

@@ -8,7 +8,7 @@ import common from './locales/configs/common'
 import shell from './locales/components/shell'
 import auth from './locales/components/auth'
 import assistant from './locales/components/assistant'
-import onboarding from './locales/components/onboarding'
+import firstSteps from './locales/components/firstSteps'
 import locations from './locales/components/locations'
 import integrations from './locales/components/integrations'
 import email from './locales/components/email'
@@ -39,7 +39,7 @@ const messages = {
     shell: shell.es,
     auth: auth.es,
     assistant: assistant.es,
-    onboarding: onboarding.es,
+    firstSteps: firstSteps.es,
     locations: locations.es,
     integrations: integrations.es,
     email: email.es,
@@ -65,7 +65,7 @@ const messages = {
     shell: shell.en,
     auth: auth.en,
     assistant: assistant.en,
-    onboarding: onboarding.en,
+    firstSteps: firstSteps.en,
     locations: locations.en,
     integrations: integrations.en,
     email: email.en,

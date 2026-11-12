@@ -127,7 +127,7 @@ const es = {
     limit: 'Tu plan no permite más miembros — mejora a Pro.',
     area: {
       scan: 'Escanear',
-      triage: 'Triaje',
+      triage: 'Revisar',
       menu: 'Menú',
       pantry: 'Despensa',
       finance: 'Finanzas',
@@ -207,12 +207,12 @@ const en: typeof es = {
   imperial: 'Imperial',
   currency: {
     title: 'Base currency',
-    desc: 'The currency every amount in this location is aggregated in: pantry, dishes, margins and Pulse. An invoice in another currency is converted into it at approval, at the rate you confirm in Triage.',
+    desc: 'The currency every amount in this location is aggregated in: pantry, dishes, margins and Pulse. An invoice in another currency is converted into it at approval, at the rate you confirm in Review.',
     locked: 'Locked: documents have already been approved in this currency.',
   },
   region: {
     title: 'Country & timezone',
-    desc: 'Suggested from your device; change them if they are wrong. The country decides which exchange-rate sources Triage offers.',
+    desc: 'Suggested from your device; change them if they are wrong. The country decides which exchange-rate sources Review offers.',
     country: 'Country',
     timezone: 'Timezone',
     saved: 'Saved',
@@ -326,7 +326,7 @@ const en: typeof es = {
     limit: 'Your plan has no seats left — upgrade to Pro.',
     area: {
       scan: 'Scan',
-      triage: 'Triage',
+      triage: 'Review',
       menu: 'Menu',
       pantry: 'Pantry',
       finance: 'Finance',

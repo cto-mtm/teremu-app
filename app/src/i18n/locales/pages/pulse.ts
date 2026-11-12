@@ -71,7 +71,12 @@ const es = {
   posRevenue: 'Ventas del TPV',
   posUnattributed: '{amount} en {count} línea sin asignar — revisar | {amount} en {count} líneas sin asignar — revisar',
   alertsTitle: 'Alertas',
-  noAlerts: 'Todo tranquilo. Los precios de proveedores están estables y los márgenes en objetivo.',
+  noAlerts: 'Nada que avisar. Te diremos aquí si un proveedor sube un precio o un plato baja de su objetivo.',
+  fresh: {
+    title: 'Tu panel se llena solo',
+    body: 'Cada ticket o factura que apruebes suma tu gasto, tus subidas de precio y lo que te cuesta cada plato. Sin teclear nada.',
+    toMenu: 'Ver lo que te cuestan tus platos',
+  },
   priceUp: '{vendor} subió {name} un {pct}',
   priceDown: '{vendor} bajó {name} un {pct}',
   priceDetail: '({prev} → {last} por {unit})',
@@ -108,10 +113,10 @@ const es = {
   matrixHint: 'Pellizca o usa + / − para ampliar · toca un plato para ver su detalle',
   soldUnits: '{n} vendido | {n} vendidos',
   quadrant: {
-    star: 'Estrellas',
-    plowhorse: 'Caballos de tiro',
-    puzzle: 'Incógnitas',
-    dog: 'Perros',
+    star: 'Ganadores',
+    plowhorse: 'Populares, poco margen',
+    puzzle: 'Joyas escondidas',
+    dog: 'A repensar',
   },
   // What to do with a dish in each quadrant (detail card + explainer).
   quadrantAdvice: {
@@ -262,7 +267,12 @@ const en: typeof es = {
   posRevenue: 'POS sales',
   posUnattributed: '{amount} across {count} unmatched line — review | {amount} across {count} unmatched lines — review',
   alertsTitle: 'Alerts',
-  noAlerts: 'All quiet. Vendor prices are stable and margins are on target.',
+  noAlerts: "Nothing to flag. We'll tell you here when a vendor raises a price or a dish slips under its target.",
+  fresh: {
+    title: 'Your dashboard fills itself in',
+    body: 'Every receipt or invoice you approve adds your spending, your price changes and what each dish costs you. Nothing to type.',
+    toMenu: 'See what your dishes cost',
+  },
   priceUp: '{vendor} raised {name} by {pct}',
   priceDown: '{vendor} dropped {name} by {pct}',
   priceDetail: '({prev} → {last} per {unit})',
@@ -294,10 +304,10 @@ const en: typeof es = {
   matrixHint: 'Pinch or use + / − to zoom · tap a dish for details',
   soldUnits: '{n} sold',
   quadrant: {
-    star: 'Stars',
-    plowhorse: 'Plowhorses',
-    puzzle: 'Puzzles',
-    dog: 'Dogs',
+    star: 'Winners',
+    plowhorse: 'Popular, thin margin',
+    puzzle: 'Hidden gems',
+    dog: 'Rethink',
   },
   quadrantAdvice: {
     star: 'Sells a lot and earns well: keep it visible and leave the recipe alone.',

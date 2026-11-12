@@ -55,7 +55,7 @@ e2e/
 │   ├── pos.flow.ts          # a fresh location + mock POS connect / disconnect; setPosMockFailure()
 │   └── invoice.flow.ts      # upload → wait for OCR → approve (golden path + per-scan-id helpers)
 └── tests/
-    ├── auth.setup.ts        # sign in → skip "find your restaurant" → first-login tour → saves storageState
+    ├── auth.setup.ts        # sign in → skip "find your restaurant" → first steps (hidden) → saves storageState
     ├── auth/login.spec.ts   # signed-OUT: login page + route guard
     ├── menu/                # dish costing, target-margin flagging, prep recipes, archive → restore,
     │                        #   a dish with no recipe → AI suggestion / tap-to-add on its own page,
@@ -94,7 +94,7 @@ e2e/
 2. **`auth.setup.ts`** signs in through the Auth emulator's Google picker →
    server bootstraps the restaurant → lands on "find your restaurant" (a new
    owner's first step, docs/restaurant-listing.md) and skips it, for good →
-   walks the onboarding tour → saves the
+   checks the dashboard's first steps and hides them → saves the
    session to `STORAGE_STATE` (`playwright/.auth/owner.json`, gitignored).
 3. **All other specs** reuse that session (storageState) — they start signed in
    as the owner of one empty restaurant.
@@ -115,10 +115,13 @@ changes when that happens.
   session on phones. Its flag lives in `sessionStorage`, which `storageState`
   does **not** carry, so without suppression every mobile-project test would
   open on the launcher. `fixtures.ts` sets `teremu-launcher-seen` before mount.
-- **OnboardingWizard** — the first-login tour, flagged in `localStorage` under
-  `teremu-onboarded:<uid>`. `auth.setup.ts` finishes the tour for real and
-  `storageState` carries the flag; `fixtures.ts` clicks "Omitir" on sight as a
-  backstop.
+- **First steps** — not an overlay: the card on Pulse (`FirstSteps.vue`) a
+  new owner sees until menu, first scan and first approval are done. While it
+  shows on an empty workspace, Pulse swaps its charts for one line.
+  `auth.setup.ts` hides it ("Ocultar", flagged in `localStorage` under
+  `teremu-first-steps-hidden:<uid>`), and `storageState` carries the flag, so
+  every other spec sees the full dashboard. The launcher also skips a
+  person's first session (`teremu-onboarded:<uid>`, set by AppShell).
 
 Authenticated specs must therefore import `{ test, expect }` from
 `../../fixtures`, not from `@playwright/test`.

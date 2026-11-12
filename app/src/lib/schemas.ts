@@ -207,6 +207,9 @@ export const ingredientSchema = z.object({
   lastUnitPrice: z.number().nullable(),
   prevUnitPrice: z.number().nullable(),
   lastPriceAt: z.number().nullable(),
+  // AI estimate per stock unit, used for costing only while there is no
+  // real price (shared/src/cost.ts costPrice). Absent = none.
+  estUnitPrice: z.number().nullable().optional().catch(undefined),
   lastVendorName: z.string().nullable(),
   theoreticalQty: z.number(),
   lastCountQty: z.number().nullable(),
@@ -570,6 +573,9 @@ export const recipeDraftsResponseSchema = z.object({
           qty: z.number(),
           unit: unitSchema,
           category: categorySchema,
+          // AI estimate per estPriceUnit, base currency (null = none).
+          estPrice: z.number().nullable().optional().catch(null),
+          estPriceUnit: unitSchema.nullable().optional().catch(null),
         }),
       ),
     }),
@@ -720,6 +726,8 @@ export const listingCandidateSchema = z.object({
 
 export const listingImportSchema = z.object({
   id: z.string(),
+  // The currency the place's own prices are in (its country's); null = unknown.
+  currency: currencySchema.nullable().optional().catch(null),
   status: z.enum(['open', 'committed']).catch('open'),
   placeId: z.string().nullable(),
   manualName: z.string().nullable().catch(null),

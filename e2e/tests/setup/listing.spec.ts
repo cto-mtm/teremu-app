@@ -36,35 +36,32 @@ test('a new owner imports their restaurant and its menu', async ({ page }, testI
   await page.getByRole('button', { name: 'Guardar 7 platos' }).click()
   await expect(page.getByRole('heading', { name: '¡Listo!' })).toBeVisible({ timeout: 20_000 })
 
-  // No inbox yet: the done screen offers one, honest about Free's cap and
-  // about which account it can be.
-  await expect(page.getByText('¿Te llegan facturas por correo? Conéctalo y entran solas.')).toBeVisible()
-  await expect(page.getByText('Gratis incluye 25 documentos al mes; el resto espera a que mejores tu plan.', { exact: false })).toBeVisible()
-  await expect(page.getByText('Puede ser otra cuenta distinta de la que usas para entrar.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Conectar Gmail' })).toBeVisible()
+  // The success moment has one next step, not an inbox pitch with quotas
+  // (the email offer lives in Triage's empty state).
+  await expect(page.getByRole('button', { name: 'Conectar Gmail' })).toHaveCount(0)
 
-  // The new dishes have prices but no recipes: the next step drafts them,
-  // in place, with the menu wizard seeded from the imported dishes.
-  await page.getByRole('button', { name: /Estimar recetas/ }).click()
+  // The new dishes have prices but no recipes: the next step drafts them
+  // at once — the dishes were just reviewed, so no second "pick" screen —
+  // with the AI's estimated prices, so every dish shows a cost.
+  await page.getByRole('button', { name: /Ver cuánto cuestan/ }).click()
   await expect(page).toHaveURL(/\/menu$/)
   const wizard = page.getByRole('heading', { name: 'Recetas de tu carta importada', level: 2 })
   await expect(wizard).toBeVisible()
-  await expect(page.getByText('Paella de marisco').first()).toBeVisible()
-  await expect(page.getByText('Tarta de queso').first()).toBeVisible()
-
-  // This owner never saw the first-login tour: it waits for the wizard
-  // instead of stacking on top of it…
-  const tour = page.getByRole('heading', { name: 'Bienvenido a Teremu', level: 2 })
-  await expect(tour).toBeHidden()
-  await page.getByRole('button', { name: 'Cancelar' }).first().click()
+  await expect(page.getByText('Elige qué importar')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Crear 7 platos' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/costo est\./).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Crear 7 platos' }).click()
+  await expect(page.getByText('¡Carta importada!')).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'Cerrar', exact: true }).click()
   await expect(wizard).toBeHidden()
-  // …and opens once it's closed.
-  await expect(tour).toBeVisible()
-  await page.getByRole('button', { name: 'Omitir' }).click()
 
-  // The imported dishes are on the menu, the "needs recipes" banner offers
-  // the wizard again, and search/sort are still there next to it.
-  await expect(page.getByText('7 platos importados aún no tienen receta.')).toBeVisible()
-  await expect(page.getByPlaceholder('Buscar')).toBeVisible()
-  await expect(page.getByText('Paella de marisco').first()).toBeVisible()
+  // Every dish now has a cost, marked estimated — never a 100 % margin.
+  await expect(page.getByText('precios estimados').first()).toBeVisible()
+  await expect(page.getByText('100,0 %')).toHaveCount(0)
+
+  // Home: no tour, the first steps instead, with the menu already done.
+  await page.goto('/')
+  await expect(page.getByTestId('first-steps')).toBeVisible()
+  await expect(page.getByText('1 de 3 hechos')).toBeVisible()
+  await expect(page.getByTestId('first-step-scan')).toHaveAttribute('aria-current', 'step')
 })

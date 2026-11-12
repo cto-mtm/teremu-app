@@ -510,6 +510,11 @@ Money fields are involved: read `docs/multi-currency.md` before 4a.1 and 4b.
 
 ### 3.5 Phase 5 — onboarding: invite the owner to connect an inbox (G15)
 
+> **Update 2026-11-12:** the setup done screen and the tour beat are gone
+> (onboarding review against docs/persona-owner-chef.md: the success
+> moment gets one next step, no quota talk; the tour was replaced by the
+> dashboard's first steps). Triage's empty state is the surface that remains.
+
 Goal: a new owner is told, at the moments they are setting things up, that
 invoices can arrive by themselves — and can connect right there. Three
 surfaces, in order of value: the setup done screen, Triage's empty state, a

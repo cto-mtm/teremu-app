@@ -49,7 +49,7 @@ test.describe('Delivery-note reconciliation', () => {
     await row.getByRole('button', { name: /Resuelto/ }).click()
     await expect(reconRow(page, noteId)).toHaveCount(0)
     await page.reload()
-    await expect(page.getByRole('heading', { name: 'Bandeja de triaje' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Por revisar' })).toBeVisible()
     await expect(reconRow(page, noteId)).toHaveCount(0)
   })
 })
