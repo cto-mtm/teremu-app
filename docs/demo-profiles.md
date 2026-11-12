@@ -17,6 +17,7 @@ Every profile is English-locale, USD, plan Pro (full history window).
 | `harbor-bistro` | **The Harbor Bistro** — a seafood bistro | Seared Salmon $27 | Olive oil +12.0% (seeded). Approving the Ocean Blue receipt in Triage rolls salmon $21.40 → $23.08 (+7.9%) and the salmon slips to 71.5% vs its 72% target. Food cost card (default range, last 4 weeks) **28.9%**; the profile's Mon–Sun week is 29.9% (the old "Food cost (week)" card). |
 | `taqueria` | **Baja Norte Taquería** — Baja fish & shrimp tacos, lunch-heavy; **US units** (lb / oz / gal) and a vendor with a legal suffix | Grilled Shrimp Taco $5.75 | Seeded creep: Gulf shrimp +9.1% ($/lb) and Hass avocados +7.4% (both alerts); the shrimp taco sits just under its 66% target. Two pending invoices carry no new moves, so approving them leaves the alerts standing; a third pending document is a **credit memo** for returned scallops (docs/us-market-readiness.md B6). |
 | `pastry-stall` | **Sunrise Lane Pastry** — weekend-market baker | Pain au Chocolat $4.25 | Seeded: strawberries +7.4%, Fruit Tart under target. The pending dairy receipt (a real thermal-paper photo) carries the butter hike $8.20 → $8.90: approving it raises the alert (+8.5%) and tips the pain au chocolat to 81.8% vs 82%. Grocery list and production plan have rows. |
+| `poke-counter` | **Ohana Poke Co.** — the owner-chef persona (docs/persona-owner-chef.md): a Louisville poke counter, closed Sundays, buying from a cash-and-carry, a local fish supplier and a broadline; sells a grab-and-go bowl to cafés at a wholesale price; packaging (bowl + lid, label) is in every bowl's recipe | Spicy Salmon Poke Bowl $14.50 | Seeded: salmon +8.0% at Ohio Valley Seafood ($10.50 → $11.34/lb), which tips the café wholesale bowl ($8.50) under its 58% target. The two pending receipts (the cash-and-carry run, a fish delivery with no salmon) leave both standing. |
 
 The Harbor Bistro is a port of the marketing repo's original
 `product-demo/seed.mjs` (same vendors, prices, drift, recipes, sales
@@ -31,7 +32,7 @@ something on camera fails that test by name.
 import { seedDemoProfile } from "<teremu-app>/firebase/functions/lib/demo/index.js";
 
 const manifest = await seedDemoProfile(db, rid, {
-  profile: "harbor-bistro",      // "harbor-bistro" | "taqueria" | "pastry-stall"
+  profile: "harbor-bistro",      // "harbor-bistro" | "taqueria" | "pastry-stall" | "poke-counter"
   now,                           // epoch ms — the demo's "today" (default Date.now())
   timezone: "Pacific/Honolulu",  // every date is relative to `now` in this zone
   locale: "en",                  // written to users/{uid}.locale (default "en")

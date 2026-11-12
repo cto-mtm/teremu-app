@@ -13,6 +13,10 @@ import type { ListingBackend, ListingProvider, PlaceDetails, PlaceMedia, PlaceRe
  *   Trattoria Nonna Pia — the menu is a PDF only (not read in v1)
  *   La Lupita Taquería — no website on the listing; the owner pastes lalupita.es
  *   Café Brisa         — a website with no menu on it
+ *   Ohana Poke Co.     — Louisville, KY (US): an HTML menu in dollars, the
+ *                        owner-chef persona's counter shop (docs/persona-owner-chef.md)
+ *   Bluegrass Smoke Truck — Louisville food truck, no website (Instagram
+ *                        only): the "no menu online" path a truck hits
  * All names, addresses and reviews are invented.
  */
 
@@ -34,16 +38,28 @@ const base = (
   name: string,
   address: string,
   city: string,
-  extra: { website: string | null; rating: number; reviewCount: number; priceLevel: 1 | 2 | 3 | 4; cuisines: Cuisine[]; openNow: boolean; hours: string },
+  extra: {
+    website: string | null;
+    rating: number;
+    reviewCount: number;
+    priceLevel: 1 | 2 | 3 | 4;
+    cuisines: Cuisine[];
+    openNow: boolean;
+    hours: string;
+    /** A US listing: Google answers in English, with a US phone. Default Spain. */
+    us?: boolean;
+  },
 ): Fixture["details"] => ({
   placeId,
   name,
   address: `${address}, ${city}`,
   city,
-  country: "ES",
-  phone: "+34 900 000 000",
+  country: extra.us ? "US" : "ES",
+  phone: extra.us ? "+1 502-555-0142" : "+34 900 000 000",
   website: extra.website,
-  weekHours: [`lunes: ${extra.hours}`, `martes: ${extra.hours}`],
+  weekHours: extra.us
+    ? [`Monday: ${extra.hours}`, `Tuesday: ${extra.hours}`]
+    : [`lunes: ${extra.hours}`, `martes: ${extra.hours}`],
   openNow: extra.openNow,
   rating: extra.rating,
   reviewCount: extra.reviewCount,
@@ -144,6 +160,45 @@ const FIXTURES: Fixture[] = [
     ],
     reviews: [review("Elena T.", 5, "El mejor desayuno del centro.")],
   },
+  {
+    details: base("fake-ohana", "Ohana Poke Co.", "1820 Frankfort Ave", "Louisville", {
+      website: "https://ohanapoke.example/",
+      rating: 4.7,
+      reviewCount: 412,
+      priceLevel: 2,
+      cuisines: ["asian", "seafood"],
+      openNow: true,
+      hours: "11:00 AM – 8:00 PM",
+      us: true,
+    }),
+    photos: [
+      { hue: 190, emoji: "🐟" },
+      { hue: 140, emoji: "🥑" },
+      { hue: 30, emoji: "🍚" },
+      { hue: 330, emoji: "🌺" },
+    ],
+    reviews: [
+      review("Dana K.", 5, "Best poke in Louisville. The spicy salmon bowl is huge and the fish is always fresh."),
+      review("Marcus T.", 4, "Quick lunch spot, friendly owner. Gets busy at noon."),
+    ],
+  },
+  {
+    details: base("fake-smoke-truck", "Bluegrass Smoke Truck", "S 4th St (Food Truck Wednesdays)", "Louisville", {
+      website: null,
+      rating: 4.8,
+      reviewCount: 96,
+      priceLevel: 1,
+      cuisines: ["american", "grill"],
+      openNow: false,
+      hours: "11:00 AM – 2:00 PM",
+      us: true,
+    }),
+    photos: [
+      { hue: 20, emoji: "🍖" },
+      { hue: 45, emoji: "🚚" },
+    ],
+    reviews: [review("Jo B.", 5, "Brisket sandwich worth the line. Follow them on Instagram for where they park.")],
+  },
 ];
 
 const page = (body: string) => `<!doctype html><html><head><title>Web</title><style>body{}</style><script>var x=1</script></head><body>${body}</body></html>`;
@@ -195,6 +250,23 @@ const SITES: Record<string, { type: string; body: string | Buffer }> = {
       <h2>Tacos</h2><p>Tacos al pastor 9,00 €</p><p>Tacos de cochinita 9,50 €</p>
       <h2>Para compartir</h2><p>Guacamole 7,50 €</p>
       <h2>Bebidas</h2><p>Margarita 7,00 €</p>`),
+  },
+  "https://ohanapoke.example": {
+    type: "text/html",
+    body: page(`
+      <nav><a href="/">Home</a> <a href="/menu">Menu</a> <a href="/catering">Catering</a></nav>
+      <h1>Ohana Poke Co.</h1><p>Hawaiian-style poke on Frankfort Ave. Bowls to go for coffee shops around town.</p>`),
+  },
+  "https://ohanapoke.example/menu": {
+    type: "text/html",
+    body: page(`
+      <h2>Bowls</h2>
+      <ul><li>Classic Ahi Poke Bowl ........ $15.50</li><li>Spicy Salmon Poke Bowl ........ $14.50</li><li>Tofu Poke Bowl ........ $12.00</li></ul>
+      <h2>Sides</h2>
+      <ul><li>Seaweed Salad ........ $4.50</li><li>Spam Musubi ........ $4.00</li></ul>
+      <h2>Drinks</h2>
+      <ul><li>Passion Fruit Lemonade ........ $3.50</li></ul>
+      <p>Ask about our grab-and-go bowls for cafés.</p>`),
   },
   "https://cafebrisa.example": {
     type: "text/html",

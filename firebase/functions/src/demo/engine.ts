@@ -35,7 +35,7 @@ import {
   type Unit,
 } from "../models.js";
 
-export const DEMO_PROFILE_NAMES = ["harbor-bistro", "taqueria", "pastry-stall"] as const;
+export const DEMO_PROFILE_NAMES = ["harbor-bistro", "taqueria", "pastry-stall", "poke-counter"] as const;
 
 /**
  * The printed totals block a seeded document carries
