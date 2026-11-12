@@ -5,6 +5,7 @@ import { compressReceipt } from '../lib/compress'
 import { replaceById } from '../lib/collections'
 import { fetchWindow } from '../lib/windowFetch'
 import { invoiceListSchema, invoiceSchema } from '../lib/schemas'
+import { track } from '../lib/analytics'
 import type { ApprovalMoney, Invoice, LineItem, DocType } from '../lib/types'
 import type { PayslipFigures } from '@teremu/shared'
 
@@ -148,7 +149,11 @@ export const useInvoicesStore = defineStore('invoices', () => {
       )
       if (!first.ok) return fail(first.error)
       invoices.value = [first.data, ...invoices.value]
-      if (pages.length === 1) return { ok: true, invoice: first.data }
+      const source = headers['X-Import-Id'] ? 'import' : 'scanner'
+      if (pages.length === 1) {
+        track('invoice_uploaded', { pages: 1, source })
+        return { ok: true, invoice: first.data }
+      }
       const id = first.data.id
       let failed: string | null = null
       for (const page of pages.slice(1)) {
@@ -164,6 +169,7 @@ export const useInvoicesStore = defineStore('invoices', () => {
       if (done.ok) invoices.value = replaceById(invoices.value, id, done.data)
       if (failed) return fail(failed)
       if (!done.ok) return fail(done.error)
+      track('invoice_uploaded', { pages: pages.length, source })
       return { ok: true, invoice: done.data }
     } catch (err) {
       // compressReceipt can reject (encode failure, corrupt file) — a
@@ -212,11 +218,14 @@ export const useInvoicesStore = defineStore('invoices', () => {
   async function finishMultipage(): Promise<boolean> {
     const id = multipageId.value
     if (!id) return true
+    const pages = multipageCount.value
     multipageId.value = null
     multipageCount.value = 0
     const res = await apiFetch<Invoice>(`/invoices/${id}/complete`, { method: 'PUT' }, invoiceSchema)
-    if (res.ok) invoices.value = replaceById(invoices.value, id, res.data)
-    else error.value = res.error
+    if (res.ok) {
+      invoices.value = replaceById(invoices.value, id, res.data)
+      track('invoice_uploaded', { pages, source: 'scanner' })
+    } else error.value = res.error
     return res.ok
   }
 

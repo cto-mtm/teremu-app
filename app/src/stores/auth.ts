@@ -10,6 +10,7 @@ import { detectRegion } from '../lib/regions'
 import { currentLocale, setCurrency, setLocale, type SupportedLocale } from '../i18n'
 import { NO_TAX, type TaxSetting } from '@teremu/shared'
 import { discardAllShares } from '../lib/shareTarget'
+import { identify, track } from '../lib/analytics'
 import type { Me, PermArea, PermLevel } from '../lib/types'
 
 const RANK: Record<PermLevel, number> = { none: 0, read: 1, edit: 2 }
@@ -53,6 +54,7 @@ export const useAuthStore = defineStore('auth', () => {
       _prevUid = u?.uid ?? null
     }
     _explicitSignOut = false
+    identify(u?.uid ?? null)
     user.value = u
     ready.value = true
     resolveReady?.()
@@ -209,6 +211,7 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = null
     try {
       await signInWithGoogle()
+      track('login', { method: 'google' })
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'sign-in failed'
     } finally {
@@ -231,6 +234,7 @@ export const useAuthStore = defineStore('auth', () => {
     passwordError.value = null
     try {
       await signInWithEmail(email, password)
+      track('login', { method: 'password' })
     } catch (err) {
       const code = (err as { code?: string })?.code ?? ''
       passwordError.value =

@@ -13,7 +13,9 @@ import {
 /**
  * Firebase on the client is AUTH ONLY — no Firestore/Storage SDKs.
  * All data still flows through the Cloud Functions API; the only thing
- * this module produces is the ID token that apiFetch attaches.
+ * this module produces is the ID token that apiFetch attaches. (The one
+ * other SDK on this app is GA4 product analytics, lazy-loaded by
+ * lib/analytics.ts in production web builds — it carries no data.)
  *
  * Local-first: with no VITE_FIREBASE_* config in .env, we boot against
  * the Auth emulator under the offline `demo-app` project. Its Google
@@ -31,18 +33,19 @@ if (import.meta.env.PROD && !hasRealConfig) {
   )
 }
 
-const app = initializeApp(
+export const firebaseApp = initializeApp(
   hasRealConfig
     ? {
         apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
         authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
         projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
         appId: import.meta.env.VITE_FIREBASE_APP_ID,
+        measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
       }
     : { apiKey: 'demo-api-key', authDomain: 'demo-app.firebaseapp.com', projectId: 'demo-app', appId: 'demo' },
 )
 
-export const auth = getAuth(app)
+export const auth = getAuth(firebaseApp)
 if (!hasRealConfig) {
   // Single-origin rule: point the Auth SDK at THIS origin, not a
   // 127.0.0.1 port — the Vite dev server proxies the emulator's paths

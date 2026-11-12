@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../lib/api'
+import { track } from '../lib/analytics'
 import { refreshPosData, summaryParts, type CatalogSummary } from '../lib/pos'
 import { posError, type PosErrorAction } from '../lib/posErrors'
 import {
@@ -172,6 +173,7 @@ async function completeOAuth(state: string, code: string): Promise<{ catalog: Ca
     posOAuthResultSchema,
   )
   showResult(res.ok ? res.data.result : 'failed')
+  if (res.ok && res.data.result === 'connected') track('pos_connected')
   // Started from another of the user's locations — show it where it landed.
   if (res.ok && res.data.rid && res.data.rid !== auth.profile?.restaurantId) {
     await location.switchLocation(res.data.rid)

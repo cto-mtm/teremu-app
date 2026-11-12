@@ -3,6 +3,7 @@ import { createRouter, createWebHistory, START_LOCATION } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import PageLoader from '../components/PageLoader.vue'
 import PageLoadError from '../components/PageLoadError.vue'
+import { track } from '../lib/analytics'
 
 // ── Pages: navigate first, load after ───────────────────────────
 // A plain lazy route (`component: () => import(...)`) makes vue-router
@@ -166,6 +167,13 @@ router.beforeEach(async (to, from) => {
       return { name: 'settings' }
     }
   }
+})
+
+// ── ANALYTICS ───────────────────────────────────────────────────
+// One screen_view per settled navigation, by route NAME (never the path:
+// ids in /menu/:id etc. would split every dish into its own screen).
+router.afterEach((to, _from, failure) => {
+  if (!failure && typeof to.name === 'string') track('screen_view', { screen_name: to.name })
 })
 
 // ── VIEW TRANSITION WRAPPER ─────────────────────────────────────
