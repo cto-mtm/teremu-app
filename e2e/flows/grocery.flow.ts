@@ -26,7 +26,11 @@ async function findByName(collection: string, name: string): Promise<{ path: str
     }),
   })
   const rows = (await res.json()) as Array<{ document?: { name: string } }>
-  const path = rows.find((r) => r.document)?.document?.name
+  const paths = rows.flatMap((r) => (r.document ? [r.document.name] : []))
+  // Names are unique per spec, not per emulator: another spec's same-named
+  // document in the shared location would take the write. Refuse to guess.
+  if (paths.length > 1) throw new Error(`[e2e] ${paths.length} ${collection} documents named ${name}: give it a name no other spec uses`)
+  const path = paths[0]
   if (!path) throw new Error(`[e2e] no ${collection} document named ${name}`)
   const m = /\/restaurants\/([^/]+)\/[^/]+\/([^/]+)$/.exec(path)
   if (!m) throw new Error(`[e2e] unexpected document path ${path}`)

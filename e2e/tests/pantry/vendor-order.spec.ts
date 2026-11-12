@@ -50,8 +50,9 @@ test.describe('Vendor order', () => {
 
     // 2 kg of hake and a dish that uses 1 kg per plate; 14 plates in the last
     // 14 days is 1 kg a day: it runs out in 2 days, and a week needs 5 kg more.
-    const hake = unique(testInfo, 'Merluza')
-    const dish = unique(testInfo, 'Merluza al horno')
+    // Names no other spec uses: the sale is written by name (flows/grocery.flow.ts).
+    const hake = unique(testInfo, 'Merluza del pedido')
+    const dish = unique(testInfo, 'Merluza del pedido al horno')
     await createIngredient(page, { name: hake, price: 10, stock: 2 })
     await createDish(page, { name: dish, price: 20, recipe: [{ ingredient: hake, qty: 1 }] })
     const vendor = unique(testInfo, 'Pescados Frescos').toLowerCase()
