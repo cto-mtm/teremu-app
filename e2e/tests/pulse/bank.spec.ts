@@ -171,6 +171,10 @@ test.describe('Bank statements', () => {
   })
 
   test('a PDF that reads like a statement but has no movements is read as a document instead', async ({ page }, testInfo) => {
+    // The read runs in the onBankStatementQueued Storage trigger, which a busy
+    // emulator can start 20+ s after the upload: the same allowance as the
+    // other background-trigger waits (the email import's 90 s).
+    test.slow()
     await setPlanEverywhere('max')
     // Two statement hints on the first page (the device's sniff), no movement
     // line (the reader finds none): the scanner falls back to the invoice path.
@@ -185,7 +189,7 @@ test.describe('Bank statements', () => {
     await page.goto('/scan')
     const invoiceUpload = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/invoices') && r.request().method() === 'POST')
     await page.getByTestId('scan-file-input').setInputFiles({ name: 'resumen.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) })
-    await expect(page.getByText('No lo hemos podido leer como extracto bancario')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('No lo hemos podido leer como extracto bancario')).toBeVisible({ timeout: 90_000 })
     expect((await invoiceUpload).status()).toBe(201)
     await expect(page.getByTestId('bank-sheet')).toHaveCount(0)
   })
