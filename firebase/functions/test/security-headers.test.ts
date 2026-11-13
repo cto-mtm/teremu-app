@@ -66,10 +66,19 @@ describe("Hosting security headers (firebase.json)", () => {
     expect(inline).toBeNull();
   });
 
-  it("lets Google Places photos and review avatars load, and nothing else remote", () => {
+  it("lets Google Places photos and review avatars load, GA4's pixel fallback, and nothing else remote", () => {
     // photoUri and authorAttributions.photoUri are served from *.googleusercontent.com
     // (docs/restaurant-listing.md: no proxy, the browser loads them directly).
-    expect(csp.get("img-src")).toEqual(["'self'", "data:", "blob:", "https://*.googleusercontent.com"]);
+    // GA4 (lib/analytics.ts) may send hits as image requests: Google's
+    // documented CSP for it lists these two hosts in img-src.
+    expect(csp.get("img-src")).toEqual([
+      "'self'",
+      "data:",
+      "blob:",
+      "https://*.googleusercontent.com",
+      "https://*.google-analytics.com",
+      "https://*.googletagmanager.com",
+    ]);
   });
 
   it("never answers a missing chunk with index.html — at the root or under a route", () => {
