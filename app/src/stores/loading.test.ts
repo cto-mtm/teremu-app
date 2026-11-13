@@ -15,6 +15,8 @@ vi.mock('../lib/api', () => ({
 }))
 vi.mock('../lib/windowFetch', () => ({ fetchWindow: api.fetchWindow }))
 vi.mock('../lib/compress', () => ({ compressReceipt: vi.fn() }))
+// analytics -> firebase touches `window` at import; these tests run in Node.
+vi.mock('../lib/analytics', () => ({ track: vi.fn(), identify: vi.fn() }))
 
 const { useInvoicesStore } = await import('./invoices')
 const { useKitchenStore } = await import('./kitchen')
