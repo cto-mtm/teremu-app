@@ -121,12 +121,55 @@ const es = {
     },
     // The printed totals block under the big number (#7).
     breakdown: {
-      subtotal: 'Base {amount}',
-      tax: '{label} {rate} {amount}',
-      taxNoRate: '{label} {amount}',
-      discount: 'Descuento −{amount}',
-      withholding: 'Retención −{amount}',
-      total: 'Total {amount}',
+      subtotal: 'Base imponible',
+      tax: '{label} {rate}',
+      discount: 'Descuento',
+      withholding: 'Retención',
+      total: 'Total',
+      // Tax is never a line: the owner asks where it went (client, Nov 2026).
+      // Each note is true for the document it shows on.
+      taxNote: {
+        counted: {
+          vat: 'El IVA se guarda aparte: no cuenta en el coste de tus platos y lo tienes sumado en Pulse.',
+          sales: 'Los impuestos se guardan aparte: no cuentan en el coste de tus platos y los tienes sumados en Pulse.',
+          other: 'Los impuestos se guardan aparte: no cuentan en el coste de tus platos y los tienes sumados en Pulse.',
+        },
+        credit: {
+          vat: 'El IVA de este abono se resta del IVA que tienes sumado en Pulse.',
+          sales: 'Los impuestos de este abono se restan de los que tienes sumados en Pulse.',
+          other: 'Los impuestos de este abono se restan de los que tienes sumados en Pulse.',
+        },
+        grossCost: {
+          vat: 'El IVA se suma en Pulse, pero estos precios lo llevan dentro y no se pudo separar por línea: el coste de estos ingredientes lo incluye.',
+          sales: 'Los impuestos se suman en Pulse, pero estos precios los llevan dentro y no se pudieron separar por línea: el coste de estos ingredientes los incluye.',
+          other: 'Los impuestos se suman en Pulse, pero estos precios los llevan dentro y no se pudieron separar por línea: el coste de estos ingredientes los incluye.',
+        },
+      },
+      notRead: {
+        review: {
+          vat: 'No se leyó el IVA de este documento: no se sumará en Pulse. Si aparece en el papel, añádelo.',
+          sales: 'No se leyeron impuestos en este documento: no se sumarán en Pulse. Si aparecen en el papel, añádelos.',
+          other: 'No se leyeron impuestos en este documento: no se sumarán en Pulse. Si aparecen en el papel, añádelos.',
+        },
+        approved: {
+          vat: 'Este documento no tiene el IVA guardado: no se suma en Pulse.',
+          sales: 'Este documento no tiene impuestos guardados: no se suman en Pulse.',
+          other: 'Este documento no tiene impuestos guardados: no se suman en Pulse.',
+        },
+      },
+      // The tax the read missed, typed from the paper
+      typed: {
+        add: {
+          vat: 'Añadir IVA',
+          sales: 'Añadir impuesto',
+          other: 'Añadir impuesto',
+        },
+        addAnother: 'Otro tipo',
+        rate: 'Tipo (%)',
+        amount: 'Importe del {kind}',
+        remove: 'Quitar este impuesto',
+        hint: 'Escribe el tipo y el importe tal como aparecen en el papel.',
+      },
       kind: {
         vat: 'IVA',
         sales: 'Impuesto',
@@ -331,12 +374,52 @@ const en: typeof es = {
       payslip_math: "The figures don't add up: net is above gross, or the employer cost is below gross. Compare them with the image.",
     },
     breakdown: {
-      subtotal: 'Subtotal {amount}',
-      tax: '{label} {rate} {amount}',
-      taxNoRate: '{label} {amount}',
-      discount: 'Discount −{amount}',
-      withholding: 'Withholding −{amount}',
-      total: 'Total {amount}',
+      subtotal: 'Subtotal',
+      tax: '{label} {rate}',
+      discount: 'Discount',
+      withholding: 'Withholding',
+      total: 'Total',
+      taxNote: {
+        counted: {
+          vat: "VAT is kept separately: it isn't part of your dish costs, and Pulse adds it up for you.",
+          sales: "Tax is kept separately: it isn't part of your dish costs, and Pulse adds it up for you.",
+          other: "Tax is kept separately: it isn't part of your dish costs, and Pulse adds it up for you.",
+        },
+        credit: {
+          vat: "This credit memo's VAT is subtracted from the VAT Pulse adds up.",
+          sales: "This credit memo's tax is subtracted from the tax Pulse adds up.",
+          other: "This credit memo's tax is subtracted from the tax Pulse adds up.",
+        },
+        grossCost: {
+          vat: "Pulse adds up the VAT, but these prices include it and it couldn't be split per line: these ingredients' cost includes it.",
+          sales: "Pulse adds up the tax, but these prices include it and it couldn't be split per line: these ingredients' cost includes it.",
+          other: "Pulse adds up the tax, but these prices include it and it couldn't be split per line: these ingredients' cost includes it.",
+        },
+      },
+      notRead: {
+        review: {
+          vat: "No VAT was read on this document: Pulse won't count any. If the paper shows it, add it.",
+          sales: "No tax was read on this document: Pulse won't count any. If the paper shows it, add it.",
+          other: "No tax was read on this document: Pulse won't count any. If the paper shows it, add it.",
+        },
+        approved: {
+          vat: "This document has no VAT recorded: Pulse doesn't count any.",
+          sales: "This document has no tax recorded: Pulse doesn't count any.",
+          other: "This document has no tax recorded: Pulse doesn't count any.",
+        },
+      },
+      typed: {
+        add: {
+          vat: 'Add VAT',
+          sales: 'Add tax',
+          other: 'Add tax',
+        },
+        addAnother: 'Another rate',
+        rate: 'Rate (%)',
+        amount: '{kind} amount',
+        remove: 'Remove this tax',
+        hint: 'Type the rate and the amount as the paper shows them.',
+      },
       kind: {
         vat: 'VAT',
         sales: 'Sales tax',

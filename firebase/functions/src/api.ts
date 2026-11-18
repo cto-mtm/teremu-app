@@ -1,5 +1,15 @@
 import { onRequest, type Request } from "firebase-functions/v2/https";
-import { DEFAULT_TIMEZONE, EMPLOYER_COST_MISSING, exportDatasetSchema, payslipAmount, payslipDate, quarterStartOf, todayIn, type TaxSetting } from "@teremu/shared";
+import {
+  DEFAULT_TIMEZONE,
+  EMPLOYER_COST_MISSING,
+  exportDatasetSchema,
+  payslipAmount,
+  payslipDate,
+  quarterStartOf,
+  todayIn,
+  withReviewerTaxes,
+  type TaxSetting,
+} from "@teremu/shared";
 import { defineSecret } from "firebase-functions/params";
 import { logger } from "firebase-functions/v2";
 import { FieldPath, FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -779,8 +789,10 @@ async function route(req: Request, res: Response): Promise<unknown> {
           // Base comes from the restaurant doc (planInfo), never the body.
           { base: planInfo.currency, currency: body.currency, fx: body.fx, uid: member.uid },
           ocr ? taxIdToFile(ocr, body.vendorName) : null,
-          // The reviewer's printed-total corrections (#7), if any.
-          { total: body.total, subtotal: body.subtotal },
+          // The reviewer's printed-total corrections (#7), and the tax they
+          // typed when the read found none, if any.
+          { total: body.total, subtotal: body.subtotal, taxes: body.taxes },
+          packFor(planInfo.country),
         );
         // An approved emailed document vouches for its sender (email stage 0)
         // and counts toward its inbox's junk rate (email/stats.ts).
@@ -828,6 +840,13 @@ async function route(req: Request, res: Response): Promise<unknown> {
           printedTotal > 0 ? [{ name: "total", qty: 1, unit: "each", unitPrice: printedTotal, total: printedTotal }] : [],
         );
         const amount = fx ? toBaseTotal(printedTotal, fx.rate) : printedTotal;
+        // A bill whose tax the read missed: the reviewer's rows become its
+        // block (subtotal = gross − Σ taxes) so the Pulse tax card counts
+        // it. The expense amount stays the gross total.
+        const typed = payslip
+          ? null
+          : withReviewerTaxes(inv, printedTotal, body.taxes, packFor(planInfo.country).purchaseTax?.kind ?? "vat", printedTotal);
+        const billBlock = typed ? { total: typed.total, subtotal: typed.subtotal, taxes: typed.taxes } : null;
         const expense: ExpenseDoc = {
           date: invoiceDate ?? todayIn(planInfo.timezone),
           amount,
@@ -871,11 +890,12 @@ async function route(req: Request, res: Response): Promise<unknown> {
                   taxAttribution: FieldValue.delete(),
                 }
               : {}),
+            ...(billBlock ? { ...billBlock, linePricesIncludeTax: FieldValue.delete(), taxAttribution: FieldValue.delete() } : {}),
             currency: body.currency ?? planInfo.currency,
             // The bill keeps its printed tax block (#7) — the Pulse tax card
             // counts it through this invoice; a foreign one gets base twins.
             ...(fx
-              ? { fx, ...(hasTaxBlock(inv) && !payslip ? convertTotals(inv, fx.rate) : {}), baseTotal: amount }
+              ? { fx, ...(hasTaxBlock({ ...inv, ...billBlock }) && !payslip ? convertTotals({ ...inv, ...billBlock }, fx.rate) : {}), baseTotal: amount }
               : { fx: FieldValue.delete(), baseTotal: FieldValue.delete() }),
             // Approval clears the review warnings — except that a payslip filed
             // at its GROSS (no employer cost printed) says so for good.

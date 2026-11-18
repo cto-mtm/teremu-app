@@ -5,7 +5,8 @@
  *   - the triage card, the detail header and the approve button show the
  *     SAME number: the printed gross total;
  *   - the card says the total includes IVA ("IVA incl.");
- *   - the detail page shows the breakdown under the big number;
+ *   - the detail page shows the breakdown as the lines' receipt footer,
+ *     with a note saying where the tax went;
  *   - after approval Pulse's "IVA soportado" card counts it.
  *
  * Structural assertions only (README invariants): the mock's lines and
@@ -83,6 +84,11 @@ test.describe('Purchase taxes (IVA) on a Spanish restaurant', () => {
     await expect(page.getByTestId('triage-breakdown')).toContainText('IVA')
     await expect(page.getByTestId('triage-breakdown')).toContainText(amount(header))
     await expect(page.getByTestId('triage-lines-differ')).toHaveCount(0)
+    // Tax is not a line: the footer says where it went (client, Nov 2026),
+    // and with IVA read there is nothing to add by hand.
+    await expect(page.getByTestId('triage-tax-note')).toContainText('Pulse')
+    await expect(page.getByTestId('triage-tax-not-read')).toHaveCount(0)
+    await expect(page.getByTestId('triage-add-tax')).toHaveCount(0)
     const approve = page.getByRole('button', { name: /^Aprobar factura/ })
     expect(squash(await approve.textContent())).toBe(`Aprobar factura · ${header}`)
 

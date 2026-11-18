@@ -7,7 +7,7 @@ import { fetchWindow } from '../lib/windowFetch'
 import { invoiceListSchema, invoiceSchema } from '../lib/schemas'
 import { track } from '../lib/analytics'
 import type { ApprovalMoney, Invoice, LineItem, DocType } from '../lib/types'
-import type { PayslipFigures } from '@teremu/shared'
+import type { PayslipFigures, ReviewerTax } from '@teremu/shared'
 
 export const useInvoicesStore = defineStore('invoices', () => {
   const invoices = ref<Invoice[]>([])
@@ -249,8 +249,9 @@ export const useInvoicesStore = defineStore('invoices', () => {
     lineItems: LineItem[],
     docType: DocType = 'invoice',
     money: ApprovalMoney = {},
-    // The reviewer's corrections to the printed totals block (#7).
-    printed: { total?: number; subtotal?: number } = {},
+    // The reviewer's corrections to the printed totals block (#7), and the
+    // tax they typed when the read found none.
+    printed: { total?: number; subtotal?: number; taxes?: ReviewerTax[] } = {},
   ): Promise<boolean> {
     const res = await apiFetch<Invoice>(
       `/invoices/${id}/approve`,
@@ -272,7 +273,8 @@ export const useInvoicesStore = defineStore('invoices', () => {
     id: string,
     tag: string,
     money: ApprovalMoney = {},
-    header: { vendorName?: string | null; invoiceDate?: string | null; docType?: DocType } = {},
+    // `taxes`: the tax the reviewer typed for a bill whose read found none.
+    header: { vendorName?: string | null; invoiceDate?: string | null; docType?: DocType; taxes?: ReviewerTax[] } = {},
     payslip?: PayslipFigures,
   ): Promise<boolean> {
     const res = await apiFetch<Invoice>(

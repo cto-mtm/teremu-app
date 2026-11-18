@@ -273,3 +273,70 @@ export function keepsTaxBlock(
   const keep = hasTaxBlock(doc) && total > 0 && trusted && linesMatch;
   return { keep, total, subtotal, linesMatch, repaired: fixed != null };
 }
+
+// ── A tax the reviewer types (OCR read none) ────────────────────────
+
+/** A VAT / sales-tax row the reviewer typed in Triage because the read
+ * missed it: the rate and the amount, as printed on the paper. */
+export interface ReviewerTax {
+  rate: number;
+  amount: number;
+}
+
+/** The typed rows as stored tax rows, in the market's kind (the country
+ * pack's purchaseTax.kind, "vat" when it has none). A row with no amount
+ * is dropped; the base is derived from rate and amount, never asked. */
+export function reviewerTaxRows(typed: readonly ReviewerTax[] | undefined, kind: TaxKind): TaxRowLike[] {
+  return (typed ?? [])
+    .filter((t) => t.amount > 0 && t.rate >= 0 && t.rate <= 100)
+    .map((t) => ({
+      rate: t.rate,
+      base: t.rate > 0 ? roundCents((t.amount * 100) / t.rate) : null,
+      amount: roundCents(t.amount),
+      kind,
+    }));
+}
+
+export interface ReviewedBlock {
+  total: number;
+  subtotal: number;
+  discount: number | null;
+  taxes: TaxRowLike[];
+  linePricesIncludeTax: boolean;
+  /** The doc's warnings without the block doubts: a human typed the taxes. */
+  warnings: string[];
+}
+
+/**
+ * The totals block a document gets when the reviewer types the tax OCR
+ * missed — one rule for the Triage preview and the approval, so both
+ * agree (then keepsTaxBlock decides, as for a printed block). The typed
+ * rows replace any VAT / sales-tax rows; a withholding or surcharge the
+ * read found stays. The total is the printed one (the reviewer's
+ * correction first); none read = net lines − discount + Σ taxes. Lines
+ * that already add up to that total are gross (a ticket, "IVA incluido"),
+ * otherwise net; the subtotal is total − Σ taxes. null = nothing typed.
+ */
+export function withReviewerTaxes(
+  doc: Omit<TaxBlockDoc, "taxes"> & { taxes?: readonly TaxRowLike[] | null },
+  lineSum: number,
+  typed: readonly ReviewerTax[] | undefined,
+  kind: TaxKind,
+  reviewerTotal?: number,
+): ReviewedBlock | null {
+  const rows = reviewerTaxRows(typed, kind);
+  if (rows.length === 0) return null;
+  const taxes = [...(doc.taxes ?? []).filter((t) => !isRateTaxKind(t.kind)), ...rows];
+  const sigma = sumSignedTaxes(taxes);
+  const net = roundCents(lineSum - (doc.discount ?? 0));
+  const printed = reviewerTotal ?? doc.total ?? 0;
+  const total = printed > 0 ? printed : roundCents(net + sigma);
+  return {
+    total,
+    subtotal: Math.max(0, roundCents(total - sigma)),
+    discount: doc.discount ?? null,
+    taxes,
+    linePricesIncludeTax: printed > 0 && nearAmount(net, printed, printed),
+    warnings: (doc.warnings ?? []).filter((w) => !TAX_BLOCK_DOUBTS.includes(w)),
+  };
+}

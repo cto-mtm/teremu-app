@@ -7,7 +7,18 @@ import { refundScan } from "./plan.js";
 import { createRoutedStatement } from "./bank/statements.js";
 import { storeThumb } from "./thumbs.js";
 import type { LlmBackend } from "./llm.js";
-import { expandUsage, normalizeTaxId, payslipDate, sameTaxId, todayIn, vendorKey } from "@teremu/shared";
+import {
+  expandUsage,
+  normalizeTaxId,
+  payslipDate,
+  keepsTaxBlock,
+  roundCents,
+  sameTaxId,
+  todayIn,
+  vendorKey,
+  withReviewerTaxes,
+  type ReviewerTax,
+} from "@teremu/shared";
 import { convertQty } from "./units.js";
 import { convertInvoice, convertTotals, hasPricedLines, rerateBasePrice, toBaseTotal } from "./fx/convert.js";
 import { packFor } from "./countries/index.js";
@@ -1119,8 +1130,12 @@ export async function approveInvoice(
   // caller has the OCR read in hand). null/absent = nothing to file.
   vendorTaxId: string | null = null,
   // The reviewer's corrections to the printed totals block (#7), from the
-  // detail page's breakdown card. Absent = keep what OCR read.
-  reviewer: { total?: number; subtotal?: number } = {},
+  // detail page's breakdown card, and the tax they typed when the read
+  // found none. Absent = keep what OCR read.
+  reviewer: { total?: number; subtotal?: number; taxes?: ReviewerTax[] } = {},
+  // The restaurant's pack: the kind of a typed tax and the rate map that
+  // attributes it to the lines. Absent = "vat", no category map.
+  pack?: CountryPack,
 ): Promise<InvoiceDoc> {
   const db = getFirestore();
   const now = Date.now();
@@ -1148,7 +1163,27 @@ export async function approveInvoice(
   // Approving twice would add the stock (and roll the prices) twice.
   // Checked again inside the transaction below, against a concurrent approval.
   if (ocrDoc?.status === "approved") throw new RequestError("already_approved", 409);
-  const gross = Boolean(ocrDoc?.linePricesIncludeTax && hasTaxBlock(ocrDoc));
+  // The tax the reviewer typed because the read missed it becomes the
+  // document's block — the rule Triage previewed (@teremu/shared
+  // withReviewerTaxes) — and its rates are attributed to the lines like a
+  // printed block's, so a ticket's prices roll net. Only while approval
+  // keeps it: a typed tax the lines contradict is dropped whole, rates
+  // included (else a ticket would roll net of a tax nobody stored). A
+  // delivery note carries no money: nothing typed applies.
+  const typedSum = roundCents(lineItems.reduce((s, l) => s + l.total, 0));
+  const reviewed =
+    ocrDoc && docType !== "delivery_note"
+      ? withReviewerTaxes(ocrDoc, typedSum, reviewer.taxes, pack?.purchaseTax?.kind ?? "vat", reviewer.total)
+      : null;
+  let blockDoc = ocrDoc;
+  if (ocrDoc && reviewed && keepsTaxBlock(reviewed, typedSum, { total: reviewer.total, subtotal: reviewer.subtotal }).keep) {
+    const rule = pack?.purchaseTax;
+    const stale = Boolean(rule?.validFrom && (invoiceDate ?? todayIn(null)) < rule.validFrom);
+    const attributed = attributeTaxRates(lineItems, reviewed, stale ? undefined : rule);
+    lineItems = attributed.lineItems;
+    blockDoc = { ...ocrDoc, ...reviewed, taxAttribution: attributed.taxAttribution };
+  }
+  const gross = Boolean(blockDoc?.linePricesIncludeTax && hasTaxBlock(blockDoc));
   // Tiered lookup — nameKey, then folded name, then learned alias
   // (docs/architecture.md §Ingredient identity, shared/src/identity.ts).
   type Known = { id: string; data: IngredientDoc };
@@ -1329,7 +1364,7 @@ export async function approveInvoice(
   // The printed gross total and its block when the block is trustworthy
   // and still matches the reviewed lines; the line sum otherwise, with the
   // block dropped (taxes.ts approvalTotals).
-  const { keptBlock: blocked, ...totals } = approvalTotals(ocrDoc, resolved, reviewer);
+  const { keptBlock: blocked, ...totals } = approvalTotals(blockDoc, resolved, { total: reviewer.total, subtotal: reviewer.subtotal });
   const invoiceRef = restCol(rid, "invoices").doc(invoiceId);
   const approval = {
     status: "approved",

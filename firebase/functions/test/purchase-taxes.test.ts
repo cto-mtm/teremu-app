@@ -150,6 +150,56 @@ describe("approval keeps the printed totals block", () => {
     expect(body).not.toHaveProperty("subtotal");
   });
 
+  it("the tax the reviewer typed (the read found none) becomes the block: kept, counted in base", async () => {
+    const o = await owner();
+    const lines = [{ name: "Merluza", qty: 5, unit: "kg", unitPrice: 30, total: 150, category: "seafood" }];
+    const doc = await seedInvoice(o.rid, { lineItems: lines, total: 165, warnings: ["total_mismatch"] });
+    const { status, body } = await put<Wire>(`/invoices/${doc.id}/approve`, o.token, {
+      vendorName: "Pescados Ficticios",
+      invoiceDate: "2026-10-02",
+      lineItems: lines,
+      taxes: [{ rate: 10, amount: 15 }],
+    });
+    expect(status).toBe(200);
+    expect(body.total).toBe(165);
+    expect(body.subtotal).toBe(150);
+    expect(body.taxes).toEqual([vat(10, 150, 15)]);
+    expect(body.lineItems[0].taxRate).toBe(10);
+    expect(body).not.toHaveProperty("linePricesIncludeTax");
+  });
+
+  it("a typed tax on a tax-inclusive ticket: the pantry price rolls net", async () => {
+    const o = await owner();
+    await setCountry(o.rid, "ES");
+    const ing = await seedIngredient(o.rid, { name: "Jamón", unit: "kg", lastUnitPrice: 18, theoreticalQty: 0 });
+    const line = { name: "Jamón", qty: 1, unit: "kg", unitPrice: 22, total: 22, category: "meat" };
+    const doc = await seedInvoice(o.rid, { lineItems: [line], total: 22 });
+    const { status, body } = await put<Wire>(`/invoices/${doc.id}/approve`, o.token, {
+      vendorName: "Ultramarinos Ficticios",
+      invoiceDate: "2026-10-02",
+      lineItems: [line],
+      taxes: [{ rate: 10, amount: 2 }],
+    });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ total: 22, subtotal: 20, linePricesIncludeTax: true, taxAttribution: "confirmed" });
+    const after = (await col(o.rid, "ingredients").doc(ing.id).get()).data() as IngredientDoc;
+    expect(after.lastUnitPrice).toBe(20);
+  });
+
+  it("a typed tax the lines contradict is dropped; a bad row is a 400", async () => {
+    const o = await owner();
+    const lines = [{ name: "Merluza", qty: 5, unit: "kg", unitPrice: 30, total: 150, category: "seafood" }];
+    const doc = await seedInvoice(o.rid, { lineItems: lines, total: 165 });
+    const body = { vendorName: "Pescados Ficticios", invoiceDate: "2026-10-02", lineItems: lines };
+    expect((await put(`/invoices/${doc.id}/approve`, o.token, { ...body, taxes: [{ rate: 120, amount: 15 }] })).status).toBe(400);
+    const res = await put<Wire>(`/invoices/${doc.id}/approve`, o.token, { ...body, taxes: [{ rate: 10, amount: 5 }] });
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(150);
+    expect(res.body).not.toHaveProperty("taxes");
+    // Dropped whole: no rate left on the line to roll a price net of.
+    expect(res.body.lineItems[0]).not.toHaveProperty("taxRate");
+  });
+
   it("a gross-printed ticket rolls the pantry price NET of its confirmed rate", async () => {
     const o = await owner();
     const ing = await seedIngredient(o.rid, { name: "Jamón", unit: "kg", lastUnitPrice: 18, theoreticalQty: 0 });
@@ -326,6 +376,16 @@ describe("a bill approved as an expense keeps its tax block", () => {
     expect(body.taxes).toEqual([vat(21, 200, 42)]);
     const expenses = await col(o.rid, "expenses").where("invoiceId", "==", doc.id).get();
     expect((expenses.docs[0].data() as ExpenseDoc).amount).toBe(242);
+  });
+
+  it("a bill whose tax the read missed keeps the reviewer's typed rows; the expense stays gross", async () => {
+    const o = await owner();
+    const doc = await seedInvoice(o.rid, { vendorName: "Nube Ficticia", total: 121 });
+    const { status, body } = await put<Wire>(`/invoices/${doc.id}/expense`, o.token, { tag: "Web", taxes: [{ rate: 21, amount: 21 }] });
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ total: 121, subtotal: 100, taxes: [vat(21, 100, 21)] });
+    const expenses = await col(o.rid, "expenses").where("invoiceId", "==", doc.id).get();
+    expect((expenses.docs[0].data() as ExpenseDoc).amount).toBe(121);
   });
 });
 

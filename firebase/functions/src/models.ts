@@ -420,6 +420,14 @@ export type MenuItemDoc = z.infer<typeof menuItemDocSchema>;
 
 // ── Request bodies ──────────────────────────────────────────────────
 
+/** The tax the reviewer typed because OCR read none (rate %, amount, in
+ * the document currency). The kind and the base are derived server-side
+ * (@teremu/shared reviewerTaxRows). Absent = keep what OCR read. */
+const reviewerTaxesSchema = z
+  .array(z.object({ rate: z.number().min(0).max(100), amount: z.number().positive().max(10_000_000) }))
+  .max(6)
+  .optional();
+
 /** PUT /invoices/:id/approve — reviewed (possibly corrected) line items.
  * (POST /invoices takes a raw image/jpeg body — no JSON schema.) */
 export const approveInvoiceSchema = z.object({
@@ -442,6 +450,7 @@ export const approveInvoiceSchema = z.object({
   // lines still match (taxes.ts approvalTotals).
   total: z.number().positive().max(10_000_000).optional(),
   subtotal: z.number().min(0).max(10_000_000).optional(),
+  taxes: reviewerTaxesSchema,
 });
 
 /** GET /taxes?from&to — the Pulse purchase-tax card's period. */
@@ -591,6 +600,9 @@ export const approveAsExpenseSchema = z.object({
   // A payslip (#16): the reviewer's figures. The expense amount is derived
   // from them server-side (employer cost, else gross) — never sent.
   payslip: payslipFiguresSchema.optional(),
+  // A bill whose tax OCR missed: the reviewer's rows, kept on the invoice
+  // for the Pulse tax card (the expense amount stays the gross total).
+  taxes: reviewerTaxesSchema,
 });
 
 // ── Membership & granular permissions ───────────────────────────────

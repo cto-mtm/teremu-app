@@ -11,7 +11,7 @@ import { todayFor } from '../lib/dates'
 import { useSettingsStore } from '../stores/settings'
 import { apiFetch, fetchBlobUrl } from '../lib/api'
 import { previewBase } from '../lib/money'
-import { CURRENCIES, DEFAULT_CURRENCY, hasTaxBlock, invoiceTextSchema, keepsTaxBlock } from '../lib/schemas'
+import { CURRENCIES, DEFAULT_CURRENCY, hasTaxBlock, invoiceTextSchema, isRateTaxKind, keepsTaxBlock } from '../lib/schemas'
 import type { ApprovalMoney, Currency, FxDecision, LineItem, Unit, DocType } from '../lib/types'
 import BaseButton from '../components/BaseButton.vue'
 import LinkToIngredientSheet from '../components/LinkToIngredientSheet.vue'
@@ -19,7 +19,7 @@ import ImageLightbox from '../components/ImageLightbox.vue'
 import { useZoomPan } from '../composables/useZoomPan'
 import { useTaxIdLabel } from '../composables/useTaxIdLabel'
 import { ingredientResolver, suggestIngredients } from '../lib/domain'
-import { isPayslipPeriod, payslipAmount, STAFF_TAG, type Locale, type PayslipFigures } from '@teremu/shared'
+import { isPayslipPeriod, payslipAmount, STAFF_TAG, withReviewerTaxes, type Locale, type PayslipFigures, type ReviewerTax, type TaxKind } from '@teremu/shared'
 import { payrollTitle } from '../lib/payroll'
 import { failedMessageKey, isRoutedStatement } from '../lib/invoiceErrors'
 import AppIcon from '../components/AppIcon.vue'
@@ -168,8 +168,14 @@ async function confirmAsExpense(): Promise<void> {
       ...(foreign.value ? { fx: money.value.fx ?? { rate: rate.value, source: rateSource.value, asOf: invoiceDate.value || todayFor(auth.profile?.timezone) } } : {}),
     },
     // The header edits count here too, same as a food approval — and the
-    // type the reviewer set (a payslip re-typed as a bill drops its figures).
-    { vendorName: vendorName.value.trim() || null, invoiceDate: invoiceDate.value || null, docType: docType.value },
+    // type the reviewer set (a payslip re-typed as a bill drops its figures),
+    // and the tax they typed when the read found none (for the Pulse card).
+    {
+      vendorName: vendorName.value.trim() || null,
+      invoiceDate: invoiceDate.value || null,
+      docType: docType.value,
+      ...(reviewer.value.taxes ? { taxes: reviewer.value.taxes } : {}),
+    },
   )
   expenseBusy.value = false
   if (ok) {
@@ -360,6 +366,8 @@ function openLightbox(e: MouseEvent): void {
 // the whole page.
 const totalInput = ref('')
 const subtotalInput = ref('')
+// The tax the reviewer types when the read found none: rate %, amount.
+const typedTaxes = ref<{ rate: string; amount: string }[]>([])
 
 /** Load the editor from the document (first load and after a re-run). */
 function populate(): void {
@@ -379,6 +387,7 @@ function populate(): void {
   }
   totalInput.value = ''
   subtotalInput.value = ''
+  typedTaxes.value = []
   docCurrency.value = inv.currency ?? base.value
   // The printed rate is what the vendor actually charged — preselected.
   if (inv.printedFxRate) pickRate('printed')
@@ -411,25 +420,65 @@ const total = computed(() => lines.value.reduce((s, l) => s + (Number(l.total) |
 // trustworthy and the reviewed lines still match it — the same shared rule
 // the API applies (@teremu/shared keepsTaxBlock); otherwise it re-sums the
 // lines. The reviewer may correct the printed total / subtotal here.
-const hasBlock = computed(() => Boolean(invoice.value && hasTaxBlock(invoice.value)))
 const parseAmount = (v: string): number | undefined => {
   if (String(v).trim() === '') return undefined
   const x = Number(String(v).replace(',', '.'))
   return Number.isFinite(x) && x >= 0 ? x : undefined
 }
+/** The type the document is (being) approved as. */
+const approvedAs = computed<DocType>(() => (readonly.value ? (invoice.value?.docType ?? 'invoice') : docType.value))
+/** A purchase: its tax counts on the Pulse card (a delivery note's does
+ * not — the factura carries it; a payslip has none). */
+const isPurchase = computed(() => approvedAs.value === 'invoice' || approvedAs.value === 'credit_memo')
+const rateTaxed = (taxes: readonly { amount: number; kind?: TaxKind }[] | undefined): boolean =>
+  (taxes ?? []).some((tx) => isRateTaxKind(tx.kind) && tx.amount > 0)
+/** The read found no VAT / sales tax: the reviewer may type it. */
+const canAddTax = computed(
+  () => !readonly.value && canEdit.value && isPurchase.value && Boolean(invoice.value) && !rateTaxed(invoice.value?.taxes),
+)
+/** The kind a typed tax is stored as — the server's rule (the pack's, else VAT). */
+const typedKind = computed<TaxKind>(() => auth.profile?.countryProfile?.purchaseTaxKind ?? 'vat')
+const typedRows = computed<ReviewerTax[]>(() =>
+  canAddTax.value
+    ? typedTaxes.value.flatMap((r) => {
+        const rate = parseAmount(r.rate)
+        const amount = parseAmount(r.amount)
+        return rate !== undefined && rate <= 100 && amount !== undefined && amount > 0 ? [{ rate, amount }] : []
+      })
+    : [],
+)
+function addTypedTax(): void {
+  typedTaxes.value.push({ rate: '', amount: '' })
+}
 /** The reviewer's corrections, as the approve body carries them. */
 const reviewer = computed(() => {
-  const out: { total?: number; subtotal?: number } = {}
+  const out: { total?: number; subtotal?: number; taxes?: ReviewerTax[] } = {}
   const tot = parseAmount(totalInput.value)
   const sub = parseAmount(subtotalInput.value)
   if (tot !== undefined && tot > 0) out.total = tot
   if (sub !== undefined) out.subtotal = sub
+  if (typedRows.value.length) out.taxes = typedRows.value
   return out
 })
+/** The document as approval will see it: with the typed tax as its block
+ * (the server applies the same @teremu/shared withReviewerTaxes). */
+const reviewedDoc = computed(() => {
+  const inv = invoice.value
+  if (!inv) return null
+  const reviewed = withReviewerTaxes(
+    { ...inv, warnings: inv.warnings ?? [] },
+    total.value,
+    reviewer.value.taxes,
+    typedKind.value,
+    reviewer.value.total,
+  )
+  return reviewed ? { ...inv, ...reviewed } : inv
+})
+const hasBlock = computed(() => Boolean(reviewedDoc.value && hasTaxBlock(reviewedDoc.value)))
 const kept = computed(() =>
-  invoice.value ? keepsTaxBlock({ ...invoice.value, warnings: invoice.value.warnings ?? [] }, total.value, reviewer.value) : null,
+  reviewedDoc.value ? keepsTaxBlock({ ...reviewedDoc.value, warnings: reviewedDoc.value.warnings ?? [] }, total.value, reviewer.value) : null,
 )
-const printedTotal = computed(() => reviewer.value.total ?? invoice.value?.total ?? total.value)
+const printedTotal = computed(() => reviewer.value.total ?? reviewedDoc.value?.total ?? total.value)
 /** What approval will store as the document's total. */
 const approvalTotal = computed(() => (kept.value?.keep ? kept.value.total : total.value))
 /** The header: the printed total for a document with a block, else what approval stores. */
@@ -440,7 +489,7 @@ const baseTotalPreview = computed(() =>
 )
 /** The block as shown: canonical, or the printed figures behind the toggle. */
 const block = computed(() => {
-  const inv = invoice.value
+  const inv = reviewedDoc.value
   if (!inv || !hasBlock.value) return null
   const printedView = readonly.value && showPrinted.value && inv.printed && inv.currency
   const src = printedView ? inv.printed! : inv
@@ -464,6 +513,25 @@ const warnParams = computed(() => {
     sum: inv?.subtotal != null ? fmt(inv.subtotal, docCurrency.value) : '—',
   }
 })
+/** The block carries a real tax (not just a discount or a withholding)
+ * AND it stays — approved, or kept by approval: then the header says
+ * "IVA incl." and the footer says where the tax went. A block approval
+ * will drop says nothing of the kind (its own notice explains). */
+const taxed = computed(() => rateTaxed(block.value?.taxes) && (readonly.value || Boolean(kept.value?.keep)))
+const taxKind = computed(() => auth.profile?.countryProfile?.purchaseTaxKind ?? 'other')
+/** Where the tax went, true for this document: Pulse adds it (a credit
+ * memo's is subtracted, a delivery note's is not counted), and the dish
+ * costs leave it out — unless the lines are tax-inclusive and no rate
+ * could be pinned to them, then their prices roll with the tax inside. */
+const taxNote = computed<'counted' | 'credit' | 'grossCost' | null>(() => {
+  if (!taxed.value || !isPurchase.value) return null
+  if (approvedAs.value === 'credit_memo') return 'credit'
+  const d = reviewedDoc.value
+  return d?.linePricesIncludeTax && d.taxAttribution !== 'confirmed' && !typedRows.value.length ? 'grossCost' : 'counted'
+})
+/** A purchase with no tax breakdown at all: Pulse cannot count its tax
+ * (its "missing" documents) — say so instead of saying nothing. */
+const taxNotRead = computed(() => isPurchase.value && Boolean(reviewedDoc.value) && !hasBlock.value)
 const rateText = (rate: number | null | undefined): string =>
   rate == null ? '' : n(rate / 100, Number.isInteger(rate) ? 'percentWhole' : 'percent')
 // In review: the line sum, highlighted only when it disagrees with the
@@ -471,7 +539,7 @@ const rateText = (rate: number | null | undefined): string =>
 // keepsTaxBlock: a repaired subtotal matches, a typed one that will drop
 // the block does not).
 const linesBasis = computed(() => {
-  const inv = invoice.value
+  const inv = reviewedDoc.value
   if (!inv) return 0
   const sub = kept.value?.subtotal ?? null
   return (inv.linePricesIncludeTax ? printedTotal.value : (sub ?? printedTotal.value)) + (inv.discount ?? 0)
@@ -624,70 +692,11 @@ async function approve(): Promise<void> {
               : fmt(isPayslip ? slipAmount : headerTotal, docCurrency)
           }}
         </div>
+        <div v-if="taxed && !isPayslip" class="text-xs text-smoke">{{ t('triage.taxIncl.' + taxKind) }}</div>
         <div v-if="!readonly && baseTotalPreview != null" class="text-xs text-smoke">
           {{ t('triage.detail.fx.baseTotal', { total: fmt(baseTotalPreview ?? 0, base), base }) }}
         </div>
       </div>
-    </div>
-
-    <!-- The printed totals block under the big number (#7):
-         "Base 150,00 · IVA 10 % 15,00 · Total 165,00", plus the discount. -->
-    <div v-if="block" class="card space-y-1 p-3 text-xs text-smoke" data-testid="triage-breakdown">
-      <div class="flex flex-wrap gap-x-3 gap-y-1">
-        <span v-if="block.discount">{{ t('triage.detail.breakdown.discount', { amount: fmt(block.discount, block.currency) }) }}</span>
-        <span v-if="block.subtotal != null">{{ t('triage.detail.breakdown.subtotal', { amount: fmt(block.subtotal, block.currency) }) }}</span>
-        <span v-for="(tx, i) in block.taxes" :key="i">
-          {{
-            tx.kind === 'withholding'
-              ? t('triage.detail.breakdown.withholding', { amount: fmt(tx.amount, block.currency) })
-              : tx.rate != null
-                ? t('triage.detail.breakdown.tax', { label: t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat')), rate: rateText(tx.rate), amount: fmt(tx.amount, block.currency) })
-                : t('triage.detail.breakdown.taxNoRate', { label: t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat')), amount: fmt(tx.amount, block.currency) })
-          }}
-        </span>
-        <span class="font-semibold text-ink">{{ t('triage.detail.breakdown.total', { amount: fmt(block.total ?? 0, block.currency) }) }}</span>
-      </div>
-      <p v-if="invoice.linePricesIncludeTax">{{ t('triage.detail.breakdown.grossLines') }}</p>
-      <p v-if="linesDiffer" class="font-semibold text-ember-700" data-testid="triage-lines-differ">
-        {{
-          t(invoice.linePricesIncludeTax ? 'triage.detail.breakdown.linesDifferGross' : 'triage.detail.breakdown.linesDiffer', {
-            lines: fmt(total, docCurrency),
-            subtotal: fmt(linesBasis, docCurrency),
-          })
-        }}
-      </p>
-      <!-- The reviewer corrects a misread printed figure (sent on approve). -->
-      <div v-if="canEdit && !readonly" class="flex flex-wrap items-end gap-2 pt-1">
-        <label class="space-y-0.5">
-          <span>{{ t('triage.detail.breakdown.editSubtotal') }}</span>
-          <input
-            v-model="subtotalInput"
-            type="number"
-            inputmode="decimal"
-            step="0.01"
-            min="0"
-            class="input w-28 px-2 py-1 text-xs"
-            :placeholder="(kept?.subtotal ?? invoice.subtotal) != null ? String(kept?.subtotal ?? invoice.subtotal) : ''"
-            data-testid="triage-edit-subtotal"
-          />
-        </label>
-        <label class="space-y-0.5">
-          <span>{{ t('triage.detail.breakdown.editTotal') }}</span>
-          <input
-            v-model="totalInput"
-            type="number"
-            inputmode="decimal"
-            step="0.01"
-            min="0"
-            class="input w-28 px-2 py-1 text-xs"
-            :placeholder="invoice.total != null ? String(invoice.total) : ''"
-            data-testid="triage-edit-total"
-          />
-        </label>
-      </div>
-      <p v-if="!readonly && !kept?.keep" class="text-ember-700" data-testid="triage-block-dropped">
-        {{ t('triage.detail.breakdown.blockDropped', { total: fmt(total, docCurrency) }) }}
-      </p>
     </div>
 
     <!-- The frozen rate of a converted document, and the printed <-> base toggle -->
@@ -892,8 +901,11 @@ async function approve(): Promise<void> {
         </div>
       </div>
 
+      <!-- The lines column: the lines, then the printed totals block as
+           their receipt footer, where the eye lands after the last line. -->
+      <div class="space-y-2 self-start">
       <!-- Read-only payslip (#16): its figures, never a line table -->
-      <div v-if="readonly && invoice.docType === 'payslip'" class="card space-y-2 self-start p-4 text-sm" data-testid="payslip-view">
+      <div v-if="readonly && invoice.docType === 'payslip'" class="card space-y-2 p-4 text-sm" data-testid="payslip-view">
         <div class="flex justify-between gap-3">
           <span class="text-smoke">{{ t('triage.detail.payslip.employees') }}</span>
           <span class="font-semibold">{{ slipView?.employeeCount ?? '—' }}</span>
@@ -914,7 +926,7 @@ async function approve(): Promise<void> {
       </div>
 
       <!-- Read-only receipt view for approved documents -->
-      <div v-else-if="readonly" class="card divide-y divide-gray-100 self-start p-0">
+      <div v-else-if="readonly" class="card divide-y divide-gray-100 p-0">
         <div
           v-for="(line, i) in invoice.lineItems"
           :key="i"
@@ -1131,6 +1143,126 @@ async function approve(): Promise<void> {
 
         <button class="btn-ghost w-full" @click="addLine"><AppIcon name="plus" class="h-4 w-4 shrink-0" /> {{ t('triage.detail.addLine') }}</button>
         </template>
+      </div>
+
+      <!-- The printed totals block (#7) as the receipt's footer, one row per
+           figure: Subtotal / IVA 10 % / Total. Tax is never a line — it is
+           not an ingredient — so a note says where it went, true for this
+           document; a purchase with no tax read says so, and the reviewer
+           may type the tax from the paper (shared withReviewerTaxes). -->
+      <div v-if="!isPayslip && (block || taxNotRead || canAddTax)" class="card space-y-2 p-3 text-sm" data-testid="triage-breakdown">
+        <dl v-if="block" class="space-y-1">
+          <div v-if="block.discount" class="flex justify-between gap-3 text-smoke">
+            <dt>{{ t('triage.detail.breakdown.discount') }}</dt>
+            <dd>−{{ fmt(block.discount, block.currency) }}</dd>
+          </div>
+          <div v-if="block.subtotal != null" class="flex justify-between gap-3 text-smoke">
+            <dt>{{ t('triage.detail.breakdown.subtotal') }}</dt>
+            <dd>{{ fmt(block.subtotal, block.currency) }}</dd>
+          </div>
+          <div v-for="(tx, i) in block.taxes" :key="i" class="flex justify-between gap-3 text-smoke">
+            <dt>
+              {{
+                tx.kind === 'withholding'
+                  ? t('triage.detail.breakdown.withholding')
+                  : tx.rate != null
+                    ? t('triage.detail.breakdown.tax', { label: t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat')), rate: rateText(tx.rate) })
+                    : t('triage.detail.breakdown.kind.' + (tx.kind ?? 'vat'))
+              }}
+            </dt>
+            <dd>{{ tx.kind === 'withholding' ? '−' : '' }}{{ fmt(tx.amount, block.currency) }}</dd>
+          </div>
+          <div class="flex justify-between gap-3 border-t border-gray-100 pt-1 font-semibold">
+            <dt>{{ t('triage.detail.breakdown.total') }}</dt>
+            <dd>{{ fmt(block.total ?? 0, block.currency) }}</dd>
+          </div>
+        </dl>
+        <p v-if="block && reviewedDoc?.linePricesIncludeTax" class="text-xs text-smoke">{{ t('triage.detail.breakdown.grossLines') }}</p>
+        <p v-if="taxNote" class="text-xs text-smoke" data-testid="triage-tax-note">
+          {{ t('triage.detail.breakdown.taxNote.' + taxNote + '.' + taxKind) }}
+        </p>
+        <p v-if="taxNotRead" class="text-xs text-smoke" data-testid="triage-tax-not-read">
+          {{ t('triage.detail.breakdown.notRead.' + (readonly ? 'approved' : 'review') + '.' + taxKind) }}
+        </p>
+        <!-- The tax the read missed, typed from the paper: rate and amount. -->
+        <div v-if="canAddTax" class="space-y-2">
+          <div v-for="(row, i) in typedTaxes" :key="i" class="flex items-end gap-2 text-xs text-smoke">
+            <label class="space-y-0.5">
+              <span>{{ t('triage.detail.breakdown.typed.rate') }}</span>
+              <input
+                v-model="row.rate"
+                type="number"
+                inputmode="decimal"
+                step="0.01"
+                min="0"
+                max="100"
+                class="input w-20 px-2 py-1 text-xs"
+                data-testid="triage-typed-rate"
+              />
+            </label>
+            <label class="space-y-0.5">
+              <span>{{ t('triage.detail.breakdown.typed.amount', { kind: t('triage.detail.breakdown.kind.' + typedKind) }) }}</span>
+              <input
+                v-model="row.amount"
+                type="number"
+                inputmode="decimal"
+                step="0.01"
+                min="0"
+                class="input w-28 px-2 py-1 text-xs"
+                data-testid="triage-typed-amount"
+              />
+            </label>
+            <button class="pb-1.5 text-smoke hover:text-coral" :aria-label="t('triage.detail.breakdown.typed.remove')" @click="typedTaxes.splice(i, 1)">
+              <AppIcon name="x" class="h-4 w-4 shrink-0" />
+            </button>
+          </div>
+          <p v-if="typedTaxes.length" class="text-[11px] text-smoke">{{ t('triage.detail.breakdown.typed.hint') }}</p>
+          <button class="text-xs font-semibold text-ember-700 hover:underline" data-testid="triage-add-tax" @click="addTypedTax">
+            <AppIcon name="plus" class="icon-inline" />
+            {{ typedTaxes.length ? t('triage.detail.breakdown.typed.addAnother') : t('triage.detail.breakdown.typed.add.' + taxKind) }}
+          </button>
+        </div>
+        <p v-if="linesDiffer" class="text-xs font-semibold text-ember-700" data-testid="triage-lines-differ">
+          {{
+            t(reviewedDoc?.linePricesIncludeTax ? 'triage.detail.breakdown.linesDifferGross' : 'triage.detail.breakdown.linesDiffer', {
+              lines: fmt(total, docCurrency),
+              subtotal: fmt(linesBasis, docCurrency),
+            })
+          }}
+        </p>
+        <!-- The reviewer corrects a misread printed figure (sent on approve). -->
+        <div v-if="block && canEdit && !readonly" class="flex flex-wrap items-end gap-2 pt-1 text-xs text-smoke">
+          <label class="space-y-0.5">
+            <span>{{ t('triage.detail.breakdown.editSubtotal') }}</span>
+            <input
+              v-model="subtotalInput"
+              type="number"
+              inputmode="decimal"
+              step="0.01"
+              min="0"
+              class="input w-28 px-2 py-1 text-xs"
+              :placeholder="(kept?.subtotal ?? invoice.subtotal) != null ? String(kept?.subtotal ?? invoice.subtotal) : ''"
+              data-testid="triage-edit-subtotal"
+            />
+          </label>
+          <label class="space-y-0.5">
+            <span>{{ t('triage.detail.breakdown.editTotal') }}</span>
+            <input
+              v-model="totalInput"
+              type="number"
+              inputmode="decimal"
+              step="0.01"
+              min="0"
+              class="input w-28 px-2 py-1 text-xs"
+              :placeholder="invoice.total != null ? String(invoice.total) : ''"
+              data-testid="triage-edit-total"
+            />
+          </label>
+        </div>
+        <p v-if="block && !readonly && !kept?.keep" class="text-xs text-ember-700" data-testid="triage-block-dropped">
+          {{ t('triage.detail.breakdown.blockDropped', { total: fmt(total, docCurrency) }) }}
+        </p>
+      </div>
       </div>
     </div>
 

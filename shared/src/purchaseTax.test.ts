@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultTaxQuarter, hasTaxBlock, keepsTaxBlock, linesFitTaxIdentity, linesMatchTaxBlock, nearAmount, repairedSubtotal, shiftTaxPeriod, sumTaxesPaid, taxPeriod, type TaxDocLike } from "./purchaseTax.js";
+import { defaultTaxQuarter, hasTaxBlock, keepsTaxBlock, linesFitTaxIdentity, linesMatchTaxBlock, nearAmount, repairedSubtotal, shiftTaxPeriod, sumTaxesPaid, taxPeriod, withReviewerTaxes, type TaxDocLike } from "./purchaseTax.js";
 import { isRateTaxKind } from "./vocab.js";
 
 // docs/client-feedback-2026-11-plan.md #7 — the Pulse tax card's period
@@ -199,5 +199,47 @@ describe("a misread subtotal (lines + taxes = total)", () => {
       expect(k.keep).toBe(k.linesMatch);
       expect(linesMatchTaxBlock(sum, { ...doc, subtotal: k.subtotal })).toBe(k.linesMatch);
     }
+  });
+});
+
+// Triage: the read found no tax, the reviewer types it from the paper.
+describe("withReviewerTaxes", () => {
+  it("nothing typed changes nothing", () => {
+    expect(withReviewerTaxes({ total: 165 }, 150, undefined, "vat")).toBeNull();
+    expect(withReviewerTaxes({ total: 165 }, 150, [{ rate: 10, amount: 0 }], "vat")).toBeNull();
+  });
+
+  it("net lines + a typed IVA = the printed total: kept, subtotal = lines", () => {
+    const r = withReviewerTaxes({ total: 165, warnings: ["total_mismatch"] }, 150, [{ rate: 10, amount: 15 }], "vat")!;
+    expect(r).toMatchObject({ total: 165, subtotal: 150, linePricesIncludeTax: false, warnings: [] });
+    expect(r.taxes).toEqual([vat(10, 150, 15)]);
+    expect(keepsTaxBlock(r, 150).keep).toBe(true);
+  });
+
+  it("lines that already add up to the total are a tax-inclusive ticket", () => {
+    const r = withReviewerTaxes({ total: 110 }, 110, [{ rate: 10, amount: 10 }], "vat")!;
+    expect(r).toMatchObject({ total: 110, subtotal: 100, linePricesIncludeTax: true });
+    expect(keepsTaxBlock(r, 110).keep).toBe(true);
+  });
+
+  it("no printed total: lines − discount + taxes", () => {
+    const r = withReviewerTaxes({ total: null, discount: 10 }, 110, [{ rate: 21, amount: 21 }], "vat")!;
+    expect(r).toMatchObject({ total: 121, subtotal: 100, linePricesIncludeTax: false });
+  });
+
+  it("a wrong amount does not fit the lines: approval drops it", () => {
+    const r = withReviewerTaxes({ total: 165 }, 150, [{ rate: 10, amount: 5 }], "vat")!;
+    expect(keepsTaxBlock(r, 150).keep).toBe(false);
+  });
+
+  it("replaces rate rows, keeps a withholding, takes the market's kind", () => {
+    const r = withReviewerTaxes(
+      { total: 101.5, taxes: [{ rate: 15, base: 100, amount: 15, kind: "withholding" }, vat(10, 100, 0)] },
+      100,
+      [{ rate: 16.5, amount: 16.5 }],
+      "sales",
+    )!;
+    expect(r.taxes.map((t) => t.kind)).toEqual(["withholding", "sales"]);
+    expect(r.subtotal).toBe(100);
   });
 });
