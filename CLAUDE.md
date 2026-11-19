@@ -2,6 +2,8 @@
 
 AI-powered invoice scanning, dish-margin tracking, and intelligent inventory for independent restaurants.
 
+**Who we build for:** the owner-chef who does it all (one small shop, truck or café; owner = cook = cashier = buyer). Read `docs/persona-owner-chef.md` before designing a flow or writing user-facing copy: phone-first, a few minutes between services, no daily logging, no counting.
+
 ## Project Structure
 
 npm **workspaces** monorepo (root `package.json` → `["shared", "app", "firebase", "firebase/functions"]`).

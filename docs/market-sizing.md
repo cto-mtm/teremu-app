@@ -20,7 +20,7 @@ Mexico and Spain together have close to **a million food-service establishments*
 | Spain, bars & cafés | ~170–180k | medium | same |
 | **Mexico + Spain total** | **~950k** | medium | — |
 
-**Addressable ≠ total.** A street *taquería* with no invoices isn't a customer. Teremu's buyer is a full-service independent buying enough from vendors (roughly **$5k+/mo of food**) that 1–2 points of food cost is real money. Assumptions used below:
+**Addressable ≠ total.** A street *taquería* with no invoices isn't a customer. Teremu's first buyer is the owner-chef (`docs/persona-owner-chef.md`): an independent who runs a small food business themselves, in any format (counter-service shop, food truck, bakery, café or full-service restaurant) and buys enough from vendors (roughly **$5k+/mo of food**) that 1–2 points of food cost is real money. Assumptions used below:
 - **Mexico:** ~10–15% of establishments fit → **~60–100k**
 - **Spain:** most independent restaurants fit, plus some high-volume bars → **~60k**
 
@@ -32,7 +32,7 @@ Chains are excluded on purpose. They have procurement departments and are Haddoc
 |---|---|---|---|
 | US, food-service locations | ~1M | medium | National Restaurant Association *State of the Industry*; Census CBP NAICS 722 |
 | US, share independent (not chain-owned) | ~60–70% | low | NRA; Technomic / Datassential independent-operator counts |
-| US, full-service independents buying ≥ $5k/mo of food | ~150–250k | low | derive from the above once checked |
+| US, independent food businesses (any format: counter-service, trucks, bakeries, cafés, full-service) buying ≥ $5k/mo of food | ~150–250k | low | derive from the above once checked. The 150-250k was first worked out for full-service independents and has **not been re-derived** for the formats the first buyer runs (counter-service, trucks, bakeries); it could be higher or lower |
 
 At **$39/mo** with no localized discount that is a **SAM of ~$70–115M/yr** on its own — the same order as Mexico and Spain together, in one language and one currency. The buyer profile is the same (owner-operator, no back office); the competitive set is different (MarginEdge, xtraCHEF by Toast, Restaurant365's invoice module), and all of them price well above us. **Treat every US figure as unverified until the NRA and Census numbers are pulled.**
 

@@ -2,7 +2,7 @@
 
 **One line:** Teremu turns a phone camera into a restaurant's back office — scan crumpled vendor invoices, and AI keeps your food costs, dish margins, inventory, and supplier prices current without data entry.
 
-**Who it's for:** Independent restaurant owner-operators and executive chefs. People who feel every point of food cost personally, sit down once or twice a week with a stack of paper, and have no time for spreadsheets.
+**Who it's for:** Independent restaurant owner-operators and executive chefs. People who feel every point of food cost personally, sit down once or twice a week with a stack of paper, and have no time for spreadsheets. The first buyer is the **owner-chef who does it all**: one small shop, truck or café, where the owner is also the cook, the cashier, the buyer and the marketer. Their day, buying habits and words are in `docs/persona-owner-chef.md`. Design and copy for that person first: a phone, a few minutes between services, no separate chef or back office.
 
 **Philosophy:** *Intelligent approximation over bookkeeping.* Teremu never asks for daily logging. It builds a good-enough, always-current picture from what already exists — the papers vendors hand you and the sales you ring up — and lets a human correct it at the moments that matter: a 60-second triage after scanning, and a monthly walk-through of the walk-in. Every AI output is reviewable, every automatic number is correctable, and the human's correction always wins.
 
