@@ -21,6 +21,8 @@ import BankAccountsCard from '../components/BankAccountsCard.vue'
 import ListingCard from '../components/ListingCard.vue'
 import ExportCard from '../components/ExportCard.vue'
 import NotificationsCard from '../components/NotificationsCard.vue'
+import AnalyticsConsentCard from '../components/AnalyticsConsentCard.vue'
+import { analyticsAvailable } from '../lib/analytics'
 import LocaleSwitcher from '../components/LocaleSwitcher.vue'
 import PageNavButton from '../components/PageNavButton.vue'
 import { useQueryAction } from '../composables/useQueryAction'
@@ -51,6 +53,8 @@ const allowed = computed<Record<SettingsCardName, boolean>>(() => ({
   language: true,
   units: true,
   notifications: true,
+  // Only where GA4 can run at all (production web build): nothing to consent to elsewhere.
+  analytics: analyticsAvailable,
   region: isOwner.value,
   currency: isOwner.value,
   tax: isOwner.value,
@@ -96,6 +100,7 @@ const CARD_TEXT: Record<SettingsCardName, string[]> = {
   team: ['settings.members.title', 'settings.members.desc'],
   export: ['settings.export.title', 'settings.export.desc'],
   notifications: ['settings.notifications.title', 'settings.notifications.desc'],
+  analytics: ['settings.analytics.title', 'settings.analytics.desc'],
   legal: ['legal.settingsTitle', 'legal.settingsDesc'],
   health: ['settings.healthTitle', 'settings.healthDesc'],
 }
@@ -549,6 +554,10 @@ async function cancelInvite(emailKey: string): Promise<void> {
 
     <div v-show="shown('notifications')" id="card-notifications" class="rounded-2xl" :class="cardClass('notifications')">
       <NotificationsCard />
+    </div>
+
+    <div v-if="allowed.analytics" v-show="shown('analytics')" id="card-analytics" class="rounded-2xl" :class="cardClass('analytics')">
+      <AnalyticsConsentCard />
     </div>
 
     <!-- Country & timezone (owner only) — device-region defaults, editable -->

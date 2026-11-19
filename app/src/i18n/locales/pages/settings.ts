@@ -165,6 +165,11 @@ const es = {
     failed: 'No se pudo preparar la descarga.',
     truncated: 'El periodo tiene más filas de las que caben en un archivo: se descargaron las primeras. Prueba con un periodo más corto.',
   },
+  analytics: {
+    title: 'Estadísticas de uso',
+    desc: 'Google Analytics registra qué pantallas se usan y cuántos documentos se suben (sin nombres, importes ni datos de tu restaurante) para mejorar Teremu. Lo aceptaste al registrarte; puedes desactivarlo cuando quieras, en este dispositivo.',
+    label: 'Compartir estadísticas de uso anónimas',
+  },
   notifications: {
     title: 'Avisos del navegador',
     desc: 'Con Teremu abierto en segundo plano, te avisa de lo que importa (se acaba un ingrediente, productos del TPV por confirmar, el extracto del banco) con un botón para ir directo. Una vez al día por aviso, solo en este dispositivo. Con la app cerrada no avisa.',
@@ -363,6 +368,11 @@ const en: typeof es = {
     locked: 'The Free plan exports the current quarter. Pro exports any period.',
     failed: 'Could not prepare the download.',
     truncated: 'The period has more rows than fit in one file: the first ones were downloaded. Try a shorter period.',
+  },
+  analytics: {
+    title: 'Usage statistics',
+    desc: 'Google Analytics records which screens are used and how many documents are uploaded (no names, amounts or restaurant data) to improve Teremu. You accepted it when you signed up; you can turn it off any time, on this device.',
+    label: 'Share anonymous usage statistics',
   },
   notifications: {
     title: 'Browser notifications',

@@ -6,7 +6,8 @@
 const es = {
   linkPrivacy: 'Política de privacidad',
   linkTerms: 'Términos del servicio',
-  acceptNotice: 'Al iniciar sesión aceptas los {terms} y la {privacy}.',
+  // Signing up is the consent to usage statistics (lib/analytics.ts): say so here.
+  acceptNotice: 'Al iniciar sesión aceptas los {terms} y la {privacy}, incluidas estadísticas de uso anónimas que puedes desactivar en Ajustes.',
   settingsTitle: 'Legal',
   settingsDesc: 'Cómo tratamos tus datos y las condiciones del servicio, en teremu.com.',
   redirecting: 'Abriendo teremu.com…',
@@ -17,7 +18,7 @@ const es = {
 const en: typeof es = {
   linkPrivacy: 'Privacy policy',
   linkTerms: 'Terms of service',
-  acceptNotice: 'By signing in you agree to the {terms} and the {privacy}.',
+  acceptNotice: 'By signing in you agree to the {terms} and the {privacy}, including anonymous usage statistics you can turn off in Settings.',
   settingsTitle: 'Legal',
   settingsDesc: 'How we handle your data and the conditions of the service, on teremu.com.',
   redirecting: 'Opening teremu.com…',

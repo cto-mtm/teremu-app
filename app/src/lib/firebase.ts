@@ -15,7 +15,8 @@ import {
  * All data still flows through the Cloud Functions API; the only thing
  * this module produces is the ID token that apiFetch attaches. (The one
  * other SDK on this app is GA4 product analytics, lazy-loaded by
- * lib/analytics.ts in production web builds — it carries no data.)
+ * lib/analytics.ts in production web builds for a signed-in account that
+ * has not turned it off in Settings: ids, counts and enums, no restaurant data.)
  *
  * Local-first: with no VITE_FIREBASE_* config in .env, we boot against
  * the Auth emulator under the offline `demo-app` project. Its Google
