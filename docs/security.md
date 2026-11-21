@@ -14,6 +14,13 @@ among them), and the operator checklist for production.
   the `api` Cloud Function (`firebase/functions/src/api.ts`). The client
   ships **Firebase Auth only** — no Firestore or Storage SDK
   (`app/src/lib/firebase.ts`).
+- **One private machine API:** `partnerApi` (`firebase/functions/src/partners/`,
+  `docs/partner-api.md`) serves the MTM partner hub only. `invoker: "private"`:
+  Cloud Run IAM refuses every caller without `roles/run.invoker`, and the code
+  then verifies the Google ID token (audience `PARTNER_API_AUDIENCE`) and checks
+  its email against `PARTNER_API_CALLERS`. Either unset = `503`, never open.
+  The check is skipped in the emulator only. It answers ids, business names
+  and billing — never invoices, costs or the owner's email (a sha256 of it).
 - **Deny-all rules:** `firestore.rules` and `storage.rules` deny every
   client read and write (`allow read, write: if false`). The Admin SDK in
   the functions is the only reader; `test/rules.test.ts` pins it.
@@ -161,7 +168,8 @@ limits.
   capped at one month of the plan's scans, released at most up to 80 % of
   each month's meter (`imports.ts`)); the assistant meters its own (`aiUsage`).
 - Mail: per-user and per-recipient daily caps (`consumeMailQuota`,
-  `mail.ts`); all mail goes through `sendMail()` to the shared mailer,
+  `mail.ts`; the partner API's owner invite has no user and draws on the
+  restaurant's and the recipient's); all mail goes through `sendMail()` to the shared mailer,
   authenticated with a Google ID token.
 - `maxInstances` bounds the API function.
 
@@ -271,7 +279,8 @@ data — the restaurant can always read and export its own information.
 
 ## What we do NOT store
 
-- Card numbers (Stripe handles all payment data)
+- Card numbers (Stripe handles all payment data). The `payments` collection
+  (docs/partner-api.md) keeps amounts, dates and Stripe ids only
 - Passwords (Firebase Auth handles credentials)
 - Plaintext third-party tokens, or access tokens at all
 - Email we rejected beyond its dedup record, or any mail outside the

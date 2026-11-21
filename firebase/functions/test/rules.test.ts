@@ -62,6 +62,9 @@ describe("firestore.rules — deny-all lock", () => {
     await assertFails(setDoc(doc(db, `restaurants/${RID}/ingredients/new`), { name: "salt" }));
     await assertFails(setDoc(doc(db, "users/u-owner-rules"), { email: "owner@test.dev" }));
     await assertFails(getDocs(collection(db, "invites")));
+    // The payment record (docs/partner-api.md): only the webhook and the partner API touch it.
+    await assertFails(getDocs(collection(db, "payments")));
+    await assertFails(setDoc(doc(db, "payments/in_forged"), { rid: RID, amountCents: 1 }));
   });
 });
 

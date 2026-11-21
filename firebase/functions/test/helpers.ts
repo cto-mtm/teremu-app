@@ -13,6 +13,7 @@ import { initializeApp, getApps } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore, type CollectionReference } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
+import Stripe from "stripe";
 import type { ZodType } from "zod";
 // NOTE: extensionless specifiers on purpose — Vitest transpiles TS
 // itself, so the repo's NodeNext ".js" import specifiers (needed for the
@@ -147,6 +148,59 @@ export const upload = <T = any>(
   rid?: string,
   headers?: Record<string, string>,
 ) => api<T>(path, { token, method: "POST", raw: bytes, rid, headers });
+
+// ── The partner API (src/partners/, its own function) ───────────────
+
+/** Request against the emulated `partnerApi` function. No token: the
+ * caller check is skipped in the emulator (its deny paths are unit-tested
+ * in partners-auth.test.ts). */
+export async function partner<T = any>(path: string, opts: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<ApiResult<T>> {
+  const res = await fetchEmulator(`${FUNCTIONS_BASE}/partnerApi${path}`, {
+    method: opts.method ?? "GET",
+    headers: opts.body === undefined ? {} : { "Content-Type": "application/json" },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+  });
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : undefined) as T };
+}
+
+// ── Stripe webhooks, signed locally ─────────────────────────────────
+
+/**
+ * The webhook tests need a real (if fake) STRIPE_SECRET_KEY +
+ * STRIPE_WEBHOOK_SECRET in the Functions emulator's environment so
+ * `stripe().webhooks.constructEvent` can verify a locally-signed test
+ * payload — pure crypto, no network call to Stripe. This MUST match
+ * firebase/functions/.secret.local exactly (see that file's comment).
+ * It is a test-only placeholder string, never a real credential.
+ */
+const FAKE_WEBHOOK_SECRET = "whsec_teremu_ci_fake_0000000000000000000000000000";
+
+/** A Stripe event envelope around `object`, as the JSON Stripe would POST. */
+export function stripeEvent(type: string, object: Record<string, unknown>, previousAttributes?: Record<string, unknown>): string {
+  return JSON.stringify({
+    id: `evt_${uniqueId()}`,
+    object: "event",
+    api_version: "2024-06-20",
+    created: Math.floor(Date.now() / 1000),
+    livemode: false,
+    pending_webhooks: 0,
+    request: { id: null, idempotency_key: null },
+    type,
+    data: { object, ...(previousAttributes ? { previous_attributes: previousAttributes } : {}) },
+  });
+}
+
+/** POST a signed payload to the emulated `stripeWebhook` function. */
+export async function postWebhook(payload: string): Promise<{ status: number; text: string }> {
+  const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: FAKE_WEBHOOK_SECRET });
+  const res = await fetchEmulator(`${FUNCTIONS_BASE}/stripeWebhook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "stripe-signature": signature },
+    body: payload,
+  });
+  return { status: res.status, text: await res.text() };
+}
 
 // ── Auth: mint real ID tokens via the Auth emulator ──────────────────
 

@@ -640,6 +640,44 @@ export const membershipDocSchema = z.object({
 });
 export type MembershipDoc = z.infer<typeof membershipDocSchema>;
 
+// ── Partner API, stored blocks (docs/partner-api.md; the wire shapes are
+// at the end of this file) ──────────────────────────────────────────
+
+/** The plans sold: what Checkout takes and the partner API opens accounts for. */
+export const paidPlanSchema = z.enum(["pro", "max"]);
+export const billingIntervalSchema = z.enum(["month", "year"]);
+
+const attributionSourceSchema = z.enum(["rep", "link", "house_lead", "admin"]);
+
+/** restaurants/{rid}.attribution — who opened the account; frozen at creation. */
+export const storedAttributionSchema = z.object({
+  source: attributionSourceSchema,
+  partnerId: z.string().nullable(),
+  managerId: z.string().nullable(),
+  partnerCode: z.string().nullable(),
+  campaign: z.string().nullable(),
+  attributedAt: z.number(),
+});
+export type StoredAttribution = z.infer<typeof storedAttributionSchema>;
+
+/** restaurants/{rid}.partner — what the accounts feed needs beyond the
+ * restaurant's own fields. `updatedAt` moves with every reported change. */
+export const partnerBlockSchema = z.object({
+  /** The plan the partner opened the account for; null on a link signup. */
+  plan: paidPlanSchema.nullable(),
+  /** The plan last paid for (the restaurant's own `plan` drops to free on cancel). */
+  paidPlan: paidPlanSchema.nullable(),
+  ownerEmailHash: z.string(),
+  ownerAcceptedAt: z.number().nullable(),
+  activatedAt: z.number().nullable(),
+  firstPaidAt: z.number().nullable(),
+  interval: billingIntervalSchema.nullable(),
+  periodEnd: z.number().nullable(),
+  canceledAt: z.number().nullable(),
+  updatedAt: z.number(),
+});
+export type PartnerBlock = z.infer<typeof partnerBlockSchema>;
+
 /**
  * restaurants/{rid} — the restaurant/location profile doc. `name` is
  * required going forward (multi-location plan); older docs may still
@@ -648,7 +686,10 @@ export type MembershipDoc = z.infer<typeof membershipDocSchema>;
 export const restaurantDocSchema = z.object({
   name: z.string(),
   createdAt: z.number(),
-  ownerUid: z.string(),
+  // null only on a restaurant the partner API opened for a customer who has
+  // not signed in yet (partners/accounts.ts): accepting the owner invite
+  // sets it (tenancy.ts).
+  ownerUid: z.string().nullable(),
   plan: z.enum(["free", "pro", "max"]),
   scanPeriod: z.string().nullable(),
   scanCount: z.number(),
@@ -659,6 +700,12 @@ export const restaurantDocSchema = z.object({
   // Where the signup came from (`?src=` captured by the client, written once
   // at bootstrap by tenancy.ts). Only ever counted; absent = direct/unknown.
   signupSource: z.string().optional(),
+  // Partner API (docs/partner-api.md). `attribution` is written once by
+  // POST /partner/accounts and never changes; `partner` is what the
+  // accounts feed reports, kept by partners/hooks.ts. A restaurant with a
+  // `partner` block is in the feed; one without is not.
+  attribution: storedAttributionSchema.optional(),
+  partner: partnerBlockSchema.optional(),
   // Kitchen labor per hour, in the restaurant's currency — feeds prep-time
   // plate costing in the app. Absent/null = labor costing off.
   laborRatePerHour: z.number().min(0).nullable().optional(),
@@ -742,8 +789,8 @@ export function newRestaurantSetupFields(): { setupListing?: "pending" } {
 /** POST /billing/checkout — `returnCard` brings the owner back from
  * Stripe to that Settings card (the email card, after a paywall). */
 export const checkoutSchema = z.object({
-  plan: z.enum(["pro", "max"]).default("pro"),
-  interval: z.enum(["month", "year"]).default("month"),
+  plan: paidPlanSchema.default("pro"),
+  interval: billingIntervalSchema.default("month"),
   returnCard: settingsCardSchema.optional(),
 });
 
@@ -1271,3 +1318,91 @@ export const memberNoticesDocSchema = z.object({
     .optional(),
 });
 export type MemberNoticesDoc = z.infer<typeof memberNoticesDocSchema>;
+
+// ── Partner API (docs/partner-api.md) ────────────────────────────────
+// The payment record, then the wire shapes: a copy of
+// mtmcya-partners-app/shared/src/product-api.ts (the contract's §5), kept
+// here because this file is where the API's schemas live. Timestamps are
+// epoch ms in Firestore and ISO strings on the wire.
+
+const refundReasonSchema = z.enum(["refund", "dispute"]);
+
+/** payments/{stripe invoice id} — one per collected payment, every
+ * restaurant (written by the Stripe webhook through partners/hooks.ts).
+ * Amounts are what Stripe charged, tax included; the feed reports them
+ * net of tax (partners/payments.ts). */
+export const paymentDocSchema = z.object({
+  rid: z.string(),
+  plan: paidPlanSchema,
+  interval: billingIntervalSchema,
+  amountCents: z.number().int().positive(),
+  taxCents: z.number().int().min(0),
+  currency: z.literal("USD"),
+  rail: z.literal("card"),
+  paidAt: z.number(),
+  /** End of the period this payment bought. */
+  periodEnd: z.number().nullable(),
+  refunds: z.array(z.object({ id: z.string(), amountCents: z.number().int().positive(), at: z.number(), reason: refundReasonSchema })),
+  /** The restaurant had a `partner` block when it paid: the feed reports only these. */
+  attributed: z.boolean(),
+  stripeChargeId: z.string().nullable(),
+  stripePaymentIntentId: z.string().nullable(),
+  updatedAt: z.number(),
+});
+export type PaymentDoc = z.infer<typeof paymentDocSchema>;
+
+export const productAccountSchema = z.object({
+  product: z.literal("teremu"),
+  accountId: z.string(),
+  businessName: z.string(),
+  ownerEmailHash: z.string(),
+  plan: z.string(),
+  interval: billingIntervalSchema.nullable(),
+  createdAt: z.string(),
+  ownerAcceptedAt: z.string().nullable(),
+  activatedAt: z.string().nullable(),
+  firstPaidAt: z.string().nullable(),
+  periodEnd: z.string().nullable(),
+  canceledAt: z.string().nullable(),
+  attribution: storedAttributionSchema.extend({ attributedAt: z.string() }),
+  updatedAt: z.string(),
+});
+export type ProductAccount = z.infer<typeof productAccountSchema>;
+
+export const productPaymentSchema = z.object({
+  product: z.literal("teremu"),
+  paymentId: z.string(),
+  accountId: z.string(),
+  plan: z.string(),
+  interval: billingIntervalSchema,
+  amountCents: z.number().int(),
+  feeCents: z.number().int(),
+  currency: z.literal("USD"),
+  rail: z.enum(["card", "store", "manual"]),
+  paidAt: z.string(),
+  refunds: z.array(z.object({ id: z.string(), amountCents: z.number().int(), at: z.string(), reason: refundReasonSchema })),
+  updatedAt: z.string(),
+});
+export type ProductPayment = z.infer<typeof productPaymentSchema>;
+
+/** POST /partner/accounts. `plan` stays a string here: one we do not sell
+ * is 422 `unsupported`, not a malformed request. `ownerName`, `whatsapp`
+ * and `country` are part of the contract and are not kept: `country` is
+ * the SELLER's, a default for products that cannot open an account without
+ * one — a restaurant here gets its own from the owner's device at first
+ * sign-in (and its base currency with it), so it is accepted and ignored. */
+export const partnerCreateAccountSchema = z.object({
+  plan: z.string().min(1),
+  businessName: z.string().trim().min(1).max(80),
+  ownerName: z.string().max(120),
+  ownerEmail: z.string().trim().email().max(120),
+  whatsapp: z.string().max(40).nullable(),
+  country: z.string().nullable().optional(),
+  partnerId: z.string().min(1).max(128),
+  managerId: z.string().min(1).max(128).nullable(),
+  source: attributionSourceSchema,
+});
+export type PartnerCreateAccount = z.infer<typeof partnerCreateAccountSchema>;
+
+/** POST /partner/accounts/:id/checkout — strings for the same reason. */
+export const partnerCheckoutSchema = z.object({ plan: z.string().min(1), interval: z.string().min(1) });

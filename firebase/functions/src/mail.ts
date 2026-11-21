@@ -41,7 +41,7 @@ export interface SendMailInput {
 }
 
 /** Small, stable set — the mailer's per-project stats are keyed on it. */
-export type MailKind = "staff-invite" | "claim-verify" | "claim-transferred" | "email-quota" | "email-reauth";
+export type MailKind = "staff-invite" | "owner-invite" | "claim-verify" | "claim-transferred" | "email-quota" | "email-reauth";
 
 export type SendMailResult =
   | { ok: true; mailId: string; duplicate: boolean }
@@ -113,6 +113,8 @@ export function mailAccepted(result: SendMailResult): boolean {
  *      locations can flood one inbox with invites.
  *    - listing claims: project-wide per address as well.
  *    Keyed by a hash; no plaintext address is stored.
+ * `uid` is null for mail no person triggered (the partner API's owner
+ * invite): the restaurant and recipient caps still apply.
  *    (Supplier orders are not sent by Teremu: they go out from the
  *    owner's own mail app or WhatsApp — docs/assistant-refinement-plan.md.)
  * The caller must not send unless the result is ok.
@@ -123,27 +125,28 @@ export const MAIL_DAILY_CAP_CLAIMS_PER_RECIPIENT = 5;
 
 export type MailQuotaResult = { ok: true } | { ok: false; limit: "restaurant" | "user" | "recipient" };
 
-export async function consumeMailQuota(rid: string, uid: string, to: string, kind: MailKind): Promise<MailQuotaResult> {
+export async function consumeMailQuota(rid: string, uid: string | null, to: string, kind: MailKind): Promise<MailQuotaResult> {
   const db = getFirestore();
   const address = to.trim().toLowerCase();
   const recipient =
-    kind === "staff-invite"
+    kind === "staff-invite" || kind === "owner-invite"
       ? { id: `invite-${mailKeyHash(address)}`, cap: MAIL_DAILY_CAP_INVITES_PER_RECIPIENT }
       : // Listing claims (docs/restaurant-listing.md): per address, project-wide.
         { id: `claim-${mailKeyHash(address)}`, cap: MAIL_DAILY_CAP_CLAIMS_PER_RECIPIENT };
-  const counters = [
+  // The restaurant first: its doc carries the plan and the zone.
+  const counters: { limit: "restaurant" | "user" | "recipient"; ref: FirebaseFirestore.DocumentReference; cap?: number }[] = [
     { limit: "restaurant", ref: db.collection("restaurants").doc(rid) },
-    { limit: "user", ref: db.collection("users").doc(uid) },
-    { limit: "recipient", ref: db.collection("mailRecipients").doc(recipient.id) },
-  ] as const;
+    ...(uid ? [{ limit: "user" as const, ref: db.collection("users").doc(uid), cap: MAIL_DAILY_CAP_PER_USER }] : []),
+    { limit: "recipient", ref: db.collection("mailRecipients").doc(recipient.id), cap: recipient.cap },
+  ];
   return db.runTransaction(async (tx): Promise<MailQuotaResult> => {
     const snaps = await Promise.all(counters.map((c) => tx.get(c.ref)));
     // The restaurant's allowance resets at ITS midnight (A4). The user and
     // recipient counters are shared across restaurants in different zones,
     // so they keep one day for everyone (UTC) — keyed by a restaurant's day
     // they would reset whenever the next call came from another zone.
-    const days = [todayIn(snaps[0].get("timezone") as string | undefined), todayIn(null), todayIn(null)];
-    const caps = [PLAN_LIMITS[planOf(snaps[0].get("plan"))].mailsPerDay, MAIL_DAILY_CAP_PER_USER, recipient.cap];
+    const days = counters.map((_, i) => todayIn(i === 0 ? (snaps[0].get("timezone") as string | undefined) : null));
+    const caps = counters.map((c) => c.cap ?? PLAN_LIMITS[planOf(snaps[0].get("plan"))].mailsPerDay);
     const counts = snaps.map((snap, i) =>
       snap.get("mailDay") === days[i] ? ((snap.get("mailCount") as number | undefined) ?? 0) : 0,
     );
@@ -238,6 +241,32 @@ export function inviteEmail(args: {
       locale,
       `<p style="margin:0 0 12px">${c.greeting}</p>
 <p style="margin:0 0 12px">${c.intro(`<strong>${esc(inviterEmail)}</strong>`, `<strong>${esc(restaurantName)}</strong>`)}</p>
+<p style="margin:0 0 20px">${c.signIn(esc(toEmail))}</p>
+<table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#2b2420;border-radius:6px">
+<a href="${esc(loginUrl)}" style="display:inline-block;padding:12px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#ffffff;text-decoration:none">${c.cta}</a>
+</td></tr></table>`,
+      c.footer,
+    ),
+  };
+}
+
+/**
+ * The partner API opened a restaurant for this person (docs/partner-api.md):
+ * signing in with this address makes them its owner. Fixed copy plus the
+ * business name; nothing else the partner typed is in it. `?invite=owner`
+ * makes the login page say which address to use.
+ */
+export function ownerInviteEmail(args: { locale: Locale; toEmail: string; restaurantName: string }): MailContent {
+  const { locale, toEmail, restaurantName } = args;
+  const c = COPY[locale].ownerInvite;
+  const loginUrl = `${APP_URL}/login?invite=owner`;
+  return {
+    subject: c.subject(restaurantName).slice(0, 200),
+    text: [c.greeting, "", c.intro(restaurantName), c.signIn(toEmail), "", loginUrl, "", footerText(c.footer)].join("\n"),
+    html: layout(
+      locale,
+      `<p style="margin:0 0 12px">${c.greeting}</p>
+<p style="margin:0 0 12px">${c.intro(`<strong>${esc(restaurantName)}</strong>`)}</p>
 <p style="margin:0 0 20px">${c.signIn(esc(toEmail))}</p>
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="background:#2b2420;border-radius:6px">
 <a href="${esc(loginUrl)}" style="display:inline-block;padding:12px 20px;font-family:Helvetica,Arial,sans-serif;font-size:15px;color:#ffffff;text-decoration:none">${c.cta}</a>
@@ -394,6 +423,14 @@ const es = {
     cta: "Abrir Teremu",
     footer: "Si no esperabas esta invitación, ignora este correo.",
   },
+  ownerInvite: {
+    subject: (restaurant: string) => `${restaurant} ya tiene su cuenta en Teremu`,
+    greeting: "Hola,",
+    intro: (restaurant: string) => `La cuenta de ${restaurant} en Teremu está lista y te espera.`,
+    signIn: (email: string) => `Entra con tu cuenta de Google (${email}) y el restaurante será tuyo:`,
+    cta: "Abrir Teremu",
+    footer: "Si no esperabas este correo, ignóralo: sin entrar, la cuenta no se usa.",
+  },
   claimCode: {
     subject: (place: string) => `Tu código para verificar ${place} en Teremu`,
     intro: (place: string) => `Alguien quiere verificar que gestiona ${place} en Teremu. Si eres tú, este es tu código:`,
@@ -437,6 +474,14 @@ const en: typeof es = {
     signIn: (email) => `Sign in with your Google account (${email}) and you'll have access right away:`,
     cta: "Open Teremu",
     footer: "If you weren't expecting this invitation, you can ignore this email.",
+  },
+  ownerInvite: {
+    subject: (restaurant) => `${restaurant} has its Teremu account`,
+    greeting: "Hi,",
+    intro: (restaurant) => `The Teremu account for ${restaurant} is ready and waiting for you.`,
+    signIn: (email) => `Sign in with your Google account (${email}) and the restaurant is yours:`,
+    cta: "Open Teremu",
+    footer: "If you weren't expecting this email, ignore it: the account goes unused until someone signs in.",
   },
   claimCode: {
     subject: (place) => `Your code to verify ${place} on Teremu`,

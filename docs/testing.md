@@ -19,7 +19,9 @@ npm run test:unit
 # Hermetic functions tests (no emulator, not part of test:unit): the country
 # packs (src/countries/*/*.test.ts), the OCR reply parsing (test/ocr-us.test.ts,
 # test/arithmetic.test.ts), the purchase-tax identity and per-line rate
-# attribution (test/taxes.test.ts), the Checkout params (test/billing-units.test.ts) and
+# attribution (test/taxes.test.ts), the Checkout params and the webhook's
+# invoice/refund readers (test/billing-units.test.ts), the partner API's
+# caller check (test/partners-auth.test.ts) and
 # the boundary scan (test/boundaries.test.ts). They also run inside the
 # integration tier; to run them alone, point vitest at them with a config
 # that has no globalSetup (the package's config boots the emulators).
@@ -51,6 +53,7 @@ Option B runs against YOUR emulators. They don't have `TEREMU_TEST_MOCKS`, so a 
 - **Hermetic by env**: the `firebase` `test` script sets `TEREMU_TEST_MOCKS=1`, which forces the offline OCR mock, "not configured" billing, the scripted assistant model and the offline POS provider, even when real keys exist locally.
 - **Security rules** (`test/rules.test.ts`, `@firebase/rules-unit-testing`) are the only test exercising what a real *client* can do. Both `firestore.rules` and `storage.rules` are deny-all on purpose, because the app talks only to the api. The locks fail the suite, and so the deploy gate, if either file is ever relaxed.
 - **CORS** (`test/cors.test.ts`): the functions emulator turns on firebase-functions' `enableCors` debug feature (allow-any-origin) for every `onRequest`. That masked the `helpers/cors.ts` allow-list locally. `api` sets `cors: false` so the emulator behaves like production, and these cases fail if that is lost.
+- **The partner API** (`test/partners*.test.ts`, docs/partner-api.md) is a second function, driven the same way (`helpers.ts` `partner()`). The emulator has no IAM and the caller check is skipped there, so its 401 / 403 / 503 are asserted on the check function itself (`partners-auth.test.ts`), with the environment and the token verification passed in. Stripe events are signed locally and posted to `stripeWebhook` (`postWebhook`, `stripeEvent`).
 - Specs run serially (`fileParallelism: false`), with unique uids/rids per test.
 
 ## Type-checking is part of testing

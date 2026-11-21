@@ -12,6 +12,7 @@ import {
   type PermLevel,
   type Perms,
 } from "./models.js";
+import { linkSignupFields, ownerAccepted } from "./partners/hooks.js";
 
 /**
  * Multi-member, multi-location tenancy. Data lives under
@@ -26,7 +27,8 @@ import {
  *
  * Before that lookup runs, sign-in resolution ensures the caller has at
  * least one membership:
- *   - attach every pending invite for their email (one membership each)
+ *   - attach every pending invite for their email (one membership each;
+ *     an owner invite makes them the owner of a restaurant opened for them)
  *   - bootstrap a solo restaurant, but ONLY if they end up with zero
  *     memberships and had zero pending invites (never give an
  *     invited-only user a stray extra restaurant)
@@ -59,28 +61,39 @@ async function loadMember(
 /** Attach every pending invite for this email: one members doc + one
  * memberships index entry per invite, then delete the invite. Idempotent
  * — an invite is consumed exactly once, so re-running finds nothing. */
-/** Returns how many invites were attached (0 on the hot path). */
-async function attachPendingInvites(uid: string, email: string): Promise<number> {
+/** Returns how many invites were attached (0 on the hot path).
+ *
+ * An OWNER invite (`role: "owner"`, written by the partner API for a
+ * restaurant it opened with no owner — docs/partner-api.md) hands over a
+ * whole restaurant, so it attaches only to a VERIFIED email; until then
+ * it stays pending. A staff invite attaches as it always has. */
+async function attachPendingInvites(uid: string, email: string, emailVerified: boolean): Promise<number> {
   const db = getFirestore();
   const invitesSnap = await db.collection("invites").where("emailKey", "==", emailKey(email)).get();
-  if (invitesSnap.empty) return 0;
+  const invites = invitesSnap.docs.filter((d) => d.get("role") !== "owner" || emailVerified);
+  if (invites.length === 0) return 0;
 
   const batch = db.batch();
-  for (const inviteDoc of invitesSnap.docs) {
+  for (const inviteDoc of invites) {
     const inviteRid = inviteDoc.get("restaurantId") as string;
-    const perms = inviteDoc.get("perms") as Perms;
+    const role = inviteDoc.get("role") === "owner" ? "owner" : "member";
+    const perms = role === "owner" ? OWNER_PERMS : (inviteDoc.get("perms") as Perms);
     const addedAt = Date.now();
-    const member: MemberDoc = { email, role: "member", perms, addedAt };
-    const membership: MembershipDoc = { role: "member", addedAt };
+    const member: MemberDoc = { email, role, perms, addedAt };
+    const membership: MembershipDoc = { role, addedAt };
     batch.set(db.doc(`restaurants/${inviteRid}/members/${uid}`), member);
     batch.set(db.doc(`users/${uid}/memberships/${inviteRid}`), membership);
+    if (role === "owner") {
+      batch.update(db.doc(`restaurants/${inviteRid}`), { ownerUid: uid });
+      ownerAccepted(batch, inviteRid, addedAt);
+    }
     // Kept for existence/legacy default only — no longer used to resolve
     // the active location (that's the memberships index, below).
     batch.set(db.collection("users").doc(uid), { restaurantId: inviteRid }, { merge: true });
     batch.delete(inviteDoc.ref);
   }
   await batch.commit();
-  return invitesSnap.size;
+  return invites.length;
 }
 
 /** Bootstrap a fresh solo restaurant with this user as owner (free plan).
@@ -96,12 +109,14 @@ async function bootstrapRestaurant(uid: string, email: string, signupSource?: st
   const batch = db.batch();
   batch.set(restRef, {
     name: DEFAULT_RESTAURANT_NAME,
-    createdAt: Date.now(),
+    createdAt: addedAt,
     ownerUid: uid,
     plan: "free",
     scanPeriod: null,
     scanCount: 0,
-    ...(signupSource ? { signupSource } : {}),
+    // A partner's link (`p-<code>`) also puts the restaurant in the
+    // partner API's accounts feed (docs/partner-api.md).
+    ...(signupSource ? { signupSource, ...linkSignupFields(signupSource, email, addedAt) } : {}),
     ...newRestaurantSetupFields(),
   });
   batch.set(restRef.collection("members").doc(uid), member);
@@ -113,12 +128,12 @@ async function bootstrapRestaurant(uid: string, email: string, signupSource?: st
 /** Ensure the caller has at least one membership: attach any pending
  * invites, and bootstrap a solo restaurant only for truly new users
  * (zero memberships AND zero invites attached just now). */
-async function ensureMemberships(uid: string, email: string, signupSource?: string): Promise<void> {
+async function ensureMemberships(uid: string, email: string, emailVerified: boolean, signupSource?: string): Promise<void> {
   const db = getFirestore();
   // Both reads in one round trip — this runs on EVERY request. Bootstrap
   // only a caller with no membership who wasn't just invited somewhere.
   const [attached, memberships] = await Promise.all([
-    attachPendingInvites(uid, email),
+    attachPendingInvites(uid, email, emailVerified),
     db.collection(`users/${uid}/memberships`).limit(1).get(),
   ]);
   if (memberships.empty && attached === 0) {
@@ -160,12 +175,14 @@ export async function resolveMember(
   email: string,
   requestedRid?: string,
   signupSource?: string,
+  /** The token says the email is verified: required to accept an owner invite. */
+  emailVerified = false,
 ): Promise<Member> {
   // The requested location's member doc loads alongside the sign-in
   // bookkeeping: for an existing member (every request after the first)
   // that is one round trip instead of three.
   const [, member] = await Promise.all([
-    ensureMemberships(uid, email, signupSource),
+    ensureMemberships(uid, email, emailVerified, signupSource),
     requestedRid ? loadMember(uid, email, requestedRid) : Promise.resolve(null),
   ]);
   if (member) return member;
@@ -219,7 +236,7 @@ export async function requireMember(req: Request): Promise<Member | null> {
     return null;
   }
   const email = decoded.email ?? `${decoded.uid}@no-email.local`;
-  return resolveMember(decoded.uid, email, headerRid(req), headerSignupSource(req));
+  return resolveMember(decoded.uid, email, headerRid(req), headerSignupSource(req), decoded.email_verified === true);
 }
 
 const RANK: Record<PermLevel, number> = { none: 0, read: 1, edit: 2 };

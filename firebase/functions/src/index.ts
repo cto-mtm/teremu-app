@@ -29,6 +29,8 @@ import { currencySchema, DEFAULT_CURRENCY } from "@teremu/shared";
 initializeApp();
 
 export { api } from "./api.js";
+// The partner hub's private, server-to-server API (docs/partner-api.md).
+export { partnerApi } from "./partners/index.js";
 
 import { processInvoiceImage } from "./pipeline.js";
 

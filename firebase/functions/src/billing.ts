@@ -9,6 +9,7 @@ type SecretParam = ReturnType<typeof defineSecret>;
 import { resumeAfterPlanChange } from "./email/planChange.js";
 import type { SettingsCard } from "./models.js";
 import { planOf, type Plan } from "./plan.js";
+import { billingChanged, paymentCollected, paymentRefunded, type CollectedPayment, type RefundedPayment } from "./partners/hooks.js";
 
 export const STRIPE_SECRET_KEY: SecretParam = defineSecret("STRIPE_SECRET_KEY");
 export const STRIPE_WEBHOOK_SECRET: SecretParam = defineSecret("STRIPE_WEBHOOK_SECRET");
@@ -50,7 +51,7 @@ function priceFor(plan: PaidPlan, interval: BillingInterval): string {
   return price;
 }
 
-function returnBase(origin: string | undefined): string {
+export function returnBase(origin: string | undefined): string {
   // Prefer the configured APP_URL; fall back to the request origin so
   // dev/preview builds return to wherever the user actually is.
   return (process.env.APP_URL || origin || "").replace(/\/+$/, "");
@@ -63,26 +64,33 @@ function returnBase(origin: string | undefined): string {
  * (client_reference_id) and the subscription metadata, so every webhook
  * event maps back to exactly one restaurant.
  *
+ * Two callers: the owner (POST /billing/checkout) and the partner API,
+ * for a restaurant the caller does not own (partners/checkout.ts) — no
+ * `origin` there, so it returns to APP_URL, and `email` is whoever the
+ * restaurant was opened for (absent = Checkout asks).
+ *
  * Checkout is for NEW subscriptions only — a restaurant that already has
  * one changes plan through the customer portal (createPortalSession), or
  * a second live subscription would double-bill. The API layer enforces it.
  */
 export async function createCheckoutSession(args: {
   rid: string;
-  email: string;
+  email: string | undefined;
   plan: PaidPlan;
   interval: BillingInterval;
   returnCard?: SettingsCard;
   origin: string | undefined;
+  /** Rides on the subscription metadata (the partner API's `partnerId`). */
+  partnerId?: string;
 }): Promise<string> {
-  const { rid, email, plan, interval, returnCard, origin } = args;
+  const { rid, email, plan, interval, returnCard, origin, partnerId } = args;
   const db = getFirestore();
   const ref = db.collection("restaurants").doc(rid);
   const existingCustomer = (await ref.get()).get("stripeCustomerId") as string | undefined;
   const base = returnBase(origin);
 
   const session = await stripe().checkout.sessions.create(
-    checkoutSessionParams({ rid, email, price: priceFor(plan, interval), existingCustomer, base, returnCard }),
+    checkoutSessionParams({ rid, email, price: priceFor(plan, interval), interval, existingCustomer, base, returnCard, partnerId }),
   );
   if (!session.url) throw new Error("Stripe returned no checkout URL");
   return session.url;
@@ -103,23 +111,29 @@ export async function createCheckoutSession(args: {
  */
 export function checkoutSessionParams(args: {
   rid: string;
-  email: string;
+  email: string | undefined;
   price: string;
+  interval: BillingInterval;
   existingCustomer: string | undefined;
   base: string;
   /** The Settings card to land on afterwards (`?card=`), e.g. the email
    * card when the owner upgraded from its paywall. */
   returnCard?: SettingsCard;
+  partnerId?: string;
 }): Stripe.Checkout.SessionCreateParams {
-  const { rid, email, price, existingCustomer, base, returnCard } = args;
+  const { rid, email, price, interval, existingCustomer, base, returnCard, partnerId } = args;
   return {
     mode: "subscription",
     line_items: [{ price, quantity: 1 }],
     client_reference_id: rid,
     ...(existingCustomer
       ? { customer: existingCustomer, customer_update: { address: "auto", name: "auto" } }
-      : { customer_email: email }),
-    subscription_data: { metadata: { rid } },
+      : email
+        ? { customer_email: email }
+        : {}),
+    // Stripe copies this onto every invoice of the subscription, so a
+    // renewal still says which restaurant paid and on what interval.
+    subscription_data: { metadata: { rid, interval, ...(partnerId ? { partnerId } : {}) } },
     allow_promotion_codes: true,
     automatic_tax: { enabled: true },
     billing_address_collection: "required",
@@ -190,7 +204,10 @@ const PAID_STATUSES: ReadonlySet<Stripe.Subscription.Status> = new Set(["active"
  * from the price ids in the environment (test/billing-units.test.ts). */
 export function planFromSubscription(sub: Stripe.Subscription): Plan {
   if (!PAID_STATUSES.has(sub.status)) return "free";
-  const priceId = sub.items.data[0]?.price?.id;
+  return planForPrice(sub.items.data[0]?.price?.id);
+}
+
+function planForPrice(priceId: string | undefined): PaidPlan {
   for (const plan of Object.keys(PRICE_ENV) as PaidPlan[]) {
     if (Object.values(PRICE_ENV[plan]).some((envName) => process.env[envName] === priceId)) {
       return plan;
@@ -198,6 +215,77 @@ export function planFromSubscription(sub: Stripe.Subscription): Plan {
   }
   logger.warn("Stripe price not in configured ladder — defaulting to pro", { priceId });
   return "pro";
+}
+
+/** Stripe timestamps are seconds. */
+const ms = (seconds: number): number => seconds * 1000;
+const idOf = (ref: string | { id: string } | null | undefined): string | null =>
+  typeof ref === "string" ? ref : (ref?.id ?? null);
+
+/**
+ * A paid invoice as the payment record wants it (partners/hooks.ts
+ * `paymentCollected`), or null when no money was collected (a 100 %
+ * coupon) or it is not in USD (every price is). Pure, like
+ * checkoutSessionParams (test/billing-units.test.ts). `rid` is null when
+ * the invoice's copy of the subscription metadata does not carry it — the
+ * webhook then finds the restaurant by its Stripe customer.
+ *
+ * Plan, interval and period come from the line that charges the most: on
+ * a mid-period upgrade that is the new plan's line, not the credit for
+ * the old one.
+ */
+export function paymentFromInvoice(invoice: Stripe.Invoice): (Omit<CollectedPayment, "rid"> & { rid: string | null }) | null {
+  if (invoice.amount_paid <= 0) return null;
+  if (invoice.currency !== "usd") {
+    logger.warn("Paid invoice not in USD — not recorded", { invoice: invoice.id, currency: invoice.currency });
+    return null;
+  }
+  const line = [...invoice.lines.data].sort((a, b) => b.amount - a.amount)[0];
+  const metadata = invoice.subscription_details?.metadata ?? {};
+  const interval = line?.price?.recurring?.interval ?? metadata.interval;
+  return {
+    rid: metadata.rid || null,
+    invoiceId: invoice.id,
+    plan: planForPrice(line?.price?.id),
+    interval: interval === "year" ? "year" : "month",
+    amountCents: invoice.amount_paid,
+    taxCents: invoice.tax ?? 0,
+    paidAt: ms(invoice.status_transitions?.paid_at ?? invoice.created),
+    periodEnd: line ? ms(line.period.end) : null,
+    stripeChargeId: idOf(invoice.charge),
+    stripePaymentIntentId: idOf(invoice.payment_intent),
+  };
+}
+
+/**
+ * The refunds a `charge.refunded` event reports (`paymentRefunded` skips
+ * the ones it already has). With the refund list on the charge, each
+ * succeeded refund under its own id; without it (newer API versions leave
+ * it out) the one this event is about: the growth of `amount_refunded`,
+ * under an id derived from the running total.
+ */
+export function refundsFromCharge(charge: Stripe.Charge, previousRefunded: number | undefined, at: number): RefundedPayment {
+  const listed = charge.refunds?.data;
+  const delta = charge.amount_refunded - (previousRefunded ?? 0);
+  return {
+    invoiceId: idOf(charge.invoice),
+    stripeChargeId: charge.id,
+    stripePaymentIntentId: idOf(charge.payment_intent),
+    reason: "refund",
+    refunds: listed?.length
+      ? listed.filter((r) => r.status === "succeeded").map((r) => ({ id: r.id, amountCents: r.amount, at: ms(r.created) }))
+      : delta > 0
+        ? [{ id: `${charge.id}_${charge.amount_refunded}`, amountCents: delta, at }]
+        : [],
+  };
+}
+
+/** The restaurant a paid invoice belongs to when its metadata does not say. */
+async function ridOfCustomer(customer: Stripe.Invoice["customer"]): Promise<string | null> {
+  const id = idOf(customer);
+  if (!id) return null;
+  const snap = await getFirestore().collection("restaurants").where("stripeCustomerId", "==", id).limit(1).get();
+  return snap.docs[0]?.id ?? null;
 }
 
 async function applySubscription(sub: Stripe.Subscription): Promise<void> {
@@ -222,10 +310,17 @@ async function applySubscription(sub: Stripe.Subscription): Promise<void> {
   const ref = getFirestore().collection("restaurants").doc(rid);
   const from = planOf((await ref.get()).get("plan"));
   const to = planFromSubscription(sub);
+  const planInterval: BillingInterval = interval === "year" ? "year" : "month";
+  // Where the paid period ends (epoch ms), beside the interval. Stripe moved
+  // it from the subscription to its items in 2025; read whichever is there.
+  const periodEndSeconds =
+    (sub.current_period_end as number | undefined) ??
+    (sub.items.data[0] as { current_period_end?: number } | undefined)?.current_period_end;
   await ref.set(
     {
       plan: to,
-      planInterval: interval === "year" ? "year" : "month",
+      planInterval,
+      planPeriodEnd: to !== "free" && periodEndSeconds ? ms(periodEndSeconds) : null,
       stripeCustomerId: typeof sub.customer === "string" ? sub.customer : sub.customer.id,
       stripeSubscriptionId: sub.id,
       // "past_due" keeps the plan; the app shows the payment problem.
@@ -234,6 +329,12 @@ async function applySubscription(sub: Stripe.Subscription): Promise<void> {
     { merge: true },
   );
   logger.info("Applied subscription", { rid, status: sub.status });
+  await billingChanged(rid, {
+    plan: to,
+    interval: planInterval,
+    // Cancelled now, or set to end with the period it already paid for.
+    canceledAt: to === "free" ? Date.now() : sub.cancel_at_period_end ? ms(sub.canceled_at ?? sub.created) : null,
+  });
   await resumeAfterPlanChange(rid, from, to);
 }
 
@@ -241,6 +342,11 @@ async function applySubscription(sub: Stripe.Subscription): Promise<void> {
  * Verify and process a Stripe webhook. Handles the subscription
  * lifecycle (created via checkout, renewed, cancelled). Idempotent:
  * every relevant event just re-derives plan state from the subscription.
+ *
+ * It also records money (docs/partner-api.md): a paid invoice becomes a
+ * `payments` document, a refund or a lost dispute an entry on it. Those
+ * never touch the plan — only the subscription events do. Subscribe the
+ * endpoint to invoice.paid, charge.refunded and charge.dispute.closed.
  */
 export async function handleWebhook(rawBody: Buffer, signature: string): Promise<void> {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -279,6 +385,30 @@ export async function handleWebhook(rawBody: Buffer, signature: string): Promise
     case "customer.subscription.created":
       await applySubscription(event.data.object as Stripe.Subscription);
       break;
+    case "invoice.paid": {
+      const payment = paymentFromInvoice(event.data.object);
+      const rid = payment && (payment.rid ?? (await ridOfCustomer(event.data.object.customer)));
+      if (payment && rid) await paymentCollected({ ...payment, rid });
+      else if (payment) logger.warn("Paid invoice without a restaurant — not recorded", { invoice: payment.invoiceId });
+      break;
+    }
+    case "charge.refunded": {
+      const previous = (event.data.previous_attributes as { amount_refunded?: number } | undefined)?.amount_refunded;
+      await paymentRefunded(refundsFromCharge(event.data.object, previous, ms(event.created)));
+      break;
+    }
+    case "charge.dispute.closed": {
+      const dispute = event.data.object;
+      if (dispute.status !== "lost") break;
+      await paymentRefunded({
+        invoiceId: null,
+        stripeChargeId: idOf(dispute.charge),
+        stripePaymentIntentId: idOf(dispute.payment_intent),
+        reason: "dispute",
+        refunds: [{ id: dispute.id, amountCents: dispute.amount, at: ms(event.created) }],
+      });
+      break;
+    }
     default:
       // Unhandled event types are acknowledged (200) and ignored.
       break;

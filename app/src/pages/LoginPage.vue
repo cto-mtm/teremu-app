@@ -16,6 +16,11 @@ const termsUrl = computed(() => legalUrl('terms', locale.value as SupportedLocal
 const router = useRouter()
 const auth = useAuthStore()
 
+// The owner-invite email links here with `?invite=owner` (docs/partner-api.md):
+// the restaurant already exists and attaches to the invited address at
+// sign-in, so the page says which account to use instead of the pitch.
+const ownerInvite = computed(() => route.query.invite === 'owner')
+
 // Email + password lives behind a link: Google stays the one big button
 // for everyone, the form is for admin-created accounts (test credentials,
 // store reviewers, people without Google). Accounts are never created
@@ -53,7 +58,7 @@ watch(
     <img :src="logoColor" alt="" aria-hidden="true" class="h-20 w-20" />
     <div class="space-y-2">
       <h1 class="text-2xl font-bold">{{ t('auth.title') }}</h1>
-      <p class="max-w-sm text-sm text-smoke">{{ t('auth.subtitle') }}</p>
+      <p class="max-w-sm text-sm text-smoke">{{ t(ownerInvite ? 'auth.ownerInvite' : 'auth.subtitle') }}</p>
     </div>
     <!-- Google-branded sign-in button (per Google identity guidelines:
          neutral surface, official multicolor G, no brand-colored fill) -->

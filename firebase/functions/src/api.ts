@@ -101,6 +101,7 @@ import {
   createPortalSession,
   STRIPE_SECRET_KEY,
 } from "./billing.js";
+import { activated, renamed } from "./partners/hooks.js";
 import { z } from "zod";
 import {
   approveInvoice,
@@ -796,7 +797,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         );
         // An approved emailed document vouches for its sender (email stage 0)
         // and counts toward its inbox's junk rate (email/stats.ts).
-        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved"), markBankDirty(rid, [updated.invoiceDate])]);
+        await Promise.all([rememberApprovedSender(rid, updated), recordOutcome(updated, "approved"), markBankDirty(rid, [updated.invoiceDate]), activated(rid)]);
         return json(res, 200, serializeInvoice(id, updated));
       }
       if (m === "PUT" && action === "rate") {
@@ -907,7 +908,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
         // A bill's seller tax id files on its vendor like an invoice's
         // (a payslip has no seller).
         if (!payslip) await fileVendorTaxId(rid, vendorName, taxIdToFile(inv, vendorName), id);
-        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), markBankDirty(rid, [invoiceDate])]);
+        await Promise.all([rememberApprovedSender(rid, inv), recordOutcome(inv, "approved"), markBankDirty(rid, [invoiceDate]), activated(rid)]);
         return json(res, 200, invoiceView(await ref.get()));
       }
       if (m === "PUT" && action === "payment") {
@@ -1666,6 +1667,7 @@ async function route(req: Request, res: Response): Promise<unknown> {
       if (body.salesTaxRate !== undefined) patch.salesTaxRate = body.salesTaxRate;
       if (Object.keys(patch).length === 0) return json(res, 400, { error: "nothing to update" });
       await db.collection("restaurants").doc(rid).set(patch, { merge: true });
+      if (patch.name !== undefined) await renamed(rid);
       return json(res, 200, { ok: true, ...patch });
     }
 

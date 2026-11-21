@@ -2,6 +2,7 @@ import { getFirestore, type DocumentReference, type Transaction } from "firebase
 import { adoptedCurrency } from "../baseCurrency.js";
 import { countryCodeSchema, type ListingCommit } from "../models.js";
 import { RequestError } from "../pipeline.js";
+import { renamed } from "../partners/hooks.js";
 import { rematchAfterMenuChange } from "../pos/catalog.js";
 import { importsCol, loadImport, type ImportJob } from "./jobs.js";
 import { writeNotes } from "./notes.js";
@@ -208,6 +209,7 @@ export async function commitImport(
     candidates: [],
   });
   await batch.commit();
+  if (restaurant.name !== current.name) await renamed(ctx.rid);
 
   if (created.length || updates.length) await rematchAfterMenuChange(ctx.rid);
   return { link: outcome, contestedPlaceId, created, updated: updates.length };
