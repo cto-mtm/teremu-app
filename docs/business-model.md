@@ -232,7 +232,7 @@ Low/avg/worst is the right *planning prior*, but it is not how AI COGS is modele
 
 Cadence: weekly during beta (the mix is unknown), monthly once distributions stabilize; any structural break (model price change, new feature, cap change) resets the clock. Two structural notes: Firebase's free tier absorbs most of the GCP bill until roughly the first dozen active restaurants (early-stage burn is effectively inference only), and at Gemini prices **Firestore reads are the dominant COGS line** — the two read-hungry features (assistant context builds, triage polling) scale with engagement, so the rollup/caching pass is the first optimization worth scheduling once real traffic exists, and the read volume deserves the same measurement discipline as tokens (the ~870K-reads estimate above rests on assumed client refresh behavior, not telemetry).
 
-Payback target: CAC under $60 (2-month payback). The realistic channels at this stage are all low-CAC: word of mouth between chefs, restaurant-supplier reps and accountants as referrers (they see the food-cost pain first), and local restaurant-owner groups. Paid acquisition should wait until organic conversion data exists.
+Payback target: CAC under $60 (2-month payback); this is for organic and referral signups, and the partner channel's commission is a separate cost (§11). The realistic channels at this stage are all low-CAC: word of mouth between chefs, restaurant-supplier reps and accountants as referrers (they see the food-cost pain first), and local restaurant-owner groups. Paid acquisition should wait until organic conversion data exists.
 
 ## 5. Conversion moments
 
@@ -324,6 +324,62 @@ Haddock is the closest direct competitor — same core loop (photograph invoice 
 ### US competitive set (added 2026-10-24, prices unverified)
 
 Haddock is not who a US owner compares us to. The US set for the same loop (invoice capture → price alerts → recipe costing → margin) is **MarginEdge** (invoice processing + recipe costing, historically ~$300+/mo per location, sales-led), **xtraCHEF by Toast** (bundled into the Toast POS ecosystem, priced per location on top of Toast), and **Restaurant365** (full back office, well above $400/mo, aimed at groups). All three are priced an order of magnitude above our Pro, all are sales-assisted, and none has a genuine free tier — the same shape as the Haddock comparison, with a bigger gap. Verify current list prices before quoting; add them to `market-sizing.md` §4 once checked. The "adopt on a Tuesday" positioning carries over unchanged; the US-specific wedge is that none of them talks to the owner's own AI assistant (`docs/mcp.md`).
+
+## 11. Partner channel (added 2026-11-22)
+
+Teremu is sold through the MTM partner program as well as by itself: outside people and
+companies bring restaurants and are paid a commission on what the restaurant pays. This
+is a second acquisition channel with its own cost, and it is **not** inside the $60 CAC
+target of §4, which is about organic and referral signups. Built in code (the partner
+API, `docs/partner-api.md`), not deployed, no partner signed.
+
+**The rule that makes it safe:** commission is paid only out of money already collected,
+after a 30-day hold, and is reversed if the payment is refunded. There is no advance, so
+a partner-sold account never costs cash before it has paid.
+
+**What a partner is paid** (year one, then renewals in years 2 to 5):
+
+| Who | Annual plan | Monthly plan | Renewals |
+|---|---|---|---|
+| Associate (an individual seller) | 55% | 30% of each month | 10% |
+| Distributor (a company with reps) | 60% | 30% of each month | 15% |
+| Creator (a link, no selling in person) | 25% | 25%, first 12 months | none |
+
+Bonuses (fast start, persistency, tiers) can add to an Associate's year one, but
+everything paid on one account in year one is capped at **70%** of what it collected.
+
+**What Teremu keeps per account**, using this document's own costs (typical Pro ~$1.50 a
+month, heavy Pro ~$3, §4) plus Stripe's 2.9% + $0.30 per charge:
+
+| Plan, year one | Collected | Cost to serve + fees | Associate 55% / 30% | Teremu keeps | At the 70% cap |
+|---|---|---|---|---|---|
+| Pro, annual | $390 | ~$30 (heavy ~$48) | $214.50 | **~$146** (heavy ~$128) | ~$87 |
+| Pro, monthly, 12 months | $468 | ~$35 (heavy ~$53) | $140.40 | **~$292** (heavy ~$274) | n/a |
+| Max, annual | $590 | not costed here; ~$53 at heavy-Pro usage, ~$137 at the tail-Pro worst case | $324.50 | **~$212** (worst case ~$128) | ~$124 (worst case ~$40) |
+
+From year two the same Pro annual account pays the partner $39 (10%) and Teremu keeps
+about $321.
+
+**What this changes in the rest of this document:**
+
+- **CAC.** A partner-sold Pro annual account costs $214.50 to acquire, about 3.5 times
+  the $60 target. It is still worth it because nothing is paid before the customer
+  pays, and the account is profitable in its first year. Read the $60 target as the
+  ceiling for money spent *before* a sale (ads, events), not as a ceiling on commission.
+- **Monthly is better for Teremu, annual is better for the partner.** The program pays
+  more on annual on purpose: it brings a year of cash up front.
+- **Breakeven (§9).** That math assumes Teremu keeps the whole subscription. A
+  partner-sold Pro in year one carries fewer free users: it contributes ~$146 a year
+  instead of ~$360. The share of paying restaurants that will come through partners is
+  unknown until the pilot; until then §9 describes the self-serve channel only.
+- **Max is the thin one.** Max has no cost line of its own here. At the tail-Pro worst
+  case and the 70% cap it keeps about $40 in year one. Cost Max before pushing partners
+  toward it.
+
+Not decided: whether commission is taken before or after card fees (the tables above
+take it on the full amount collected, which is how the engine works today).
+
+Source of the rates and rules: `mtmcya-partners-app/docs/program/personas-and-deals.md` and `decisions.md` there. If a rate changes, it changes there first and this section follows.
 
 ---
 
