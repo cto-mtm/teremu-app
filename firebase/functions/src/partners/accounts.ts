@@ -51,9 +51,19 @@ function newPartnerBlock(over: Pick<PartnerBlock, "plan" | "ownerEmailHash" | "o
 // ── Open an account for someone else ────────────────────────────────
 
 /**
+ * An owner invite nobody accepted in this long has lapsed (the hub's decision
+ * 72, register row F16): opening an account must not reserve a customer who
+ * never answered. A lapsed invite no longer counts as "email already exists",
+ * and it is removed when someone opens an account for that email again.
+ */
+const OWNER_INVITE_LAPSE_MS = 14 * 24 * 60 * 60 * 1000;
+const isOwnerInvite = (d: DocumentSnapshot): boolean => d.get("role") === "owner";
+const hasLapsed = (d: DocumentSnapshot, now: number): boolean => (d.get("createdAt") as number) <= now - OWNER_INVITE_LAPSE_MS;
+
+/**
  * "Email already exists": it belongs to someone who is a member of any
- * restaurant, or already has a pending owner invite. A pending STAFF
- * invite does not count — that person is not a customer yet.
+ * restaurant, or already has a pending owner invite that has not lapsed. A
+ * pending STAFF invite does not count — that person is not a customer yet.
  */
 async function emailExists(email: string): Promise<boolean> {
   const db = getFirestore();
@@ -66,7 +76,8 @@ async function emailExists(email: string): Promise<boolean> {
         throw err;
       }),
   ]);
-  if (invites.docs.some((d) => d.get("role") === "owner")) return true;
+  const now = Date.now();
+  if (invites.docs.some((d) => isOwnerInvite(d) && !hasLapsed(d, now))) return true;
   if (!user) return false;
   return !(await db.collection(`users/${user.uid}/memberships`).limit(1).get()).empty;
 }
@@ -95,6 +106,9 @@ export async function createAccount(body: PartnerCreateAccount): Promise<Product
     attributedAt: now,
   };
   const batch = db.batch();
+  // Whatever owner invite this email still has is a lapsed one (emailExists refused the others): it must not attach later.
+  const stale = await db.collection("invites").where("emailKey", "==", key).get();
+  for (const d of stale.docs.filter(isOwnerInvite)) batch.delete(d.ref);
   batch.set(restRef, {
     name: body.businessName,
     createdAt: now,

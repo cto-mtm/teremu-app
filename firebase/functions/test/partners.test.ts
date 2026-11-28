@@ -138,6 +138,22 @@ describe("POST /partner/accounts", () => {
     expect((await db().collection("restaurants").get()).size).toBe(1);
   });
 
+  it("an owner invite nobody accepted in 14 days has lapsed: the email can be opened again, and the old invite is gone", async () => {
+    const { email, account } = await open();
+    const invites = () => db().collection("invites").where("email", "==", email).get();
+    const [first] = (await invites()).docs;
+    await first.ref.update({ createdAt: Date.now() - 13 * 24 * 60 * 60 * 1000 });
+    expect((await partner("/partner/accounts", { method: "POST", body: request({ ownerEmail: email }) })).status).toBe(409);
+
+    await first.ref.update({ createdAt: Date.now() - 15 * 24 * 60 * 60 * 1000 });
+    const again = await partner("/partner/accounts", { method: "POST", body: request({ ownerEmail: email, partnerId: "partner-2" }) });
+    expect(again.status).toBe(201);
+    const left = (await invites()).docs;
+    expect(left).toHaveLength(1);
+    expect(left[0].get("restaurantId")).toBe(again.body.accountId);
+    expect(left[0].get("restaurantId")).not.toBe(account.accountId);
+  });
+
   it("does not count someone who only has a sign-in, or a pending staff invite", async () => {
     const email = `new-${uniqueId()}@example.com`;
     await makeUserToken({ uid: `new-${uniqueId()}`, email }); // an Auth user who never opened the app
