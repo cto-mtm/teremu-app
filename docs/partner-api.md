@@ -94,7 +94,9 @@ not_found`, so the API cannot be pointed at a restaurant it was never told about
   for, else the plan the partner opened the account for, else `pro` for a link signup
   that has not paid. Free is never reported.
 - **"Email already exists"** (`409 email_exists`): the email belongs to someone who
-  is a member of any restaurant, or already has a pending owner invite. A person who
+  is a member of any restaurant, or already has a pending owner invite that has not
+  lapsed. An owner invite nobody accepted in 14 days lapses: it stops counting, and it
+  is removed when an account is opened for that email again (the hub's decision 72). A person who
   only has a sign-in, or a pending staff invite, is not a customer yet.
 - **Activation moment**: the first approved document in the restaurant
   (`docs/business-model.md` §6), stamped once as `activatedAt`.
