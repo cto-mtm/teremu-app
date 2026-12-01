@@ -107,8 +107,18 @@ export async function createAccount(body: PartnerCreateAccount): Promise<Product
   };
   const batch = db.batch();
   // Whatever owner invite this email still has is a lapsed one (emailExists refused the others): it must not attach later.
-  const stale = await db.collection("invites").where("emailKey", "==", key).get();
-  for (const d of stale.docs.filter(isOwnerInvite)) batch.delete(d.ref);
+  // Its restaurant, never accepted, lapses with it (the hub's decision 89): the feed reports it
+  // canceled now, and `updatedAt` moves so the hub reads the change.
+  const stale = (await db.collection("invites").where("emailKey", "==", key).get()).docs.filter(isOwnerInvite);
+  const lapsedRestaurants = await Promise.all(
+    stale.map((d) => d.get("restaurantId") as string | undefined).flatMap((rid) => (rid ? [restaurants().doc(rid).get()] : [])),
+  );
+  for (const d of stale) batch.delete(d.ref);
+  for (const snap of lapsedRestaurants) {
+    const old = partnerOf(snap);
+    if (!old || old.ownerAcceptedAt !== null || snap.get("ownerUid") || old.canceledAt !== null) continue;
+    batch.update(snap.ref, { "partner.canceledAt": now, "partner.updatedAt": now });
+  }
   batch.set(restRef, {
     name: body.businessName,
     createdAt: now,

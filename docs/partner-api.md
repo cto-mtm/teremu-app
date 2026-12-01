@@ -96,14 +96,28 @@ not_found`, so the API cannot be pointed at a restaurant it was never told about
 - **"Email already exists"** (`409 email_exists`): the email belongs to someone who
   is a member of any restaurant, or already has a pending owner invite that has not
   lapsed. An owner invite nobody accepted in 14 days lapses: it stops counting, and it
-  is removed when an account is opened for that email again (the hub's decision 72). A person who
-  only has a sign-in, or a pending staff invite, is not a customer yet.
+  is removed when an account is opened for that email again (the hub's decision 72). Its
+  restaurant lapses with it then (decision 89): the feed reports it with `canceledAt` and
+  `updatedAt` set to that moment and `ownerAcceptedAt` still null; the hub counts only
+  accepted accounts. Until someone opens that email again, the lapsed invite's restaurant stays
+  in the feed unaccepted, and a late acceptance is still honoured (the contract's section 3
+  allows it). A person who only has a sign-in, or a pending staff invite, is not a customer yet.
 - **Activation moment**: the first approved document in the restaurant
   (`docs/business-model.md` Â§6), stamped once as `activatedAt`.
 - **Partner links** stay in `signupSource`: a restaurant that signs up with
   `?src=p-<code>` is reported as `source: "link"` with `partnerCode` = the code
   (lowercased, as every source slug is) and `attributedAt` = the day it signed up.
   There is no `?c=` capture: `campaign` is always null.
+- **New customers only** (the hub's decision 88). The app sends its kept `?src=` on
+  `/me`, and the API writes it only when that call bootstraps a brand-new user's first
+  restaurant (`tenancy.ts`). An existing user is never attributed, and an extra location
+  (`POST /restaurants`) never carries `signupSource` or a `partner` block.
+- **The link is sticky on the device for 90 days** (`app/src/lib/signupSource.ts`). The
+  app keeps `{ value, at }`. A partner code (`p-…`) replaces a kept non-partner source;
+  within the 90 days the first partner code wins and a non-partner source never replaces
+  it; between non-partner sources the first wins. A kept value older than 90 days reads as
+  none and is cleared. A value stored by an older build (a bare string, age unknown) is
+  dropped on read.
 - **Money is net of sales tax.** Prices are tax-exclusive and Stripe adds the tax on
   top, so a $39 plan may charge $41.34. The record keeps what was charged and the
   tax; the feed reports `amountCents` without the tax, and each refund as its share
@@ -175,7 +189,7 @@ everything; `test/rules.test.ts`).
 
 `partner.updatedAt` moves with every change to a reported field: the invite
 accepted, activation, a payment, a refund, a plan or interval switch, a
-cancellation, a rename. Timestamps are epoch ms in Firestore and ISO strings on
+cancellation, a rename, an unaccepted account lapsing. Timestamps are epoch ms in Firestore and ISO strings on
 the wire.
 
 Indexes: the payments feed needs `payments (attributed, updatedAt)` in
@@ -220,9 +234,11 @@ moved past basil, refund matching needs Stripe's invoice-payments lookup first.
 ## Tests
 
 `firebase/functions/test/partners.test.ts` (accounts, the owner invite, checkout,
-the accounts feed, activation, link signups, the manual rail's 422),
+the accounts feed, activation, link signups and first-restaurant-only attribution,
+the lapse of an unaccepted account, the manual rail's 422),
 `partners-payments.test.ts` (the webhook's payment and refund recording, the
 payments feed, the net-of-tax conversion) and `partners-auth.test.ts` (the caller
-check). The pure readers of Stripe objects are in `billing-units.test.ts`. The hub
+check). The pure readers of Stripe objects are in `billing-units.test.ts`, the app's
+90-day sticky rule in `app/src/lib/signupSource.test.ts`. The hub
 runs its own conformance suite against this emulator
 (`../mtmcya-partners-app/docs/testing.md`).

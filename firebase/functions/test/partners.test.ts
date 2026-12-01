@@ -154,6 +154,25 @@ describe("POST /partner/accounts", () => {
     expect(left[0].get("restaurantId")).not.toBe(account.accountId);
   });
 
+  it("the restaurant of a lapsed invite that is replaced lapses too: canceled, with updatedAt moved", async () => {
+    const { email, account } = await open();
+    const [first] = (await db().collection("invites").where("email", "==", email).get()).docs;
+    await first.ref.update({ createdAt: Date.now() - 15 * 24 * 60 * 60 * 1000 });
+    await pause(5);
+    const again = await partner("/partner/accounts", { method: "POST", body: request({ ownerEmail: email, partnerId: "partner-2" }) });
+    expect(again.status).toBe(201);
+
+    const old = (await inFeed(account.accountId))!;
+    expect(old.ownerAcceptedAt).toBeNull();
+    expect(old.canceledAt).not.toBeNull();
+    expect(Date.parse(old.updatedAt)).toBeGreaterThan(Date.parse(account.updatedAt));
+    expect(old.canceledAt).toBe(old.updatedAt);
+    expect(old.attribution.partnerId).toBe("partner-1");
+    // The new account is untouched, and the old one is in the feed from the new cursor on.
+    expect((await inFeed(again.body.accountId))!.canceledAt).toBeNull();
+    expect((await feed(old.updatedAt)).map((a) => a.accountId)).toContain(account.accountId);
+  });
+
   it("does not count someone who only has a sign-in, or a pending staff invite", async () => {
     const email = `new-${uniqueId()}@example.com`;
     await makeUserToken({ uid: `new-${uniqueId()}`, email }); // an Auth user who never opened the app
@@ -308,6 +327,24 @@ describe("GET /partner/accounts", () => {
     });
     expect(account.ownerAcceptedAt).toBe(account.createdAt);
     expect(account.attribution.attributedAt).toBe(account.createdAt);
+  });
+
+  it("credits only a new user's first restaurant: a second location, or a later partner link, carries no attribution", async () => {
+    const email = `walkin-${uniqueId()}@example.com`;
+    const token = await makeUserToken({ uid: `walkin-${uniqueId()}`, email });
+    const me = await api("/me", { token, headers: { "X-Signup-Source": "p-chef10" } });
+    expect(me.status).toBe(200);
+    // The same user again, now with another partner's link: not a new customer.
+    expect((await api("/me", { token, headers: { "X-Signup-Source": "p-other" } })).status).toBe(200);
+    const second = await api<{ rid: string }>("/restaurants", { token, method: "POST", headers: { "X-Signup-Source": "p-other" }, body: { name: "Segundo local" } });
+    expect(second.status).toBe(201);
+
+    expect((await feed()).map((a) => a.accountId)).toEqual([me.body.restaurantId]);
+    const snap = await db().doc(`restaurants/${second.body.rid}`).get();
+    expect(snap.get("signupSource")).toBeUndefined();
+    expect(snap.get("partner")).toBeUndefined();
+    expect(snap.get("attribution")).toBeUndefined();
+    expect((await db().doc(`restaurants/${me.body.restaurantId}`).get()).get("signupSource")).toBe("p-chef10");
   });
 
   it("leaves out every other restaurant: a direct signup, a marketing source", async () => {
