@@ -34,7 +34,7 @@ function has no partner route.
 ## The function and who may call it
 
 `partnerApi` is its own function, apart from `api`, because it is private:
-`invoker: "private"`, region `us-east1` like every Teremu function (`region.ts`; the
+invoker = the hub's runtime account only, region `us-east1` like every Teremu function (`region.ts`; the
 contract's example says `us-central1`, the hub's URL for Teremu says otherwise).
 
 ```
@@ -42,6 +42,8 @@ https://us-east1-teremu-app.cloudfunctions.net/partnerApi/partner/accounts
 ```
 
 Two checks, both required:
+
+> Since 2026-12-01 the function names the hub's runtime account as its only invoker in code, so every deploy writes the `roles/run.invoker` binding itself. With `invoker: 'private'` a `firebase deploy` reset the binding and the hub got 403 until it was granted again; the grant command below is now only for recovery.
 
 1. **Cloud Run IAM** refuses any caller without `roles/run.invoker` on the function's
    service. Grant it once, after the first deploy, to the hub's runtime account:

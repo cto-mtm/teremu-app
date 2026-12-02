@@ -76,6 +76,8 @@ The deploy script auto-appends an entry to `deploys/LEDGER.md` (gitignored,
 local-only) with the timestamp, git SHA, branch, test status, and duration.
 No action needed — it's there for "what shipped last?" questions.
 
+> Since 2026-12-01 the function names the hub's runtime account as its only invoker in code, so every deploy writes the `roles/run.invoker` binding itself. With `invoker: 'private'` a `firebase deploy` reset the binding and the hub got 403 until it was granted again; the grant command below is now only for recovery.
+
 ### Partner API (once, after the first deploy that has `partnerApi`)
 
 `docs/partner-api.md`. A normal deploy ships the function (it is one of the

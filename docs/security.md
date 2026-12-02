@@ -15,7 +15,7 @@ among them), and the operator checklist for production.
   ships **Firebase Auth only** — no Firestore or Storage SDK
   (`app/src/lib/firebase.ts`).
 - **One private machine API:** `partnerApi` (`firebase/functions/src/partners/`,
-  `docs/partner-api.md`) serves the MTM partner hub only. `invoker: "private"`:
+  `docs/partner-api.md`) serves the MTM partner hub only. invoker = the hub's runtime account only:
   Cloud Run IAM refuses every caller without `roles/run.invoker`, and the code
   then verifies the Google ID token (audience `PARTNER_API_AUDIENCE`) and checks
   its email against `PARTNER_API_CALLERS`. Either unset = `503`, never open.
