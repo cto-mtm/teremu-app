@@ -77,7 +77,15 @@ async function emailExists(email: string): Promise<boolean> {
       }),
   ]);
   const now = Date.now();
-  if (invites.docs.some((d) => isOwnerInvite(d) && !hasLapsed(d, now))) return true;
+  const owners = invites.docs.filter(isOwnerInvite);
+  if (owners.some((d) => !hasLapsed(d, now))) return true;
+  // A restaurant that paid counts as accepted (decision 89): its invite never lapses,
+  // so nobody can reopen the email and report that paying customer canceled.
+  const rids = owners.flatMap((d) => {
+    const rid = d.get("restaurantId") as string | undefined;
+    return rid ? [restaurants().doc(rid)] : [];
+  });
+  if (rids.length > 0 && (await db.getAll(...rids)).some((snap) => partnerOf(snap)?.firstPaidAt)) return true;
   if (!user) return false;
   return !(await db.collection(`users/${user.uid}/memberships`).limit(1).get()).empty;
 }
@@ -116,7 +124,7 @@ export async function createAccount(body: PartnerCreateAccount): Promise<Product
   for (const d of stale) batch.delete(d.ref);
   for (const snap of lapsedRestaurants) {
     const old = partnerOf(snap);
-    if (!old || old.ownerAcceptedAt !== null || snap.get("ownerUid") || old.canceledAt !== null) continue;
+    if (!old || old.ownerAcceptedAt !== null || old.firstPaidAt !== null || snap.get("ownerUid") || old.canceledAt !== null) continue;
     batch.update(snap.ref, { "partner.canceledAt": now, "partner.updatedAt": now });
   }
   batch.set(restRef, {

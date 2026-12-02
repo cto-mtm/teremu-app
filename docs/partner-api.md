@@ -43,10 +43,10 @@ https://us-east1-teremu-app.cloudfunctions.net/partnerApi/partner/accounts
 
 Two checks, both required:
 
-> Since 2026-12-01 the function names the hub's runtime account as its only invoker in code, so every deploy writes the `roles/run.invoker` binding itself. With `invoker: 'private'` a `firebase deploy` reset the binding and the hub got 403 until it was granted again; the grant command below is now only for recovery.
-
 1. **Cloud Run IAM** refuses any caller without `roles/run.invoker` on the function's
-   service. Grant it once, after the first deploy, to the hub's runtime account:
+   service. The function names the hub's runtime account as its invoker in code, so
+   every deploy writes that binding (with `invoker: 'private'` a deploy reset it and the
+   hub got 403). To restore it by hand if it is ever lost:
 
    ```bash
    gcloud run services add-iam-policy-binding partnerapi \
@@ -104,6 +104,8 @@ not_found`, so the API cannot be pointed at a restaurant it was never told about
   accepted accounts. Until someone opens that email again, the lapsed invite's restaurant stays
   in the feed unaccepted, and a late acceptance is still honoured (the contract's section 3
   allows it). A person who only has a sign-in, or a pending staff invite, is not a customer yet.
+  A restaurant that has paid counts as accepted (decision 89) and never lapses: its invite
+  keeps holding the email, and it is never reported canceled by a lapse.
 - **Activation moment**: the first approved document in the restaurant
   (`docs/business-model.md` Â§6), stamped once as `activatedAt`.
 - **Partner links** stay in `signupSource`: a restaurant that signs up with
@@ -115,7 +117,7 @@ not_found`, so the API cannot be pointed at a restaurant it was never told about
   restaurant (`tenancy.ts`). An existing user is never attributed, and an extra location
   (`POST /restaurants`) never carries `signupSource` or a `partner` block.
 - **The link is sticky on the device for 90 days** (`app/src/lib/signupSource.ts`). The
-  app keeps `{ value, at }`. A partner code (`p-…`) replaces a kept non-partner source;
+  app keeps `{ value, at }`. A partner code (`p-<code>`) replaces a kept non-partner source;
   within the 90 days the first partner code wins and a non-partner source never replaces
   it; between non-partner sources the first wins. A kept value older than 90 days reads as
   none and is cleared. A value stored by an older build (a bare string, age unknown) is

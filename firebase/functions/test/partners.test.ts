@@ -173,6 +173,16 @@ describe("POST /partner/accounts", () => {
     expect((await feed(old.updatedAt)).map((a) => a.accountId)).toContain(account.accountId);
   });
 
+  it("a restaurant that paid without its owner signing in never lapses: the email stays taken, nothing is canceled", async () => {
+    const { email, account } = await open();
+    const [first] = (await db().collection("invites").where("email", "==", email).get()).docs;
+    await db().doc(`restaurants/${account.accountId}`).update({ "partner.firstPaidAt": Date.now() });
+    await first.ref.update({ createdAt: Date.now() - 15 * 24 * 60 * 60 * 1000 });
+    expect((await partner("/partner/accounts", { method: "POST", body: request({ ownerEmail: email, partnerId: "partner-2" }) })).status).toBe(409);
+    expect((await inFeed(account.accountId))!.canceledAt).toBeNull();
+    expect((await db().collection("invites").where("email", "==", email).get()).size).toBe(1);
+  });
+
   it("does not count someone who only has a sign-in, or a pending staff invite", async () => {
     const email = `new-${uniqueId()}@example.com`;
     await makeUserToken({ uid: `new-${uniqueId()}`, email }); // an Auth user who never opened the app

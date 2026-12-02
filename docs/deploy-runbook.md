@@ -76,8 +76,6 @@ The deploy script auto-appends an entry to `deploys/LEDGER.md` (gitignored,
 local-only) with the timestamp, git SHA, branch, test status, and duration.
 No action needed — it's there for "what shipped last?" questions.
 
-> Since 2026-12-01 the function names the hub's runtime account as its only invoker in code, so every deploy writes the `roles/run.invoker` binding itself. With `invoker: 'private'` a `firebase deploy` reset the binding and the hub got 403 until it was granted again; the grant command below is now only for recovery.
-
 ### Partner API (once, after the first deploy that has `partnerApi`)
 
 `docs/partner-api.md`. A normal deploy ships the function (it is one of the
@@ -87,7 +85,8 @@ are done, once:
 1. `PARTNER_API_AUDIENCE` and `PARTNER_API_CALLERS` are in
    `firebase/functions/.env.teremu-app` (gitignored; they are, on the machine
    that deploys) — else every call is `503 not_configured`.
-2. The hub's runtime account gets the invoker role:
+2. The hub's runtime account gets the invoker role. The deploy does this itself
+   (the function names the account in code); by hand only to recover a lost binding:
    `gcloud run services add-iam-policy-binding partnerapi --project teremu-app --region us-east1 --member serviceAccount:856021254395-compute@developer.gserviceaccount.com --role roles/run.invoker`
 3. The Stripe webhook endpoint is also subscribed to `invoice.paid`,
    `charge.refunded` and `charge.dispute.closed` — else no payment is recorded.
