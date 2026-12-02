@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Teremu monorepo — shared schemas, Vue app, Cloud Functions API",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "workspaces": [
     "shared",
